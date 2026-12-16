@@ -1,0 +1,272 @@
+# ini_ui_test.py - 15.12d (C:\rx\TASK_artus_studio_ini_fa_rate_ui.md): checks of ArtUs Studio WITHOUT the probe (probe unplugged).
+#   a1    - 10 passes of the Edan Gain slider over the whole range (TBM_SETPOS + WM_HSCROLL, TB_ENDTRACK at the end of a pass):
+#           watchdog (hang_*.txt), main thread answer time (WM_NULL), [INI] lines of sc_interp.log, ini sections before / after exit
+#   a3    - line density Low / High / Medium by the test message WM_APP+41 (the same function as a real density change),
+#           Detail DR moved on Low and remembered; ini after exit has detail_dr_high / _medium / _low
+#   a4    - knee mode list: flat -> exit -> start: flat; return_bright -> exit -> start: return_bright
+#   shots - main window + tabs Edan, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
+# Every start: if sc_interp.log shows acquisition (frames/s > 0) the program is closed at once and this is written to the output.
+# py ini_ui_test.py <step> <out dir> [prefix]
+import ctypes, ctypes.wintypes as W, subprocess, time, os, sys, re, glob, configparser
+from PIL import Image
+
+REL = r'C:\rx\rfdc_src\x64\Release'
+EXE = REL + r'\ArtUsStudio.exe'
+INI = REL + r'\sc_interp.ini'
+LOG = REL + r'\sc_interp.log'
+u32 = ctypes.WinDLL('user32', use_last_error=True); u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); g32 = ctypes.WinDLL('gdi32'); k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+LRESULT = ctypes.c_ssize_t
+u32.SendMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]; u32.SendMessageW.restype = LRESULT
+u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+u32.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, ctypes.POINTER(ctypes.c_size_t)]
+u32.GetDlgItem.argtypes = [W.HWND, ctypes.c_int]; u32.GetDlgItem.restype = W.HWND
+u32.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]; u32.FindWindowExW.restype = W.HWND
+k32.OpenProcess.restype = W.HANDLE
+k32.VirtualAllocEx.argtypes = [W.HANDLE, W.LPVOID, ctypes.c_size_t, W.DWORD, W.DWORD]; k32.VirtualAllocEx.restype = W.LPVOID
+k32.ReadProcessMemory.argtypes = [W.HANDLE, W.LPCVOID, W.LPVOID, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+k32.VirtualFreeEx.argtypes = [W.HANDLE, W.LPVOID, ctypes.c_size_t, W.DWORD]
+WM_HSCROLL, WM_COMMAND, WM_NULL, WM_SYSCOMMAND, SC_CLOSE = 0x114, 0x111, 0, 0x112, 0xF060
+TBM_GETPOS, TBM_GETRANGEMIN, TBM_GETRANGEMAX, TBM_SETPOS = 0x400, 0x401, 0x402, 0x405
+TB_THUMBTRACK, TB_ENDTRACK = 5, 8
+CB_SETCURSEL, CB_GETCURSEL, CBN_SELCHANGE = 0x14E, 0x147, 1
+TCM_GETITEMRECT = 0x130A
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
+WM_TEST_DENSITY = 0x8000 + 41
+DENS = {'Low': 8, 'Medium': 16, 'High': 32}
+
+OUT = sys.argv[2] if len(sys.argv) > 2 else '.'
+os.makedirs(OUT, exist_ok=True)
+REP = open(os.path.join(OUT, 'ini_ui_test_%s.txt' % sys.argv[1]), 'a', encoding='utf-8')
+def say(*a):
+    s = ' '.join(str(x) for x in a); print(s); REP.write(s + '\n'); REP.flush()
+
+def windows_of(pid):
+    res = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, l):
+        p = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and u32.IsWindowVisible(h): res.append(h)
+        return True
+    u32.EnumWindows(cb, 0)
+    return res
+
+def title(h):
+    b = ctypes.create_unicode_buffer(2048); u32.GetWindowTextW(h, b, 2048); return b.value
+
+def log_size():
+    return os.path.getsize(LOG) if os.path.exists(LOG) else 0
+
+def log_tail(pos):
+    with open(LOG, 'rb') as f:
+        f.seek(pos); return f.read().decode('utf-8', 'replace')
+
+def scanning(pos):
+    # acquisition: [PERF] line "сбор X к/с" with X > 0, or I+Q frames received
+    t = log_tail(pos)
+    m = [float(x.replace(',', '.')) for x in re.findall(r'сбор ([0-9.,]+) к/с', t)]
+    iq = [int(x) for x in re.findall(r'I/Q received (\d+)', t)]
+    return (max(m) if m else 0) > 0 or (max(iq) if iq else 0) > 0, (max(m) if m else 0), (max(iq) if iq else 0)
+
+class App:
+    def start(self):
+        self.hangs0 = set(glob.glob(REL + r'\hang_*.txt'))
+        self.log0 = 0            # the program starts sc_interp.log anew (ScLogInit)
+        env = dict(os.environ); env['__COMPAT_LAYER'] = 'RunAsInvoker'     # manifest asks for elevation; UI test without the probe runs with normal rights
+        self.p = subprocess.Popen([EXE], cwd=REL, env=env)
+        self.t0 = time.time()
+        self.h = None
+        for _ in range(300):
+            ws = [w for w in windows_of(self.p.pid) if 'ArtUs' in title(w) or 'Studio' in title(w)]
+            if ws: self.h = ws[0]; break
+            time.sleep(0.1)
+        if not self.h:
+            ws = windows_of(self.p.pid)
+            say('ERROR: main window not found; windows:', [title(w) for w in ws]); self.stop(); sys.exit(2)
+        time.sleep(4.0)       # dark interface is applied by the 0.5 s tick; Edan tab status
+        sc, fps, iq = scanning(self.log0)
+        say('started pid %d, window "%s"; acquisition in the log: %s (frames/s %.1f, I/Q %d)' % (self.p.pid, title(self.h)[:120], 'YES' if sc else 'no', fps, iq))
+        if sc:
+            say('PROBE IS SCANNING -> program closed at once (SC_CLOSE)'); self.stop(); sys.exit(3)
+        self.tab = u32.FindWindowExW(self.h, None, 'SysTabControl32', None)
+        self.page = u32.GetDlgItem(self.tab, 0x5CED)
+        return self
+
+    def ping(self):
+        r = ctypes.c_size_t(); t = time.perf_counter()
+        ok = u32.SendMessageTimeoutW(self.h, WM_NULL, 0, 0, 0, 10000, ctypes.byref(r))
+        return (time.perf_counter() - t) * 1000.0, bool(ok)
+
+    def stop(self):
+        u32.PostMessageW(self.h, WM_SYSCOMMAND, SC_CLOSE, 0)
+        try: self.p.wait(30)
+        except subprocess.TimeoutExpired: say('ERROR: program did not end in 30 s'); return
+        sc, fps, iq = scanning(self.log0)
+        import shutil; shutil.copy(LOG, os.path.join(OUT, 'sc_interp_%s_%s.log' % (sys.argv[1], time.strftime('%H%M%S'))))
+        new = sorted(set(glob.glob(REL + r'\hang_*.txt')) - self.hangs0)
+        say('closed (exit code %s); acquisition during the run: %s; new watchdog reports: %d %s' % (self.p.returncode, 'YES' if sc else 'no', len(new), new))
+        return new
+
+    def tab_click(self, idx):
+        PROCESS_ALL = 0x1F0FFF
+        hp = k32.OpenProcess(PROCESS_ALL, False, self.p.pid)
+        mem = k32.VirtualAllocEx(hp, None, 16, 0x3000, 0x04)
+        u32.SendMessageW(self.tab, TCM_GETITEMRECT, idx, mem)
+        rc = W.RECT(); n = ctypes.c_size_t()
+        k32.ReadProcessMemory(hp, mem, ctypes.byref(rc), 16, ctypes.byref(n))
+        k32.VirtualFreeEx(hp, mem, 0, 0x8000); k32.CloseHandle(hp)
+        x, y = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
+        lp = (y << 16) | (x & 0xFFFF)
+        u32.PostMessageW(self.tab, WM_LBUTTONDOWN, 1, lp); u32.PostMessageW(self.tab, WM_LBUTTONUP, 0, lp)
+        time.sleep(0.8)
+        return u32.SendMessageW(self.tab, 0x130B, 0, 0)     # TCM_GETCURSEL
+
+    def shot(self, path):
+        # screen capture of the window (what is on the screen); PrintWindow renders trackbars through WM_PRINTCLIENT without NM_CUSTOMDRAW
+        from PIL import ImageGrab
+        u32.ShowWindow(self.h, 9); u32.SetForegroundWindow(self.h); u32.BringWindowToTop(self.h)
+        time.sleep(0.7)
+        rc = W.RECT(); u32.GetWindowRect(self.h, ctypes.byref(rc))
+        try:
+            im = ImageGrab.grab(bbox=(rc.left, rc.top, rc.right, rc.bottom), all_screens=True)
+            if u32.GetForegroundWindow() == self.h and max(e[1] for e in im.getextrema()) > 30:
+                im.save(path); return path
+        except OSError: pass           # no interactive desktop for this session: screen grab fails
+        say('note: screen grab not available - PrintWindow (PW_RENDERFULLCONTENT) used for', path)
+        return self.shot_pw(path)
+
+    def shot_pw(self, path):
+        rc = W.RECT(); u32.GetWindowRect(self.h, ctypes.byref(rc))
+        w, hgt = rc.right - rc.left, rc.bottom - rc.top
+        for attempt in range(8):
+            hdc = u32.GetWindowDC(self.h); mdc = g32.CreateCompatibleDC(hdc); bmp = g32.CreateCompatibleBitmap(hdc, w, hgt)
+            g32.SelectObject(mdc, bmp)
+            u32.PrintWindow(self.h, mdc, 2)
+            buf = ctypes.create_string_buffer(w * hgt * 4)
+            class BIH(ctypes.Structure):
+                _fields_ = [('biSize', W.DWORD), ('biWidth', W.LONG), ('biHeight', W.LONG), ('biPlanes', W.WORD), ('biBitCount', W.WORD), ('biCompression', W.DWORD),
+                            ('biSizeImage', W.DWORD), ('biXPelsPerMeter', W.LONG), ('biYPelsPerMeter', W.LONG), ('biClrUsed', W.DWORD), ('biClrImportant', W.DWORD)]
+            bi = BIH(40, w, -hgt, 1, 32, 0, 0, 0, 0, 0, 0)
+            g32.GetDIBits(mdc, bmp, 0, hgt, buf, ctypes.byref(bi), 0)
+            g32.DeleteObject(bmp); g32.DeleteDC(mdc); u32.ReleaseDC(self.h, hdc)
+            im = Image.frombuffer('RGBA', (w, hgt), buf, 'raw', 'BGRA', 0, 1).convert('RGB')
+            ext = im.getextrema()
+            if max(e[1] for e in ext) > 30: im.save(path); return path
+            time.sleep(0.5)
+        say('ERROR: snapshot stays black:', path)
+
+def ini_sections():
+    cp = configparser.RawConfigParser(strict=False, interpolation=None); cp.optionxform = str
+    cp.read(INI, encoding='utf-8')
+    return {s: dict(cp.items(s)) for s in cp.sections()}
+
+def ini_set(sec, key, val):
+    k32.WritePrivateProfileStringW(sec, key, val, INI)
+
+def wait_log(pos, pat, timeout=5):
+    t = time.time()
+    while time.time() - t < timeout:
+        m = re.findall(pat, log_tail(pos))
+        if m: return m
+        time.sleep(0.2)
+    return []
+
+step = sys.argv[1]
+if step == 'a1':
+    before = ini_sections()
+    app = App().start()
+    s = app.page and u32.GetDlgItem(app.page, 3104)
+    lo, hi = u32.SendMessageW(s, TBM_GETRANGEMIN, 0, 0), u32.SendMessageW(s, TBM_GETRANGEMAX, 0, 0)
+    p0 = u32.SendMessageW(s, TBM_GETPOS, 0, 0)
+    say('Gain slider: range %d..%d, position at start %d' % (lo, hi, p0))
+    logp = log_size()
+    pings = []; steps = 0; t0 = time.perf_counter()
+    for k in range(10):
+        rng = range(lo, hi + 1) if k % 2 == 0 else range(hi, lo - 1, -1)
+        for pos in rng:
+            u32.SendMessageW(s, TBM_SETPOS, 1, pos)
+            u32.SendMessageW(app.page, WM_HSCROLL, (pos << 16) | TB_THUMBTRACK, s); steps += 1
+            if pos % 10 == 0: pings.append(app.ping()[0])
+        u32.SendMessageW(app.page, WM_HSCROLL, TB_ENDTRACK, s)
+        pings.append(app.ping()[0])
+    dt = time.perf_counter() - t0
+    time.sleep(2.0)
+    last = u32.SendMessageW(s, TBM_GETPOS, 0, 0)
+    say('10 passes, %d slider steps in %.2f s; main thread answer (WM_NULL) during the passes: mean %.1f ms, max %.1f ms (%d probes); last position %d' %
+        (steps, dt, sum(pings) / len(pings), max(pings), len(pings), last))
+    t = log_tail(logp)
+    rel = re.findall(r'\[INI\] \[slider released\] ScEdanApply: (\d+) calls, mean ([0-9.]+) ms, max ([0-9.]+) ms.*?ini: Put (\d+), queued (\d+), flushes (\d+), keys written (\d+)', t)
+    for i, r in enumerate(rel): say('  pass %d: ScEdanApply %s calls, mean %s ms, max %s ms; ini so far: Put %s, queued %s, flushes %s, keys written %s' % ((i + 1,) + r))
+    wr = re.findall(r'\[INI\] written (\d+) key\(s\), (\d+) unchanged, ([0-9.]+) ms \(worker thread\)(.*)', t)
+    say('  [INI] writes during the passes: %d flushes, keys written %d, flush time max %.1f ms' % (len(wr), sum(int(w[0]) for w in wr), max([float(w[2]) for w in wr] or [0])))
+    for w in wr[:12]: say('    written %s key(s), %s unchanged, %s ms%s' % (w[0], w[1], w[2], w[3][:200]))
+    lp2 = log_size()
+    hangs = app.stop()
+    t2 = log_tail(lp2)
+    for l in re.findall(r'.*\[INI\].*', t2): say('  exit log:', l.strip()[:400])
+    after = ini_sections()
+    say('ini sections before %d, after %d; missing after: %s' % (len(before), len(after), sorted(set(before) - set(after))))
+    for sec in sorted(set(before) | set(after)):
+        b, a = before.get(sec, {}), after.get(sec, {})
+        ch = [(k, b.get(k), a.get(k)) for k in sorted(set(b) | set(a)) if b.get(k) != a.get(k)]
+        if ch: say('  [%s] changed: %s' % (sec, '; '.join('%s: %s -> %s' % c for c in ch)))
+    exp = 20 + last      # Edan Gain slider: 20-80 dB, step 1 (label "Gain, dB (20-80, step 1 ...)"), position 0 = 20 dB
+    say('ini gain after exit = %s (slider position %d = %d dB) -> %s' % (after.get('edan', {}).get('gain'), last, exp, 'OK' if after.get('edan', {}).get('gain') == str(exp) else 'DIFFERENT'))
+    say('RESULT a1: watchdog reports %d -> %s' % (len(hangs or []), 'OK' if not hangs else 'FAILED'))
+elif step == 'a3':
+    app = App().start()
+    logp = log_size()
+    det = u32.GetDlgItem(app.page, 3132)
+    def dens(name):
+        p = log_size()
+        u32.SendMessageW(app.h, WM_TEST_DENSITY, DENS[name], 0)
+        time.sleep(0.6)
+        m = wait_log(p, r'line density .*? -> %s: Detail DR ([0-9.]+) -> ([0-9.]+) dB \(([^)]*)\)' % name)
+        t = title(app.h)
+        pos = u32.SendMessageW(det, TBM_GETPOS, 0, 0)
+        say('density %-6s: title "%s"; slider position %d; log: %s' % (name, re.sub(r'\s+', ' ', t)[:110], pos, m[-1] if m else '-'))
+        return float(m[-1][1]) if m else None
+    seq = []
+    for n in ['High', 'Low', 'Medium', 'High']: seq.append((n, dens(n)))
+    # move Detail DR on Low by +2 steps
+    dens('Low')
+    lo = u32.SendMessageW(det, TBM_GETPOS, 0, 0)
+    u32.SendMessageW(det, TBM_SETPOS, 1, lo + 2); u32.SendMessageW(app.page, WM_HSCROLL, ((lo + 2) << 16) | TB_THUMBTRACK, det); u32.SendMessageW(app.page, WM_HSCROLL, TB_ENDTRACK, det)
+    time.sleep(0.6)
+    say('Detail DR slider on Low moved by 2 steps: position %d -> %d; title "%s"' % (lo, lo + 2, re.sub(r'\s+', ' ', title(app.h))[:110]))
+    for n in ['High', 'Low', 'Medium', 'Low']: seq.append((n, dens(n)))
+    app.stop()
+    a = ini_sections().get('lcc', {})
+    say('ini [lcc] after exit: detail_dr=%s, detail_dr_high=%s, detail_dr_medium=%s, detail_dr_low=%s' % (a.get('detail_dr'), a.get('detail_dr_high'), a.get('detail_dr_medium'), a.get('detail_dr_low')))
+    say('sequence:', seq)
+elif step == 'a4':
+    names = {0: 'flat', 1: 'return', 2: 'return_bright'}
+    for want in [0, 2]:
+        app = App().start()
+        cb = u32.GetDlgItem(app.page, 3135)
+        cur = u32.SendMessageW(cb, CB_GETCURSEL, 0, 0)
+        u32.SendMessageW(cb, CB_SETCURSEL, want, 0)
+        u32.SendMessageW(app.page, WM_COMMAND, (CBN_SELCHANGE << 16) | 3135, cb)
+        time.sleep(0.8)
+        say('knee mode list: was %s -> chosen %s; title "%s"' % (names.get(cur), names[want], re.sub(r'\s+', ' ', title(app.h))[:120]))
+        app.stop()
+        say('ini [lcc] knee_mode after exit = %s' % ini_sections().get('lcc', {}).get('knee_mode'))
+        app = App().start()
+        cb = u32.GetDlgItem(app.page, 3135)
+        got = u32.SendMessageW(cb, CB_GETCURSEL, 0, 0)
+        say('after restart the list shows %s -> %s' % (names.get(got), 'OK' if got == want else 'FAILED'))
+        app.stop()
+elif step == 'shots':
+    prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
+    app = App().start()
+    tabs = [(2, 'edan'), (0, 'b_controls'), (1, 'frame_averaging'), (3, 'rf_controls')]
+    for idx, name in tabs:
+        cur = app.tab_click(idx)
+        if cur != idx: say('ERROR: tab %d wanted, %d selected' % (idx, cur))
+        p = app.shot(os.path.join(OUT, '%s_%s.png' % (prefix, name)))
+        say('snapshot', p)
+    t = log_tail(app.log0)
+    m = re.findall(r'dark interface applied.*', t)
+    say('log:', m[-1][:900] if m else 'dark interface not applied (dark_ui=0)')
+    app.stop()
+elif step == 'setdark':
+    ini_set('display', 'dark_ui', sys.argv[3]); say('ini [display] dark_ui =', sys.argv[3])

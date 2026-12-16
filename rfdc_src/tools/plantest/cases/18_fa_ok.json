@@ -1,0 +1,16 @@
+{
+  "plan_id": "PLAN-20261126-FA",
+  "experiment": "EXP-20261126-FA",
+  "description": "FA: замер с/без, наборы A и B, запись входа с fa.bin",
+  "settle_frames": 30,
+  "steps": [
+    {"op": "operator", "message": "Поставьте датчик на фантом. Не двигайте до следующего сообщения."},
+    {"op": "set", "depth_mm": 20, "density": "Standard", "kernel": "catrom", "display_own": 1, "native": "tiny"},
+    {"op": "set", "fa_on": 0}, {"op": "measure", "seconds": 10},
+    {"op": "set", "fa_on": 1, "fa_preset": "A"}, {"op": "measure", "seconds": 10},
+    {"op": "set", "fa_preset": "B", "fa_thr": 4.5}, {"op": "measure", "seconds": 10},
+    {"op": "set", "fa_tau": 0.3, "fa_thr": 3, "fa_win": 1.0},
+    {"op": "record_input", "label": "fa_motion", "script": [["Держите неподвижно",4],["Ведите медленно вправо",3],["Стоп, держите",4]]},
+    {"op": "operator", "message": "Готово. Датчик можно снимать."}
+  ]
+}

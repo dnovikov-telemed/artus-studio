@@ -1,0 +1,20 @@
+{
+  "plan_id": "PLAN-20261126-PERF",
+  "experiment": "EXP-20261126-PERF",
+  "description": "Производительность: штатный вывод против нашего, full/tiny, Low и High, 20 мм",
+  "settle_frames": 30,
+  "steps": [
+    {"op": "operator", "message": "Поставьте датчик на фантом. Не двигайте до конца замера."},
+    {"op": "set", "depth_mm": 20, "kernel": "catrom"},
+    {"op": "set", "density": "Low"},
+    {"op": "set", "display_own": 0, "native": "full"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "display_own": 1, "native": "full"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "display_own": 1, "native": "small"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "density": "High"},
+    {"op": "set", "display_own": 0, "native": "full"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "display_own": 1, "native": "full"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "display_own": 1, "native": "tiny"}, {"op": "measure", "seconds": 20},
+    {"op": "set", "display_own": 0, "native": "full"},
+    {"op": "operator", "message": "Замер выполнен. Датчик можно снимать."}
+  ]
+}

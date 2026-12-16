@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- C:\rx: build-only paths for RF Data Control (system environment is NOT changed).
+     Values set here override environment variables of the same name only inside this build. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <USGFWSDK>C:\rx\sdk\USGFW2 SDK 4.4.1b60\SDK\include\USGFWSDK</USGFWSDK>
+    <USGFWDDK>C:\rx\sdk\USGFW2 SDK 4.4.1b60\SDK\include\USGFWDDK</USGFWDDK>
+    <DSHOWBASECLASSES>C:\rx\dshow\Windows-classic-samples\Samples\Win7Samples\multimedia\directshow\baseclasses</DSHOWBASECLASSES>
+    <RxStrmbaseLibDir>C:\rx\dshow\lib\x64\Release</RxStrmbaseLibDir>
+  </PropertyGroup>
+</Project>

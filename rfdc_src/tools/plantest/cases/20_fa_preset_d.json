@@ -1,0 +1,7 @@
+{
+  "plan_id": "PLAN-20261126-FA-BAD2",
+  "steps": [
+    {"op": "set", "fa_preset": "D"},
+    {"op": "measure", "seconds": 10}
+  ]
+}

@@ -1,0 +1,80 @@
+{
+ "source": "test_frame0_I/Q.i16",
+ "calib": "calib_stdapod_20261211/calib_L15-7H40-A5_10MHz_P0_F13.csv",
+ "target": "target_edan_L12-5HQ_F8-11.csv",
+ "chain": "level_db -> LCC(knee_mode=return) -> to_x -> resample (Edan raster) -> gray, G46 DR60 TGC 0 pou",
+ "outputs": [
+  {
+   "file": "test_out_lccret_k0.68_knee12_w1.5.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "knee_mode": "return",
+   "bias": 0,
+   "k": 0.68,
+   "knee_db": 12.0,
+   "window_mm": 1.5
+  },
+  {
+   "file": "test_out_lccret_k0.62_knee10_w1.6.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "knee_mode": "return",
+   "bias": 0,
+   "k": 0.62,
+   "knee_db": 10.0,
+   "window_mm": 1.6
+  },
+  {
+   "file": "test_out_lccret_k0.50_knee6_w1.0.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "knee_mode": "return",
+   "bias": 0,
+   "k": 0.5,
+   "knee_db": 6.0,
+   "window_mm": 1.0
+  }
+ ]
+}

@@ -1,0 +1,993 @@
+﻿// ScDisplay.cpp — см. ScDisplay.h
+#include "stdafx.h"
+#include "ScDisplay.h"
+#include "ScRecorder.h"
+#include <chrono>
+#include <cmath>
+
+BEGIN_MESSAGE_MAP(ScOwnDisplay, CWnd)
+	ON_WM_PAINT()
+	ON_WM_ERASEBKGND()
+	ON_WM_NCHITTEST()
+END_MESSAGE_MAP()
+
+static long long DispNowUs()
+{
+	LARGE_INTEGER c, fq; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&fq);
+	return (c.QuadPart / fq.QuadPart) * 1000000LL + (c.QuadPart % fq.QuadPart) * 1000000LL / fq.QuadPart;
+}
+
+ScOwnDisplay::ScOwnDisplay()
+{
+	ZeroMemory(&m_bmi, sizeof(m_bmi));
+	m_bmi.h.biSize = sizeof(BITMAPINFOHEADER);
+	m_bmi.h.biPlanes = 1;
+	m_bmi.h.biBitCount = 8;
+	m_bmi.h.biCompression = BI_RGB;
+	m_bmi.h.biClrUsed = 256;
+	for (int i = 0; i < 256; i++)               // линейная серая шкала 0..255 (как в окне «Сравнение»)
+		m_bmi.pal[i].rgbRed = m_bmi.pal[i].rgbGreen = m_bmi.pal[i].rgbBlue = (BYTE)i;
+}
+
+ScOwnDisplay::~ScOwnDisplay() { Shutdown(); }
+
+BOOL ScOwnDisplay::CreateDisplay(CWnd* parent, const CRect& rc)
+{
+	CString cls = AfxRegisterWndClass(0, ::LoadCursor(NULL, IDC_ARROW), NULL, NULL);
+	if (!CreateEx(0, cls, L"ScOwnDisplay", WS_CHILD | WS_CLIPSIBLINGS, rc, parent, 0x5C0D))
+		return FALSE;
+	SetWindowPos(&wndTop, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	m_stop = false;
+	m_threadDone = false;
+	m_thread = std::thread([this]() { ThreadProc(); m_threadDone = true; });
+	m_faThDone = false;
+	m_faThread = std::thread([this]() { FaThreadProc(); m_faThDone = true; });     // 15.12d A2
+	return TRUE;
+}
+
+void ScOwnDisplay::Shutdown()
+{
+	m_stop = true;
+	m_cv.notify_all();
+	m_fqCv.notify_all();
+	if (m_faThread.joinable())                  // 15.12d A2: FA thread (one frame <= 20 ms)
+	{
+		for (int i = 0; i < 600 && !m_faThDone.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		if (m_faThDone.load()) m_faThread.join();
+		else { ScLog(L"ScInterp output: FA thread did not end in 3 s - detached"); m_faThread.detach(); }
+	}
+	m_calibLeft = 0;                            // Edan-калибровка: сбор кадров прекратить; расчёт (≤ 1 с) дождаться
+	if (m_calibThread.joinable()) m_calibThread.join();
+	if (!m_thread.joinable()) return;
+	// BUGS п.3: не ждать бесконечно — до 3 с, иначе запись в лог и отсоединить поток
+	for (int i = 0; i < 600 && !m_threadDone.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	if (m_threadDone.load()) m_thread.join();
+	else { ScLog(L"Вывод ScInterp: поток вывода не завершился за 3 с — отсоединён (BUGS п.3)"); m_thread.detach(); }
+}
+
+void ScOwnDisplay::SetEnabled(bool on)
+{
+	m_on = on;
+	if (m_hWnd)
+	{
+		ShowWindow(on ? SW_SHOWNOACTIVATE : SW_HIDE);
+		if (on) { SetWindowPos(&wndTop, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); Invalidate(FALSE); }
+	}
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::SetMap(std::shared_ptr<ScMap> m)
+{
+	{
+		std::lock_guard<std::mutex> g(m_inLock);
+		m_map = m;
+	}
+	// шаг лучей и шаг по глубине — для окна FA
+	if (m && m->beamPitchMm > 0 && m->dzMm > 0)
+	{
+		std::lock_guard<std::mutex> g(m_faLock);
+		m_faGeom.beamPitchMm = m->beamPitchMm;
+		m_faGeom.dzMm = m->dzMm;
+	}
+}
+
+void ScOwnDisplay::OnInputFrame(const BYTE* in, int n, int beams, int points, int pitch, int bits, long callNo, long long tUs)
+{
+	{
+		std::lock_guard<std::mutex> g(m_cntLock);
+		m_cnt.received++;
+	}
+	if (!m_on.load()) return;
+	// ArtUs Studio шаг 2: FA на каждом кадре сбора (до скан-конвертера), выход — в вывод ScInterp
+	const BYTE* src = in;
+	bool flags = false;
+	{
+		std::lock_guard<std::mutex> g(m_faLock);
+		// Edan-цепочка: при ней FA не работает (строки Usgfw2 не показываются)
+		const bool canFa = !m_edanOn.load() && m_faParams.on && bits == 8 && beams > 0 && points > 1 && pitch >= points && (long long)n >= (long long)beams * pitch;
+		if (canFa)
+		{
+			if (m_recTap && m_recTap->WantsFaSync()) { m_fa.Reset(); m_recTap->SetStartCall(callNo); }   // запись входа: FA с этого кадра заново
+			m_faOut.resize(n);
+			m_fa.Process(in, beams, points, pitch, m_faGeom, tUs, m_faOut.data());
+			if ((long long)pitch * beams < n) memcpy(m_faOut.data() + (size_t)pitch * beams, in + (size_t)pitch * beams, n - (size_t)pitch * beams);
+			m_faOutCall = callNo;
+			double a, mx; m_fa.TakeTiming(a, mx);
+			for (int s = 0; s < 2; s++) { m_faSum[s] += a; m_faCnt[s]++; if (mx > m_faMax[s]) m_faMax[s] = mx; }
+			if (m_recTap) m_recTap->OnFaFrame(m_faOut.data(), n, beams, points, pitch, bits, callNo, tUs);
+			src = m_faOut.data();
+			flags = m_motionMap.load();
+		}
+		else
+		{
+			m_fa.Reset();                   // при следующем включении — заново с текущего кадра
+			m_faOutCall = -1;
+		}
+		if (m_edanOn.load()) return;        // Edan-цепочка: показывается растр Edan из I/Q, строки Usgfw2 не копируются
+		std::unique_lock<std::mutex> g2(m_inLock, std::try_to_lock);   // BUGS п.3: колбэк не ждёт — поток вывода занят, кадр пропускается для показа (FA уже обновлён)
+		if (!g2.owns_lock()) return;
+		m_in.assign(src, src + n);          // копия (вход или выход FA); ёмкость буфера переиспользуется
+		m_inBeams = beams; m_inPoints = points; m_inPitch = pitch; m_inBits = bits;
+		if (flags) { m_inFlags = m_fa.Motion(); m_inFlagsP = points; } else m_inFlags.clear();
+		m_seq++;
+	}
+	m_cv.notify_one();
+}
+
+bool ScOwnDisplay::GetFaFrame(long callNo, std::vector<BYTE>& out, std::string& meta)
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	if (!m_faParams.on || m_faOutCall != callNo || m_faOut.empty()) return false;
+	out = m_faOut;
+	FaStats s = m_fa.Stats();
+	char b[512];
+	sprintf_s(b, "fa_on=1\nfa_tau=%.4f\nfa_thr=%.4f\nfa_win=%.4f\nfa_wb=%d\nfa_wp=%d\nfa_beam_pitch_mm=%.6f\nfa_dz_mm=%.6f\nfa_sigma=%.4f\nfa_kmin=%.5f\n"
+		"fa_dt_ms=%.3f\nfa_motion_pct=%.2f\nfa_suppression=%.3f\nfa_frames_since_reset=%lld\nfa_sigma_pct=%d\nfa_mode=%s\nfa_thr_levels=%.1f\nfa_flicker=%.3f\n",
+		m_faParams.tauS, m_faParams.thr, m_faParams.winMm, s.wb, s.wp, m_faGeom.beamPitchMm, m_faGeom.dzMm, s.sigma, s.kmin,
+		s.dtMs, s.motionPct, s.suppression, s.frames, m_faParams.sigmaPct, m_faParams.mode == 1 ? "sigma" : m_faParams.mode == 2 ? "zones" : "simple", m_faParams.thrLevels, s.flicker);
+	meta = b;
+	std::string zs = "fa_sigma_z=";             // BUGS п.2а: σt по 16 зонам глубины
+	for (int z = 0; z < FA_ZONES; z++) { char t[24]; sprintf_s(t, z ? ",%.3f" : "%.3f", s.sigmaZ[z]); zs += t; }
+	meta += zs + "\n";
+	return true;
+}
+
+void ScOwnDisplay::SetFaParams(const FaParams& p)
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	m_fa.SetParams(p);
+	m_faParams = m_fa.Params();     // с ограничениями диапазонов
+}
+
+FaParams ScOwnDisplay::GetFaParams()
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	return m_faParams;
+}
+
+FaStats ScOwnDisplay::GetFaStats()
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	return m_fa.Stats();
+}
+
+void ScOwnDisplay::TakeFaTiming(int slot, double& avgMs, double& maxMs, long long& frames)
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	slot &= 1;
+	frames = m_faCnt[slot];
+	avgMs = m_faCnt[slot] ? m_faSum[slot] / m_faCnt[slot] : 0;
+	maxMs = m_faMax[slot];
+	m_faSum[slot] = 0; m_faMax[slot] = 0; m_faCnt[slot] = 0;
+}
+
+FaGeom ScOwnDisplay::CurrentFaGeom()
+{
+	std::lock_guard<std::mutex> g(m_faLock);
+	return m_faGeom;
+}
+
+ScOwnDisplay::Counters ScOwnDisplay::GetCounters()
+{
+	std::lock_guard<std::mutex> g(m_cntLock);
+	return m_cnt;
+}
+
+long long ScOwnDisplay::TakeRenderMaxUs(int slot)
+{
+	std::lock_guard<std::mutex> g(m_cntLock);
+	long long v = m_renderMax[slot & 1];
+	m_renderMax[slot & 1] = 0;
+	return v;
+}
+
+std::wstring ScOwnDisplay::LastProblem()
+{
+	std::lock_guard<std::mutex> g(m_cntLock);
+	return m_problem;
+}
+
+bool ScOwnDisplay::RenderFrame(const std::vector<BYTE>& in, const ScMap& m, std::vector<BYTE>& out, ScKernel k, std::wstring* why)
+{
+	if (!m.Valid()) { if (why) *why = L"карта вывода ScInterp не построена"; return false; }
+	if ((long long)in.size() < (long long)m.pitch * (m.beams - 1) + m.points) { if (why) *why = L"input короче beams*pitch"; return false; }
+	const int stride = (m.width + 3) & ~3;
+	const size_t size = (size_t)stride * m.height;
+	if (out.size() != size) out.assign(size, 0);
+	ScInterpCallback::RenderK(in, m, out.data(), (LONG)size, k);
+	return true;
+}
+
+void ScOwnDisplay::ThreadProc()
+{
+	using namespace std::chrono;
+	long long lastSeq = 0;
+	auto lastDraw = steady_clock::now() - seconds(1);
+	std::vector<BYTE> work, rb;
+	std::vector<DWORD> o32;                    // карта движения (F3) — буфер этого потока
+	PalBmi bmiT = m_bmi;                       // своя копия BITMAPINFO (палитра) — не делится с главным потоком
+	// Edan-цепочка: расчёт в этом потоке (не в колбэке сбора)
+	long long lastIqSeq = 0;
+	std::vector<BYTE> iqWork;
+	EdanIqGeom iqGeom;
+	EdanChain chain;
+	int chainVer = -1;
+	std::vector<uint8_t> edanRM;               // [nz][nx]
+	EdanFa edanFa;                             // 15.12b frame averaging after_gray (state lives in this thread)
+	EdanIqGeom faGeom;                         // geometry of the averaged frames: depth / line density change -> reset at once
+	long long cineN = 0;                       // 15.12c: I/Q frames shown while frozen (Cine)
+	bool wasFrozen = false;
+	long long iqT = 0;
+	int palVer = m_palVer.load();
+	bool haveIq = false;
+	// 15.12d A2: averaged L from the FA thread (before_lcc); the last one taken = stored L for Freeze
+	long long lastAvgSeq = 0;
+	std::vector<float> avgHeld;
+	EdanIqGeom avgGeom; long long avgT = 0; FaPub avgPub;
+	bool haveAvg = false, lastLiveFromAvg = false;
+	std::shared_ptr<ScMap> edanMap, edanMapNat;
+	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; EdanIqGeom emG;
+	std::wstring emNote;
+	while (!m_stop.load())
+	{
+		std::shared_ptr<ScMap> map;
+		int beams, points, pitch, bits;
+		std::vector<BYTE> flags; int flagsP = 0;
+		bool edan = false, redrawOnly = false, takeAvg = false, takeIq = false, faThMode = false;
+		{
+			std::unique_lock<std::mutex> lk(m_inLock);
+			// 15.12d A2: FA thread on (Edan, FA mode on, before_lcc): live frames = averaged L from the FA thread;
+			// I+Q frames are taken only while frozen (Cine). Otherwise as before: every new I+Q frame.
+			auto newIq = [&] { return m_iqSeq != lastIqSeq && (!m_faThOn.load() || m_frozen.load()); };
+			auto newAvg = [&] { return m_faThOn.load() && m_avgSeq.load() != lastAvgSeq; };
+			// 15.12b: frozen (no new I/Q for 0.3 s or SetFrozen) + changed values -> recompute the last frame
+			auto wantRedraw = [&] { return m_edanOn.load() && (haveIq || haveAvg) && m_redraw.load() && (m_frozen.load() || DispNowUs() - m_iqLastUs.load() > 300000); };
+			m_cv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || (m_on.load() && (m_edanOn.load() ? (newAvg() || newIq() || wantRedraw()) : m_seq != lastSeq)); });
+			if (m_stop.load()) break;
+			edan = m_edanOn.load();
+			faThMode = m_faThOn.load();
+			takeAvg = edan && newAvg();
+			takeIq = edan && !takeAvg && newIq();
+			redrawOnly = edan && !takeAvg && !takeIq && wantRedraw();
+			if (!m_on.load() || (edan ? !(takeAvg || takeIq || redrawOnly) : m_seq == lastSeq)) continue;
+			// не чаще max_fps: ждём остаток интервала, затем берём самый свежий кадр
+			auto minDt = microseconds(1000000 / (std::max)(1, m_maxFps.load()));
+			auto now = steady_clock::now();
+			if (now - lastDraw < minDt)
+			{
+				lk.unlock();
+				std::this_thread::sleep_for(minDt - (now - lastDraw));
+				continue;
+			}
+			map = m_map;
+			if (edan)
+			{
+				m_redraw = false;
+				if (takeAvg) lastAvgSeq = m_avgSeq.load();
+				if (takeIq || (takeAvg && m_iqSeq != lastIqSeq))
+				{
+					iqWork.swap(m_iq);          // свежий кадр I/Q — себе; старый буфер — потоку RF
+					lastIqSeq = m_iqSeq;
+					iqGeom = m_iqGeom;
+					iqT = m_iqT;
+					haveIq = true;
+				}
+				beams = points = pitch = bits = 0;
+			}
+			else
+			{
+			work.swap(m_in);                // свежий кадр — себе; старый буфер — колбэку (ёмкость сохраняется)
+			lastSeq = m_seq;
+			beams = m_inBeams; points = m_inPoints; pitch = m_inPitch; bits = m_inBits;
+			flags.swap(m_inFlags); flagsP = m_inFlagsP;   // шаг 2: флаги движения FA (F3)
+			}
+		}
+		lastDraw = steady_clock::now();
+		std::wstring why;
+		if (edan)
+		{
+			// Edan-цепочка: I/Q -> 8 бит на растре Edan ([nx][nz], луч-major) -> вывод ScInterp с картой растра Edan
+			if (takeAvg)
+			{
+				std::lock_guard<std::mutex> a(m_avgLock);
+				if (!m_avgFresh) continue;          // already taken
+				avgHeld.swap(m_avgL); m_avgFresh = false;
+				avgGeom = m_avgGeom; avgT = m_avgT; avgPub = m_avgPub;
+				haveAvg = true;
+			}
+			const bool frozen = m_frozen.load();
+			if (frozen != wasFrozen) { cineN = 0; wasFrozen = frozen; }
+			// 15.12c: frozen - a new I/Q frame later than 200 ms after Freeze = Cine -> shown alone, without averaging
+			const bool lateFrame = takeIq && frozen && iqT > m_frozenAtUs.load() + 200000;
+			if (faThMode && takeIq && !lateFrame) continue;     // 15.12d: live I+Q frame - its averaged L comes from the FA thread
+			if (lateFrame) cineN++;
+			// 15.12c/d: a change while frozen -> recompute: after averaged live frames (before_lcc) - from the stored averaged L
+			// (nothing averaged anew); after Cine frames or without FA before_lcc - the last I/Q frame alone
+			const bool fromAvg = redrawOnly && cineN == 0 && lastLiveFromAvg && haveAvg && avgHeld.size() == (size_t)avgGeom.samples * avgGeom.beams;
+			const bool useL = takeAvg || fromAvg;
+			const EdanIqGeom curG = useL ? avgGeom : iqGeom;
+			EdanParams p; int thr; EdanFaParams fap;
+			{
+				std::lock_guard<std::mutex> g(m_edanLock);
+				p = m_edanP; thr = m_edanThreads; fap = m_edanFaP;
+				if (chainVer != m_edanProfVer) { chain.SetProfiles(m_edanCal, m_edanTgt); chainVer = m_edanProfVer; }
+			}
+			chain.SetThreads(thr);
+			EdanInput in;
+			in.L = curG.samples; in.R = curG.beams; in.dzMm = curG.dzMm; in.dxMm = curG.dxMm; in.z0Mm = curG.z0Mm;
+			if (useL) in.Lsrc = avgHeld.data();
+			else { in.I = (const int16_t*)iqWork.data() + 2; in.Q = (const int16_t*)iqWork.data() + 3; in.beamStride = iqGeom.pitchBytes / 2; in.sampleStride = 2; }
+			int nz = 0, nx = 0;
+			bool eok = false;
+			const bool single = redrawOnly || lateFrame;
+			if (!useL && (iqWork.size() < (size_t)iqGeom.pitchBytes * iqGeom.beams || iqGeom.beams < 2)) why = L"Edan: I/Q frame shorter than declared";
+			else if (useL && (avgHeld.size() != (size_t)curG.samples * curG.beams || curG.beams < 2)) why = L"Edan: averaged frame has a wrong size";
+			else
+			{
+				if (takeAvg)
+				{
+					// 15.12d A2: averaged L from the FA thread -> LCC -> x -> gray (no averaging here)
+					eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, nullptr, avgT);
+					lastLiveFromAvg = true;
+				}
+				else if (!single)
+				{
+					// live I+Q frame without the FA thread: FA after_gray here (mode / order / reset applied only to live frames)
+					if (fap != edanFa.Params()) edanFa.SetParams(fap);
+					if ((!frozen && m_faReset.exchange(false)) || iqGeom != faGeom) { edanFa.Reset(); faGeom = iqGeom; }
+					eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, &edanFa, iqT);
+					lastLiveFromAvg = false;
+				}
+				else eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, nullptr, iqT);
+				std::lock_guard<std::mutex> g(m_edanLock);
+				m_edanSt.single = single && !fromAvg;
+				m_edanSt.fromAvg = fromAvg;
+				m_edanSt.cineFrames = cineN;
+				if (fromAvg) { m_edanSt.avgMode = avgPub.mode; m_edanSt.avgFrames = avgPub.frames; }
+				if (redrawOnly && eok) m_edanSt.recomputed++;
+				if (eok)
+				{
+					m_shot.rm = edanRM; m_shot.nz = nz; m_shot.nx = nx; m_shot.p = p; m_shot.fromAvg = fromAvg; m_shot.redraw = redrawOnly; m_shot.seq++;
+					if (fromAvg) { m_shot.avgL = avgHeld; m_shot.L = in.L; m_shot.R = in.R; }     // only on recompute while frozen (rare)
+				}
+			}
+			if (eok)
+			{
+				const double dzO = chain.OutDzMm(), dxO = chain.OutDxMm();
+				if (!map || !map->Valid()) { why = L"Edan: ScInterp output map not built yet"; eok = false; }
+				else if (!edanMap || edanMapNat != map || emNz != nz || emNx != nx || emDz != dzO || emDx != dxO || emG != curG)
+				{
+					edanMap = BuildEdanMap(*map, nz, nx, dzO, dxO, curG, &emNote);
+					edanMapNat = map; emNz = nz; emNx = nx; emDz = dzO; emDx = dxO; emG = curG;
+					ScLog(L"Edan: raster map %dx%d (step %.4f mm in depth, %.4f mm across beams) onto output %dx%d: %s", nz, nx, dzO, dxO, map->width, map->height, emNote.c_str());
+				}
+				if (eok && edanMap)
+				{
+					map = edanMap;
+					beams = nx; points = nz; pitch = nz; bits = 8;
+				}
+				else if (eok) { why = L"Edan: raster map not built - " + emNote; eok = false; }
+			}
+			{
+				std::lock_guard<std::mutex> g(m_edanLock);
+				if (eok)
+				{
+					const double ms = chain.LastMs();
+					m_edanSt.frames++;
+					for (int s = 0; s < 2; s++) { m_edanSum[s] += ms; m_edanCnt[s]++; if (ms > m_edanMax[s]) m_edanMax[s] = ms; }
+					const double lm = chain.LastLccMs();
+					for (int s = 0; s < 2; s++) { m_lccSum[s] += lm; if (lm > m_lccMax[s]) m_lccMax[s] = lm; }
+					m_edanSt.lccWz = chain.LccWz(); m_edanSt.lccWx = chain.LccWx();
+					const double fm = chain.LastFaMs();
+					for (int s = 0; s < 2; s++) { m_efaSum[s] += fm; if (fm > m_efaMax[s]) m_efaMax[s] = fm; }
+					if (takeAvg)
+					{
+						// 15.12d: state of the FA thread for the frame shown
+						m_edanSt.faMode = avgPub.mode; m_edanSt.faOrder = EDAN_FA_BEFORE_LCC; m_edanSt.faFrames = avgPub.frames;
+						m_edanSt.faDtMs = avgPub.dtMs; m_edanSt.faAlpha = avgPub.alpha; m_edanSt.faKLo = avgPub.kLo; m_edanSt.faKHi = avgPub.kHi;
+					}
+					else if (!fromAvg)
+					{
+						m_edanSt.faMode = m_edanSt.single ? 0 : edanFa.Params().mode;
+						m_edanSt.faOrder = edanFa.Params().order;
+						m_edanSt.faFrames = m_edanSt.single ? 0 : edanFa.Frames();
+						m_edanSt.faDtMs = edanFa.LastDtMs(); m_edanSt.faAlpha = edanFa.LastAlpha();
+						if (edanFa.Params().mode == EDAN_FA_ADAPTIVE) { const FaStats as = edanFa.AdStats(); m_edanSt.faKLo = as.kLo; m_edanSt.faKHi = as.kHi; }
+						else m_edanSt.faKLo = m_edanSt.faKHi = edanFa.LastAlpha();
+					}
+					m_edanSt.nz = nz; m_edanSt.nx = nx; m_edanSt.outDz = chain.OutDzMm(); m_edanSt.outDx = chain.OutDxMm(); m_edanSt.g = curG;
+					m_edanSt.mapNote = emNote;
+					m_edanSt.problem.clear();
+				}
+				else m_edanSt.problem = why;
+			}
+			if (!eok)
+			{
+				std::lock_guard<std::mutex> g(m_cntLock);
+				m_cnt.skipped++; m_problem = why;
+				continue;
+			}
+		}
+		if (!map || !map->Valid()) why = L"карта вывода ScInterp ещё не построена";
+		else if (bits != 8) why = L"input не 8 бит";
+		else if (map->beams != beams || map->points != points || map->pitch != pitch) why = L"формат input сменился, карта ещё старая";
+		bool ok = false;
+		long long tr = 0, tb = 0;
+		if (why.empty())
+		{
+			long long t0 = DispNowUs();
+			ok = RenderFrame(work, *map, rb, m_kernel.load(), &why);
+			tr = DispNowUs() - t0;
+		}
+		if (ok)
+		{
+			{
+				// BUGS п.1/п.3 (26.11): рисование (GetDC/SetDIBitsToDevice) — БЕЗ замка m_outLock, из буферов этого потока;
+				// под замком только обмен буферов. Раньше поток держал m_outLock во время GDI-вызова, а главный поток в WM_PAINT
+				// этого же окна ждал m_outLock — возможное встречное ожидание.
+				const int W = map->width, H = map->height;
+				// ArtUs Studio шаг 2, F3: карта движения — места с m > T подсвечены красным ~30 % (ближайший луч/точка по карте)
+				bool use32 = false;
+				if (!flags.empty() && flagsP == map->points && (int)flags.size() >= map->beams * map->points)
+				{
+					const int so = (W + 3) & ~3;
+					o32.resize((size_t)W * H);
+					for (int y = 0; y < H; y++)
+					{
+						const int yy = map->flipY ? H - 1 - y : y;
+						const float v = map->v[y];
+						const int pv = v >= 0 ? (std::min)((int)(v + 0.5f), map->points - 1) : -1;
+						const BYTE* srow = rb.data() + (size_t)yy * so;
+						DWORD* drow = o32.data() + (size_t)yy * W;
+						for (int x = 0; x < W; x++)
+						{
+							const DWORD gv = srow[x];
+							DWORD px = gv | (gv << 8) | (gv << 16);
+							const float u = map->u[x];
+							if (pv >= 0 && u >= 0)
+							{
+								const int pb = (std::min)((int)(u + 0.5f), map->beams - 1);
+								if (flags[(size_t)pb * map->points + pv])
+								{
+									const DWORD r = (gv * 179 + 255 * 77) >> 8, gg = (gv * 179) >> 8;
+									px = (r << 16) | (gg << 8) | gg;
+								}
+							}
+							drow[x] = px;
+						}
+					}
+					use32 = true;
+				}
+				long long t1 = DispNowUs();
+				if (m_palVer.load() != palVer) { std::lock_guard<std::mutex> pl(m_palLock); bmiT = m_bmi; palVer = m_palVer.load(); }   // 15.12b tint
+				HDC dc = m_hWnd ? ::GetDC(m_hWnd) : NULL;
+				if (dc) { BlitBuf(dc, rb.data(), use32 ? o32.data() : nullptr, W, H, bmiT); DrawBanner(dc, W, H); ::ReleaseDC(m_hWnd, dc); }
+				tb = DispNowUs() - t1;
+				std::lock_guard<std::mutex> g(m_outLock);   // только обмен буферов — для WM_PAINT главного потока
+				m_out.swap(rb);
+				if (use32) m_out32.swap(o32);
+				m_out32On = use32;
+				m_outW = W; m_outH = H;
+			}
+		}
+		std::lock_guard<std::mutex> g(m_cntLock);
+		if (ok)
+		{
+			m_cnt.drawn++; m_cnt.renderSumUs += tr; m_cnt.renderCnt++; m_cnt.blitSumUs += tb;
+			for (auto& mx : m_renderMax) if (tr > mx) mx = tr;
+			m_problem.clear();
+		}
+		else { m_cnt.skipped++; m_problem = why; }
+	}
+}
+
+// d8 — 8 бит (строка (w+3)&~3), d32 — 32 бит (если не NULL, рисуется он); bmi — палитра 8 бит (копия вызывающего потока)
+void ScOwnDisplay::BlitBuf(HDC dc, const BYTE* d8, const DWORD* d32, int w, int h, PalBmi& bmi)
+{
+	if (w <= 0 || h <= 0) return;
+	if (d32)
+	{
+		BITMAPINFOHEADER b32{};
+		b32.biSize = sizeof(BITMAPINFOHEADER); b32.biWidth = w; b32.biHeight = -h; b32.biPlanes = 1; b32.biBitCount = 32; b32.biCompression = BI_RGB;
+		::SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, d32, (BITMAPINFO*)&b32, DIB_RGB_COLORS);
+		return;
+	}
+	if (!d8) return;
+	bmi.h.biWidth = w;
+	bmi.h.biHeight = -h;                        // сверху вниз
+	::SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, d8, (BITMAPINFO*)&bmi, DIB_RGB_COLORS);
+}
+
+void ScOwnDisplay::Blit(HDC dc)                 // главный поток, под m_outLock (WM_PAINT)
+{
+	if (m_out.empty() || m_outW <= 0 || m_outH <= 0) return;
+	const bool use32 = m_out32On && m_out32.size() >= (size_t)m_outW * m_outH;
+	BlitBuf(dc, m_out.data(), use32 ? m_out32.data() : nullptr, m_outW, m_outH, m_bmi);
+}
+
+void ScOwnDisplay::OnPaint()
+{
+	CPaintDC pdc(this);
+	std::lock_guard<std::mutex> g(m_outLock);
+	if (m_out.empty())
+	{
+		CRect rc; GetClientRect(&rc);
+		pdc.FillSolidRect(rc, RGB(0, 0, 0));
+		pdc.SetTextColor(RGB(220, 220, 220)); pdc.SetBkMode(TRANSPARENT);
+		pdc.TextOut(10, 10, L"Вывод ScInterp (F4): ждём кадр…");
+		return;
+	}
+	Blit(pdc.GetSafeHdc());
+	DrawBanner(pdc.GetSafeHdc(), m_outW, m_outH);
+}
+
+// 15.12: banner (e.g. "LCC ON" / "LCC OFF" after F12) - large text in the image for a given time
+void ScOwnDisplay::SetBanner(const std::wstring& text, int ms)
+{
+	{
+		std::lock_guard<std::mutex> g(m_bannerLock);
+		m_banner = text;
+		m_bannerUntil = GetTickCount64() + (unsigned long long)(std::max)(ms, 0);
+	}
+	if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE);    // also visible when frozen
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::DrawBanner(HDC dc, int w, int h)
+{
+	std::wstring t;
+	{
+		std::lock_guard<std::mutex> g(m_bannerLock);
+		if (GetTickCount64() < m_bannerUntil) t = m_banner;
+	}
+	if (t.empty() || !dc || w <= 0 || h <= 0) return;
+	const int fh = (std::max)(24, (std::min)(h / 8, w / 6));
+	HFONT f = ::CreateFontW(-fh, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+	                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+	HGDIOBJ of = ::SelectObject(dc, f);
+	SIZE sz{}; ::GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &sz);
+	const int x = (w - sz.cx) / 2, y = h / 6;
+	RECT bg{ x - fh / 3, y - fh / 8, x + sz.cx + fh / 3, y + sz.cy + fh / 8 };
+	HBRUSH br = ::CreateSolidBrush(RGB(0, 0, 0));
+	::FillRect(dc, &bg, br); ::DeleteObject(br);
+	::SetBkMode(dc, TRANSPARENT);
+	::SetTextColor(dc, RGB(255, 210, 0));
+	::TextOutW(dc, x, y, t.c_str(), (int)t.size());
+	::SelectObject(dc, of); ::DeleteObject(f);
+}
+
+// сторож (BUGS п.3): попытка взять каждый замок без ожидания — «занят» значит кто-то держит его прямо сейчас
+static const wchar_t* ScProbeOne(std::mutex& m) { if (!m.try_lock()) return L"ЗАНЯТ"; m.unlock(); return L"свободен"; }
+std::wstring ScOwnDisplay::ProbeLocks()
+{
+	std::wstring s = L"  вывод ScInterp: m_faLock "; s += ScProbeOne(m_faLock);
+	s += L", m_inLock "; s += ScProbeOne(m_inLock);
+	s += L", m_outLock "; s += ScProbeOne(m_outLock);
+	s += L", m_cntLock "; s += ScProbeOne(m_cntLock);
+	s += m_threadDone.load() ? L"; поток вывода завершён\r\n" : L"; поток вывода работает\r\n";
+	return s;
+}
+
+// =================================================================================================
+// Edan-цепочка (11.12): приём I/Q, параметры, карта растра Edan, калибровка
+// =================================================================================================
+static unsigned long long EdNowTick() { return GetTickCount64(); }
+
+void ScOwnDisplay::SetEdan(bool on)
+{
+	if (on != m_edanOn.load()) m_faReset = true;     // 15.12b: Edan chain on/off -> averaging anew
+	if (on && !m_edanOn.load())
+	{
+		std::lock_guard<std::mutex> g(m_edanLock);
+		m_edanSt = EdanStatus();
+		for (int s = 0; s < 2; s++) { m_edanSum[s] = 0; m_edanMax[s] = 0; m_edanCnt[s] = 0; }
+	}
+	m_edanOn = on;
+	UpdateFaThOn();
+	m_cv.notify_all();
+}
+
+// 15.12d A2: frame averaging before_lcc on every I+Q frame (acquisition rate), in its own thread.
+// L = 20 lg(|I+jQ| + floor) (EdanChain::LevelL, the same code as Render) -> EdanFa::ProcessL -> m_avgL for the output thread.
+// dt = actual interval between I+Q frames (arrival time in OnIqFrame). Frozen: frames later than 200 ms after Freeze (Cine)
+// are not averaged; reset (Run after Freeze, acquisition change) is taken only when not frozen.
+void ScOwnDisplay::FaThreadProc()
+{
+	using namespace std::chrono;
+	EdanChain lev;
+	EdanFa fa;
+	EdanIqGeom faGeom;
+	std::vector<float> x, keep;
+	while (!m_stop.load())
+	{
+		FaQItem it;
+		{
+			std::unique_lock<std::mutex> lk(m_fqLock);
+			m_fqCv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || !m_fq.empty(); });
+			if (m_stop.load()) break;
+			if (m_fq.empty()) continue;
+			it = std::move(m_fq.front());
+			m_fq.pop_front();
+		}
+		auto recycle = [&] { std::lock_guard<std::mutex> q(m_fqLock); if (m_fqFree.size() < 4) m_fqFree.push_back(std::move(it.buf)); };
+		EdanParams p; EdanFaParams fap; int thr;
+		{
+			std::lock_guard<std::mutex> g(m_edanLock);
+			p = m_edanP; fap = m_edanFaP; thr = m_edanThreads;
+		}
+		if (!m_faThOn.load() || fap.mode == EDAN_FA_OFF || fap.order != EDAN_FA_BEFORE_LCC) { fa.Reset(); recycle(); continue; }
+		const bool frozen = m_frozen.load();
+		if (frozen && it.tUs > m_frozenAtUs.load() + 200000) { m_faCineSkip++; recycle(); continue; }
+		if (it.buf.size() < (size_t)it.g.pitchBytes * it.g.beams || it.g.beams < 2 || it.g.samples < 2) { recycle(); continue; }
+		if (fap != fa.Params()) fa.SetParams(fap);
+		if ((!frozen && m_faResetTh.exchange(false)) || it.g != faGeom) { fa.Reset(); faGeom = it.g; }
+		const long long t0 = DispNowUs();
+		EdanInput in;
+		in.I = (const int16_t*)it.buf.data() + 2; in.Q = (const int16_t*)it.buf.data() + 3;
+		in.beamStride = it.g.pitchBytes / 2; in.sampleStride = 2;
+		in.L = it.g.samples; in.R = it.g.beams; in.dzMm = it.g.dzMm; in.dxMm = it.g.dxMm; in.z0Mm = it.g.z0Mm;
+		lev.SetThreads(thr);
+		lev.LevelL(in, p, x);
+		const long long t1 = DispNowUs();
+		recycle();
+		const bool tap = (bool)m_faTap;
+		if (tap) keep = x;
+		fa.ProcessL(x.data(), in.L, in.R, in.dzMm, in.dxMm, it.tUs);
+		const double levMs = (t1 - t0) / 1000.0, faMs = fa.LastMs();
+		if (tap) m_faTap(keep, x, it.g, it.tUs);
+		{
+			std::lock_guard<std::mutex> a(m_avgLock);
+			m_avgL.swap(x);
+			m_avgGeom = it.g; m_avgT = it.tUs; m_avgFresh = true;
+			m_avgPub.mode = fa.Params().mode; m_avgPub.frames = fa.Frames(); m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
+			if (fa.Params().mode == EDAN_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
+			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
+			for (int s = 0; s < 2; s++)
+			{
+				m_fathSum[s] += faMs; if (faMs > m_fathMax[s]) m_fathMax[s] = faMs;
+				m_levSum[s] += levMs; if (levMs > m_levMax[s]) m_levMax[s] = levMs;
+				m_fathCnt[s]++;
+			}
+		}
+		m_faThFrames++;
+		{ std::lock_guard<std::mutex> g(m_inLock); m_avgSeq++; }
+		m_cv.notify_all();
+	}
+}
+
+// 15.12d A2
+void ScOwnDisplay::UpdateFaThOn()
+{
+	bool on;
+	{
+		std::lock_guard<std::mutex> g(m_edanLock);
+		on = m_edanOn.load() && m_edanFaP.mode != EDAN_FA_OFF && m_edanFaP.order == EDAN_FA_BEFORE_LCC;
+	}
+	if (on != m_faThOn.exchange(on))
+	{
+		m_faResetTh = true;
+		if (!on)
+		{
+			std::lock_guard<std::mutex> q(m_fqLock);
+			while (!m_fq.empty()) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); }
+		}
+	}
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::SetEdanParams(const EdanParams& p)
+{
+	{
+		std::lock_guard<std::mutex> g(m_edanLock);
+		if (m_edanP == p) return;
+		m_edanP = p;
+	}
+	m_redraw = true;            // 15.12b: frozen frame is recomputed with the new values
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::SetEdanFa(const EdanFaParams& p)
+{
+	{
+		std::lock_guard<std::mutex> g(m_edanLock);
+		m_edanFaP = p;
+	}
+	UpdateFaThOn();
+}
+
+bool ScOwnDisplay::GetEdanShot(EdanShot& s)
+{
+	std::lock_guard<std::mutex> g(m_edanLock);
+	s = m_shot;
+	return s.seq > 0;
+}
+
+void ScOwnDisplay::SetFrozen(bool frozen)
+{
+	if (m_frozen.exchange(frozen) != frozen)
+	{
+		m_faReset = true;       // first frame after Run starts the averaging anew
+		m_faResetTh = true;
+		if (frozen) { m_frozenAtUs = DispNowUs(); m_redraw = true; m_cv.notify_all(); }
+	}
+}
+
+void ScOwnDisplay::SetTint(bool on, double r, double g, double b)
+{
+	{
+		std::lock_guard<std::mutex> l(m_palLock);
+		for (int i = 0; i < 256; i++)
+		{
+			auto c = [&](double f) { const double v = on ? i * f : i; return (BYTE)(v < 0 ? 0 : (v > 255 ? 255 : (int)std::lround(v))); };
+			m_bmi.pal[i].rgbRed = c(r); m_bmi.pal[i].rgbGreen = c(g); m_bmi.pal[i].rgbBlue = c(b);
+		}
+	}
+	m_palVer++;
+	m_redraw = true;
+	if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE);
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::SetEdanProfiles(const EdanProfile& calib, const EdanProfile& target)
+{
+	std::lock_guard<std::mutex> g(m_edanLock);
+	m_edanCal = calib; m_edanTgt = target;
+	m_edanProfVer++;
+}
+
+void ScOwnDisplay::SetEdanThreads(int n)
+{
+	std::lock_guard<std::mutex> g(m_edanLock);
+	m_edanThreads = (std::max)(1, (std::min)(n, 8));
+}
+
+void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g)
+{
+	if (!buf || g.beams < 2 || g.samples < 2 || g.pitchBytes < 4 * (g.samples + 1) || (g.pitchBytes & 1)) return;
+	const size_t need = (size_t)g.pitchBytes * g.beams;
+	if (len < need) return;
+	m_iqIn++;
+	m_iqLastTick = EdNowTick();
+	// калибровка: n кадров подряд (копии), затем расчёт в отдельном потоке
+	if (m_calibLeft.load() > 0)
+	{
+		std::lock_guard<std::mutex> gl(m_calibLock);
+		if (m_calibLeft.load() > 0)
+		{
+			if (!m_calibFrames.empty() && g != m_calibGeom)
+			{
+				m_calibLeft = 0; m_calibFrames.clear();
+				m_calibOk = false; m_calibErr = L"I/Q frame geometry changed during capture (depth, line density or frequency)";
+				m_calibWorking = false;
+				if (m_calibNotify) ::PostMessage(m_calibNotify, m_calibMsg, 0, 0);
+			}
+			else
+			{
+				m_calibGeom = g;
+				m_calibFrames.emplace_back(buf, buf + need);
+				if (--m_calibLeft == 0)
+				{
+					m_calibThread = std::thread([this]()
+					{
+						std::vector<std::vector<BYTE>> fr; EdanIqGeom cg; HWND nh; UINT nm;
+						double floorDb;
+						{ std::lock_guard<std::mutex> q(m_calibLock); fr.swap(m_calibFrames); cg = m_calibGeom; nh = m_calibNotify; nm = m_calibMsg; floorDb = m_calibFloor; }
+						std::vector<std::vector<float>> prof(fr.size());
+						for (size_t i = 0; i < fr.size(); i++)
+						{
+							EdanInput in;
+							in.I = (const int16_t*)fr[i].data() + 2; in.Q = (const int16_t*)fr[i].data() + 3;
+							in.beamStride = cg.pitchBytes / 2; in.sampleStride = 2; in.L = cg.samples; in.R = cg.beams;
+							in.dzMm = cg.dzMm; in.dxMm = cg.dxMm; in.z0Mm = cg.z0Mm;
+							EdanChain::CalibFrameProfile(in, prof[i], floorDb);
+							std::vector<BYTE>().swap(fr[i]);
+						}
+						std::vector<double> zq, pq;
+						const bool ok = EdanChain::CalibFinish(prof, cg.dzMm, cg.z0Mm, zq, pq);
+						{
+							std::lock_guard<std::mutex> q(m_calibLock);
+							m_calibOk = ok; m_calibErr = ok ? L"" : L"profile not computed";
+							m_calibZ.swap(zq); m_calibP.swap(pq); m_calibN = (int)prof.size();
+						}
+						m_calibWorking = false;
+						if (nh) ::PostMessage(nh, nm, ok ? 1 : 0, 0);
+					});
+				}
+			}
+		}
+	}
+	if (!(m_on.load() && m_edanOn.load())) return;
+	const long long tNow = DispNowUs();     // 15.12b: arrival time = acquisition interval for frame averaging
+	if (m_faThOn.load())
+	{
+		// 15.12d A2: every I+Q frame to the FA thread. The RF thread waits only for moving buffers (no computing under m_fqLock);
+		// queue of 3: full -> the oldest frame is thrown away (FA dropped)
+		std::vector<BYTE> b;
+		{ std::lock_guard<std::mutex> q(m_fqLock); if (!m_fqFree.empty()) { b.swap(m_fqFree.back()); m_fqFree.pop_back(); } }
+		b.assign(buf, buf + need);
+		{
+			std::lock_guard<std::mutex> q(m_fqLock);
+			if (m_fq.size() >= 3) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); m_faDropped++; }
+			FaQItem it; it.buf.swap(b); it.g = g; it.tUs = tNow;
+			m_fq.push_back(std::move(it));
+			m_faQueued++;
+		}
+		m_fqCv.notify_one();
+	}
+	{
+		std::unique_lock<std::mutex> lk(m_inLock, std::try_to_lock);   // как OnInputFrame: поток RF не ждёт поток вывода
+		if (!lk.owns_lock()) { m_iqLastUs = tNow; return; }
+		m_iq.assign(buf, buf + need);
+		m_iqGeom = g;
+		m_iqSeq++;
+		m_iqT = tNow;
+		m_iqLastUs = m_iqT;
+	}
+	m_cv.notify_one();
+}
+
+EdanStatus ScOwnDisplay::GetEdanStatus(int slot)
+{
+	std::lock_guard<std::mutex> g(m_edanLock);
+	slot &= 1;
+	EdanStatus s = m_edanSt;
+	s.on = m_edanOn.load();
+	s.iqIn = m_iqIn.load();
+	s.msAvg = m_edanCnt[slot] ? m_edanSum[slot] / m_edanCnt[slot] : 0;
+	s.msMax = m_edanMax[slot];
+	s.lccMsAvg = m_edanCnt[slot] ? m_lccSum[slot] / m_edanCnt[slot] : 0;
+	s.lccMsMax = m_lccMax[slot];
+	s.faMsAvg = m_edanCnt[slot] ? m_efaSum[slot] / m_edanCnt[slot] : 0;
+	s.faMsMax = m_efaMax[slot];
+	m_efaSum[slot] = 0; m_efaMax[slot] = 0;
+	// 15.12d A2: FA in its own thread
+	s.faThread = m_faThOn.load();
+	s.faQueued = m_faQueued.load(); s.faThFrames = m_faThFrames.load(); s.faDropped = m_faDropped.load(); s.faCineSkipped = m_faCineSkip.load();
+	{
+		std::lock_guard<std::mutex> a(m_avgLock);
+		if (s.faThread)
+		{
+			s.faMsAvg = m_fathCnt[slot] ? m_fathSum[slot] / m_fathCnt[slot] : 0; s.faMsMax = m_fathMax[slot];
+			s.faLevelMsAvg = m_fathCnt[slot] ? m_levSum[slot] / m_fathCnt[slot] : 0; s.faLevelMsMax = m_levMax[slot];
+		}
+		m_fathSum[slot] = 0; m_fathMax[slot] = 0; m_levSum[slot] = 0; m_levMax[slot] = 0; m_fathCnt[slot] = 0;
+	}
+	{ std::lock_guard<std::mutex> c(m_cntLock); s.displayed = m_cnt.drawn; }
+	m_edanSum[slot] = 0; m_edanMax[slot] = 0; m_edanCnt[slot] = 0; m_lccSum[slot] = 0; m_lccMax[slot] = 0;
+	const unsigned long long last = m_iqLastTick.load();
+	if (s.on && (last == 0 || EdNowTick() - last > 1500))
+		s.problem = L"no Hilbert I+Q frames (check: RF source is Hilbert I+Q, B mode, scanning is running)";
+	return s;
+}
+
+bool ScOwnDisplay::StartCalib(int n, HWND notify, UINT msg, std::wstring* why)
+{
+	if (CalibBusy()) { if (why) *why = L"calibration already running"; return false; }
+	if (m_calibThread.joinable()) m_calibThread.join();          // прошлый расчёт завершён (CalibBusy == false)
+	double floorDb;
+	{ std::lock_guard<std::mutex> e(m_edanLock); floorDb = m_edanP.c.levelFloor; }
+	m_calibFloor = floorDb;
+	std::lock_guard<std::mutex> g(m_calibLock);
+	m_calibFrames.clear(); m_calibFrames.reserve(n);
+	m_calibNotify = notify; m_calibMsg = msg;
+	m_calibOk = false; m_calibErr.clear(); m_calibZ.clear(); m_calibP.clear(); m_calibN = 0;
+	m_calibWorking = true;
+	m_calibLeft = (std::max)(1, n);
+	return true;
+}
+
+bool ScOwnDisplay::CancelCalib()
+{
+	std::lock_guard<std::mutex> g(m_calibLock);
+	if (m_calibLeft.load() <= 0) return false;
+	m_calibLeft = 0; m_calibFrames.clear();
+	m_calibWorking = false;
+	m_calibOk = false; m_calibErr = L"cancelled";
+	return true;
+}
+
+int ScOwnDisplay::CalibCollected()
+{
+	std::lock_guard<std::mutex> g(m_calibLock);
+	return (int)m_calibFrames.size();
+}
+
+bool ScOwnDisplay::TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, EdanIqGeom& g, int& frames, std::wstring& err)
+{
+	std::lock_guard<std::mutex> l(m_calibLock);
+	zq = m_calibZ; pq = m_calibP; g = m_calibGeom; frames = m_calibN; err = m_calibErr;
+	return m_calibOk;
+}
+
+// Карта растра Edan на окно вывода: столбец x -> x мм (по карте Usgfw2) -> луч RF -> луч растра Edan; ряд y -> глубина мм -> точка растра.
+// Координаты лучей RF (UsgBeamVector) и строк Usgfw2 (GetCoordinates4) сравниваются; если их поля не совпадают
+// (центр > 1 мм или ширина > 5 %) — растр растягивается на поле строк Usgfw2 по долям ширины (и это пишется в лог).
+std::shared_ptr<ScMap> ScOwnDisplay::BuildEdanMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const EdanIqGeom& g, std::wstring* note)
+{
+	if (!nat.Valid() || nz < 2 || nx < 2 || g.beams < 2 || g.dzMm <= 0 || g.dxMm <= 0 || outDz <= 0 || outDx <= 0 || nat.dzMm <= 0)
+	{ if (note) *note = L"no geometry"; return nullptr; }
+	auto m = std::make_shared<ScMap>();
+	m->width = nat.width; m->height = nat.height;
+	m->beams = nx; m->points = nz; m->pitch = nz;
+	m->flipY = nat.flipY; m->axialAA = nat.axialAA; m->layoutMode = nat.layoutMode; m->scalePxPerMm = nat.scalePxPerMm;
+	m->fillOutside = nat.fillOutside; m->layoutNote = nat.layoutNote;
+	m->beamPitchMm = outDx; m->dzMm = outDz;
+	m->u.assign(m->width, -1.0f);
+	m->v.assign(m->height, -1.0f);
+	const double fx = outDx / g.dxMm, fz = outDz / g.dzMm;          // шаг растра в лучах / точках RF
+	// поле строк Usgfw2 и поле лучей RF, мм
+	const bool haveX = (int)nat.lineXmm.size() == nat.beams && nat.beams >= 2;
+	const double rfA = g.x0Mm, rfB = g.x0Mm + g.xStepMm * (g.beams - 1);
+	bool absolute = false;
+	wchar_t nb[320];
+	if (haveX && g.xStepMm != 0)
+	{
+		const double nA = nat.lineXmm.front(), nB = nat.lineXmm.back();
+		const double cN = 0.5 * (nA + nB), cR = 0.5 * (rfA + rfB);
+		const double wN = std::fabs(nB - nA) * nat.beams / (nat.beams - 1), wR = std::fabs(rfB - rfA) * g.beams / (g.beams - 1);
+		absolute = std::fabs(cN - cR) <= 1.0 && wR > 0 && std::fabs(wN / wR - 1.0) <= 0.05;
+		swprintf_s(nb, L"Usgfw2 lines %d: x %.2f..%.2f mm (field %.2f mm); RF beams %d: x %.2f..%.2f mm (field %.2f mm, step %.4f mm); %s",
+			nat.beams, nA, nB, wN, g.beams, rfA, rfB, wR, g.dxMm, absolute ? L"mapped in mm" : L"FIELDS DO NOT MATCH - raster stretched to Usgfw2 line field");
+	}
+	else
+		swprintf_s(nb, L"no Usgfw2 line or RF beam coordinates - raster stretched to line field by width fraction; RF beams %d, step %.4f mm", g.beams, g.dxMm);
+	for (int x = 0; x < m->width; x++)
+	{
+		const float u = nat.u[x];
+		if (u < 0) continue;
+		double r;                                                       // дробный номер луча RF
+		if (absolute)
+		{
+			const int a = (std::min)((int)u, nat.beams - 2);
+			const double t = u - a;
+			const double xmm = nat.lineXmm[a] + t * (nat.lineXmm[a + 1] - nat.lineXmm[a]);
+			r = (xmm - g.x0Mm) / g.xStepMm;
+		}
+		else
+		{
+			const double frac = (u + 0.5) / nat.beams;                    // доля поля строк Usgfw2 (тот же порядок строк)
+			r = frac * g.beams - 0.5;
+		}
+		const double e = r / fx;
+		if (e < -0.5 || e > nx - 0.5) continue;
+		m->u[x] = (float)(std::min)((std::max)(e, 0.0), nx - 1.0);
+	}
+	int rows = 0;
+	for (int y = 0; y < m->height; y++)
+	{
+		const float v = nat.v[y];
+		if (v < 0) continue;
+		const double zmm = nat.d0Mm + v * nat.dzMm;
+		const double k = (zmm - g.z0Mm) / g.dzMm / fz;
+		if (k < 0 || k > nz - 1) continue;
+		m->v[y] = (float)k; rows++;
+	}
+	m->BuildKernels();
+	if (note)
+	{
+		wchar_t b2[200];
+		swprintf_s(b2, L"; depth: Usgfw2 step %.4f mm, RF %.5f mm, RF z0 %.2f mm; image rows %d of %d", nat.dzMm, g.dzMm, g.z0Mm, rows, m->height);
+		*note = std::wstring(nb) + b2;
+	}
+	return m;
+}

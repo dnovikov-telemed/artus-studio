@@ -1,0 +1,830 @@
+// Microsoft Visual C++ generated resource script.
+//
+#include "resource.h"
+
+#define APSTUDIO_READONLY_SYMBOLS
+/////////////////////////////////////////////////////////////////////////////
+//
+// Generated from the TEXTINCLUDE 2 resource.
+//
+#include "afxres.h"
+
+/////////////////////////////////////////////////////////////////////////////
+#undef APSTUDIO_READONLY_SYMBOLS
+
+/////////////////////////////////////////////////////////////////////////////
+// Russian (Russia) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+#pragma code_page(1251)
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Version
+//
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,1
+ PRODUCTVERSION 1,0,0,1
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x4L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "FileVersion", "1.0.0.1"
+            VALUE "InternalName", "sample.exe"
+            VALUE "OriginalFilename", "sample.exe"
+            VALUE "ProductVersion", "1.0.0.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END
+
+#endif    // Russian (Russia) resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+/////////////////////////////////////////////////////////////////////////////
+// Neutral resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_NEU)
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+#pragma code_page(1252)
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Dialog
+//
+
+IDD_SAMPLE_DIALOG DIALOGEX 0, 0, 953, 456
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    PUSHBUTTON      "Freeze/Run",IDC_FREEZE_BUTTON,11,417,50,24
+    LTEXT           "I Scale: 1",IDC_I_SCALE_STATIC,372,355,60,8
+    PUSHBUTTON      "<",IDC_I_SCALE_PREV_BUTTON,370,366,24,19
+    PUSHBUTTON      ">",IDC_I_SCALE_NEXT_BUTTON,396,366,24,19
+    LTEXT           "Q Scale: 1",IDC_Q_SCALE_STATIC,444,354,66,8
+    PUSHBUTTON      "<",IDC_Q_SCALE_PREV_BUTTON,442,366,24,19
+    PUSHBUTTON      ">",IDC_Q_SCALE_NEXT_BUTTON,468,366,24,19
+    LTEXT           "B FPS:",IDC_LBL_FPS_B,149,3,72,8
+    GROUPBOX        "Cine",IDC_STATIC,11,353,350,55
+    PUSHBUTTON      "<",IDC_CINE_PREV,17,365,24,19
+    PUSHBUTTON      "Play",IDC_CINE_PLAY,42,365,24,19
+    PUSHBUTTON      "Stop",IDC_CINE_STOP,66,365,24,19
+    PUSHBUTTON      ">",IDC_CINE_NEXT,90,365,24,19
+    LTEXT           "Frame (current/total):",IDC_STATIC,118,371,72,8
+    LTEXT           "-/-",IDC_CINE_FRAME,192,371,51,8
+    PUSHBUTTON      "<",IDC_DISPLAY_RANGE_PREV_BUTTON,442,418,24,19
+    PUSHBUTTON      ">",IDC_DISPLAY_RANGE_NEXT_BUTTON,468,418,24,19
+    CONTROL         "I, Q Autofit",IDC_AUTOFIT_CHECK,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,371,423,65,10
+    LTEXT           "Go to frame:",IDC_STATIC,246,371,42,8
+    EDITTEXT        IDC_GO_TO_FRAME_EDIT,292,367,27,14,ES_AUTOHSCROLL
+    PUSHBUTTON      "Go",IDC_GO_TO_FRAME_BUTTON,325,365,24,19
+    CONTROL         "",IDC_FRAME_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_DISABLED | WS_TABSTOP,22,389,330,15
+    EDITTEXT        IDC_FREEZE_AFTER_SCANNING_EDIT,164,423,27,14,ES_AUTOHSCROLL
+    LTEXT           "frames",IDC_FREEZE_AFTER_SCANNING_STATIC,199,426,39,8
+    CONTROL         "Freeze after scanning",IDC_FREEZE_AFTER_SCANNING_CHECK,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,69,425,86,10
+    CONTROL         "",IDC_MAIN_TAB,"SysTabControl32",WS_TABSTOP,589,0,357,449
+    LTEXT           "I, Q Display Range: ±8 bits",IDC_DISPLAY_RANGE_STATIC,421,406,96,8
+    LTEXT           "RF FPS:",IDC_LBL_FPS_RF,406,3,84,8
+    CONTROL         "SCAN MODE B",IDC_SCAN_MODE_B,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,513,28,61,10
+    CONTROL         "SCAN MODE BCD",IDC_SCAN_MODE_BCD,"Button",BS_AUTORADIOBUTTON | WS_TABSTOP,513,41,71,10
+    CONTROL         "SCAN MODE BPW",IDC_SCAN_MODE_BPW,"Button",BS_AUTORADIOBUTTON | WS_TABSTOP,513,54,72,10
+    GROUPBOX        "Scan Mode:",IDC_STATIC,507,17,79,54,WS_GROUP
+END
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// DESIGNINFO
+//
+
+#ifdef APSTUDIO_INVOKED
+GUIDELINES DESIGNINFO
+BEGIN
+    IDD_SAMPLE_DIALOG, DIALOG
+    BEGIN
+        LEFTMARGIN, 6
+        RIGHTMARGIN, 946
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 449
+    END
+END
+#endif    // APSTUDIO_INVOKED
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// AFX_DIALOG_LAYOUT
+//
+
+IDD_SAMPLE_DIALOG AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+#endif    // Neutral resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+/////////////////////////////////////////////////////////////////////////////
+// English (United States) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+#pragma code_page(1252)
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Dialog
+//
+
+IDD_B_CONTROLS DIALOGEX 0, 0, 311, 433
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    CONTROL         "B Standard",IDC_RADIO_B_STANDARD,"Button",BS_AUTORADIOBUTTON | WS_GROUP,16,30,51,10
+    CONTROL         "B WideView",IDC_RADIO_B_WIDEVIEW,"Button",BS_AUTORADIOBUTTON,16,54,53,10
+    PUSHBUTTON      "<",IDC_WIDEVIEW_ANGLE_PREV_BUTTON,77,46,23,24
+    PUSHBUTTON      ">",IDC_WIDEVIEW_ANGLE_NEXT_BUTTON,103,46,23,24
+    CONTROL         "B Compound",IDC_RADIO_B_COMPOUND,"Button",BS_AUTORADIOBUTTON,16,91,56,10
+    PUSHBUTTON      "<",IDC_COMPOUND_ANGLE_PREV_BUTTON,77,84,23,24
+    PUSHBUTTON      ">",IDC_COMPOUND_ANGLE_NEXT_BUTTON,103,84,23,24
+    PUSHBUTTON      "<",IDC_COMPOUND_FRAMES_PREV_BUTTON,77,123,23,24
+    PUSHBUTTON      ">",IDC_COMPOUND_FRAMES_NEXT_BUTTON,103,123,23,24
+    PUSHBUTTON      "<",IDC_COMPOUND_SUBFRAME_PREV_BUTTON,77,162,23,24
+    PUSHBUTTON      ">",IDC_COMPOUND_SUBFRAME_NEXT_BUTTON,103,162,23,24
+    PUSHBUTTON      "<",IDC_STEERING_ANGLE_PREV_BUTTON,15,211,42,24
+    PUSHBUTTON      ">",IDC_STEERING_ANGLE_NEXT_BUTTON,63,211,42,24
+    CONTROL         "Change Scan Direction",IDC_CHANGE_SCAN_DIRECTION_CHECK,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,17,246,89,10
+    PUSHBUTTON      "<",IDC_VIEW_AREA_PREV_BUTTON,15,278,42,24
+    PUSHBUTTON      ">",IDC_VIEW_AREA_NEXT_BUTTON,63,278,42,24
+    PUSHBUTTON      "<",IDC_DYNAMIC_RANGE_PREV_BUTTON,15,320,42,24
+    PUSHBUTTON      ">",IDC_DYNAMIC_RANGE_NEXT_BUTTON,63,320,42,24
+    PUSHBUTTON      "<",IDC_LINES_DENSITY_PREV_BUTTON,15,363,42,24
+    PUSHBUTTON      ">",IDC_LINES_DENSITY_NEXT_BUTTON,63,363,42,24
+    PUSHBUTTON      "<",IDC_DEPTH_PREV_BUTTON,191,18,42,24
+    PUSHBUTTON      ">",IDC_DEPTH_NEXT_BUTTON,239,18,42,24
+    CONTROL         "",IDC_B_GAIN_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,191,62,88,15
+    CONTROL         "",IDC_B_POWER_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,191,94,88,15
+    PUSHBUTTON      "<",IDC_FOCUS_PREV_BUTTON,191,124,42,24
+    PUSHBUTTON      ">",IDC_FOCUS_NEXT_BUTTON,239,124,42,24
+    PUSHBUTTON      "<",IDC_FREQUENCY_PREV_BUTTON,191,167,42,24
+    PUSHBUTTON      ">",IDC_FREQUENCY_NEXT_BUTTON,239,167,42,24
+    CONTROL         "",IDC_TGC_SLIDER1,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,192,233,88,15
+    CONTROL         "",IDC_TGC_SLIDER2,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,192,264,88,15
+    CONTROL         "",IDC_TGC_SLIDER3,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,192,296,88,15
+    CONTROL         "",IDC_TGC_SLIDER4,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,192,328,88,15
+    CONTROL         "",IDC_TGC_SLIDER5,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,192,360,88,15
+    LTEXT           "Depth:",IDC_DEPTH_CAPTION_STATIC,191,7,23,8
+    LTEXT           "0 mm",IDC_DEPTH_STATIC,221,7,60,8
+    LTEXT           "B Gain:",IDC_STATIC,191,49,24,8
+    LTEXT           "0 %",IDC_B_GAIN_STATIC,221,49,60,8
+    LTEXT           "B Power:",IDC_STATIC,191,81,30,8
+    LTEXT           "0 dB",IDC_B_POWER_STATIC,227,81,60,8
+    LTEXT           "Frequency:",IDC_STATIC,191,156,38,8
+    LTEXT           "0 MHz",IDC_FREQUENCY_STATIC,233,156,60,8
+    LTEXT           "Lines Density:",IDC_STATIC,15,352,46,8
+    LTEXT           "-",IDC_LINES_DENSITY_STATIC,73,352,53,8
+    LTEXT           "Focus:",IDC_STATIC,191,113,22,8
+    LTEXT           "0 mm",IDC_FOCUS_STATIC,219,113,53,8
+    LTEXT           "Angle:",IDC_WIDEVIEW_ANGLE_CAPTION_STATIC,77,35,22,8
+    LTEXT           "0 °",IDC_WIDEVIEW_ANGLE_STATIC,107,35,29,8
+    LTEXT           "Angle:",IDC_COMPOUND_ANGLE_CAPTION_STATIC,77,73,22,8
+    LTEXT           "0 °",IDC_COMPOUND_ANGLE_STATIC,107,73,29,8
+    LTEXT           "Frames Num.:",IDC_COMPOUND_FRAMES_CAPTION_STATIC,77,112,46,8
+    LTEXT           "1",IDC_COMPOUND_FRAMES_STATIC,127,112,11,8
+    LTEXT           "Compound Subframe:",IDC_COMPOUND_SUBFRAME_CAPTION_STATIC,79,151,70,8
+    LTEXT           "0",IDC_COMPOUND_SUBFRAME_STATIC,155,151,16,8
+    LTEXT           "Steering Angle:",IDC_STATIC,15,199,50,8
+    LTEXT           "0 °",IDC_STEERING_ANGLE_STATIC,73,199,43,8
+    LTEXT           "View Area:",IDC_STATIC,15,266,36,8
+    LTEXT           "0 %",IDC_VIEW_AREA_STATIC,73,266,43,8
+    LTEXT           "Dynamic Range:",IDC_STATIC,15,309,53,8
+    LTEXT           "0 dB",IDC_DYNAMIC_RANGE_STATIC,73,309,43,8
+    GROUPBOX        "TGC",IDC_STATIC,182,203,108,184
+    LTEXT           "0 mm: 0 %",IDC_TGC_STATIC1,191,220,87,8
+    LTEXT           "0 mm: 0 %",IDC_TGC_STATIC2,192,251,87,8
+    LTEXT           "0 mm: 0 %",IDC_TGC_STATIC3,192,282,87,8
+    LTEXT           "0 mm: 0 %",IDC_TGC_STATIC4,192,314,87,8
+    LTEXT           "0 mm: 0 %",IDC_TGC_STATIC5,192,346,87,8
+    GROUPBOX        "Scanning Type",IDC_STATIC,8,7,167,187
+    CONTROL         "",IDC_B_ICONTRAST_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,15,411,88,15
+    LTEXT           "iContrast:",IDC_STATIC,15,398,33,8
+    LTEXT           "0",IDC_B_ICONTRAST_STATIC,54,398,41,8
+END
+
+IDD_RF_CONTROLS DIALOGEX 0, 0, 314, 418
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    CONTROL         "Beamformer output (I, 16 bit)",IDC_RADIO_AFTER_SUM,
+                    "Button",BS_AUTORADIOBUTTON | WS_GROUP,21,20,164,10
+    CONTROL         "TFC filter output (I, 16 bit)",IDC_RADIO_AFTER_TFC,
+                    "Button",BS_AUTORADIOBUTTON,21,36,164,10
+    CONTROL         "Angle apodization output (I, 16 bit)",IDC_RADIO_AFTER_APODIZATION,
+                    "Button",BS_AUTORADIOBUTTON,21,50,164,10
+    CONTROL         "Hilbert transform output (I+Q, 16 bit + 16 bit)",IDC_RADIO_AFTER_HILBERT,
+                    "Button",BS_AUTORADIOBUTTON,21,66,164,10
+    GROUPBOX        "Window Position",IDC_STATIC,7,99,88,76
+    PUSHBUTTON      "^",IDC_BUTTON_POSITION_UP,39,112,24,19
+    PUSHBUTTON      "<",IDC_BUTTON_POSITION_LEFT,15,131,24,19
+    PUSHBUTTON      ">",IDC_BUTTON_POSITION_RIGHT,63,131,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_POSITION_DOWN,39,149,24,19
+    GROUPBOX        "Window Size",IDC_STATIC,114,99,88,76
+    PUSHBUTTON      "^",IDC_BUTTON_SIZE_UP,144,112,24,19
+    PUSHBUTTON      "<",IDC_BUTTON_SIZE_LEFT,120,131,24,19
+    PUSHBUTTON      ">",IDC_BUTTON_SIZE_RIGHT,168,131,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_SIZE_DOWN,144,149,24,19
+    PUSHBUTTON      "<",IDC_LINE_PREV_BUTTON,57,192,42,24
+    PUSHBUTTON      ">",IDC_LINE_NEXT_BUTTON,103,192,42,24
+    LTEXT           "RF Scan Line: -/-",IDC_RF_LINE,59,183,85,8
+    GROUPBOX        "RF Data Source Point",IDC_STATIC,7,7,194,89
+    GROUPBOX        "Sampling Period, ns",IDC_STATIC,7,225,99,60
+    CONTROL         "Auto",IDC_SAMPLING_PERIOD_AUTO_RADIO,"Button",BS_AUTORADIOBUTTON | WS_GROUP,16,241,31,10
+    CONTROL         "Manual",IDC_SAMPLING_PERIOD_MANUAL_RADIO,"Button",BS_AUTORADIOBUTTON,57,241,39,10
+    COMBOBOX        IDC_SAMPLING_PERIOD_MANUAL_COMBO,57,260,41,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "Channel data",IDC_RADIO_CHANNEL,"Button",BS_AUTORADIOBUTTON,21,81,59,10
+END
+
+IDD_CHANNEL_RF_CONTROLS DIALOGEX 0, 0, 382, 456
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "B mode frames / Channel data frames:",IDC_STATIC,7,12,124,8
+    EDITTEXT        IDC_CHANNEL_FRAMES_EDIT,7,28,40,14,ES_AUTOHSCROLL
+    PUSHBUTTON      "Confirm",IDC_CHANNEL_FRAMES_CONFIRM_BUTTON,59,28,50,14
+    LTEXT           "Transmit controls:",IDC_STATIC,7,58,58,8
+    LTEXT           "Receive controls:",IDC_STATIC,7,212,56,8
+    CONTROL         "",IDC_TRANSMIT_TAB,"SysTabControl32",0x0,7,70,342,137
+    CONTROL         "",IDC_RECEIVE_TAB,"SysTabControl32",0x0,7,224,342,201
+END
+
+IDD_RECORDING_CONTROLS DIALOGEX 0, 0, 316, 415
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "File size, MB:",IDC_LBL_FSize_RF,169,130,63,8
+    CONTROL         "Start",IDC_RADIO_WRITE_RF,"Button",BS_AUTORADIOBUTTON,167,21,32,10
+    CONTROL         "Stop",IDC_RADIO_STOP_RF,"Button",BS_AUTORADIOBUTTON,207,21,31,10
+    PUSHBUTTON      "Record Single Frame (directly to disk)",IDC_RECORD_SINGLE_FRAME_BUTTON,7,122,145,24
+    LTEXT           "1. Record Multiple Frames in real-time to disk (may reduce FPS and possible drop out of frames):",IDC_STATIC,9,14,145,27
+    LTEXT           "File:",IDC_STATIC,9,152,16,8
+    LTEXT           "-",IDC_FILE_NAME_STATIC,29,152,158,8
+    PUSHBUTTON      "Record N Frames (directly to disk)",IDC_RECORD_N_FRAMES_BUTTON,7,92,145,24
+    LTEXT           "N:",IDC_STATIC,169,98,12,8
+    EDITTEXT        IDC_RECORD_N_FRAMES_EDIT,183,96,49,14,ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "From:",IDC_STATIC,9,191,23,8
+    EDITTEXT        IDC_SAVE_FROM_EDIT,34,189,27,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_SAVE_TO_EDIT,81,189,27,14,ES_AUTOHSCROLL
+    LTEXT           "to",IDC_STATIC,67,191,12,8
+    PUSHBUTTON      "Save...",IDC_SAVE_BUTTON,119,183,61,24
+    LTEXT           "Save frames (from cine to memory):",IDC_STATIC,9,168,116,8
+    LTEXT           "2. Write N frames (optionally directly to disk, or from cine memory without drop out of frames to disk after freezing scanning):",IDC_STATIC,9,58,145,35
+END
+
+IDD_L1L2_CONTROLS DIALOGEX 0, 0, 311, 413
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Line 1",IDC_STATIC,11,7,20,8
+    LTEXT           "Line 2",IDC_STATIC,46,7,20,8
+    PUSHBUTTON      "Write",IDC_REGS_WRITE_BUTTON,79,18,44,19
+    EDITTEXT        IDC_LINE1_EDIT,7,20,27,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_LINE2_EDIT,42,20,27,14,ES_AUTOHSCROLL
+    LTEXT           "[1;n], 0-reset",IDC_STATIC,78,7,45,8
+    CONTROL         "Line1, Line2 interleaving",IDC_L1L2_INTERLEAVING_RADIO,
+                    "Button",BS_AUTORADIOBUTTON,12,48,93,10
+    CONTROL         "Line1, Line2 simultaneously",IDC_L1L2_SIMULTANEOUSLY_RADIO,
+                    "Button",BS_AUTORADIOBUTTON,12,64,103,10
+END
+
+IDD_SETTINGS_CONTROLS DIALOGEX 0, 0, 315, 417
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    PUSHBUTTON      "Save Settings to File...",IDC_SAVE_SETTINGS_TO_FILE,7,7,95,24
+    PUSHBUTTON      "Load Settings from File...",IDC_LOAD_SETTINGS_FROM_FILE,111,7,95,24
+    DEFPUSHBUTTON   "Set",IDOK,85,79,50,25
+    LTEXT           "Required cine size, MB:",IDC_STATIC,7,42,75,8
+    LTEXT           "(Takes effect after software restart)",IDC_STATIC,133,42,119,8
+    EDITTEXT        IDC_CINE_SIZE_EDIT,85,39,40,14,ES_AUTOHSCROLL
+    LTEXT           "Current cine size, MB:",IDC_STATIC,7,61,71,8
+    LTEXT           "-",IDC_CURRENT_CINE_SIZE_STATIC,88,61,35,8
+    LTEXT           "Max allowed cine size, MB:",IDC_STATIC,131,61,86,8
+    LTEXT           "-",IDC_MAX_ALLOWED_CINE_SIZE_STATIC,227,61,34,8
+    LTEXT           "Probe:",IDC_STATIC,7,127,22,8
+    PUSHBUTTON      "",IDC_PROBE_NAME_BUTTON,36,122,108,19
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 317, 416
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Artus RF Data Control",IDC_STATIC,17,31,72,8
+    LTEXT           "Version:                                2.3.0",IDC_STATIC,17,49,108,8
+    LTEXT           "Manufacturer:                      TELEMED",IDC_STATIC,17,68,120,8
+    LTEXT           "Address:                              Savanoriu pr. 178A, Vilnius, Lithuania (LT-02301)",IDC_STATIC,18,88,246,8
+    LTEXT           "Phone:                                 (+370-5) 2106272",IDC_STATIC,18,111,149,8
+    LTEXT           "Fax:                                     (+370-5) 2306733",IDC_STATIC,18,131,149,8
+    LTEXT           "Internet page:                     www.pcultrasound.com",IDC_STATIC,18,153,166,8
+    LTEXT           "Information:                         info@pcultrasound.com",IDC_STATIC,18,175,166,8
+    LTEXT           "Support:                               support@pcultrasound.com",IDC_STATIC,18,198,179,8
+END
+
+IDD_TX_PULSES DIALOGEX 0, 0, 342, 156
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Half Periods [pulses]:",IDC_STATIC,13,10,69,8
+    LTEXT           "Half Period [ns]:",IDC_STATIC,13,29,53,8
+    LTEXT           "Half Width [ns]:",IDC_STATIC,13,48,52,8
+    LTEXT           "First Half Polarity:",IDC_STATIC,13,68,58,8
+    LTEXT           "Pulse Current [A]:",IDC_STATIC,13,87,59,8
+    EDITTEXT        IDC_PERIODS_EDIT,82,7,40,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_PULSE_PERIOD_EDIT,82,26,40,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_PULSE_WIDTH_EDIT,82,45,40,14,ES_AUTOHSCROLL
+    CONTROL         "",IDC_PERIODS_SPIN,"msctls_updown32",UDS_ARROWKEYS,122,7,16,14
+    CONTROL         "",IDC_PULSE_PERIOD_SPIN,"msctls_updown32",UDS_ARROWKEYS,122,26,16,14
+    CONTROL         "",IDC_PULSE_WIDTH_SPIN,"msctls_updown32",UDS_ARROWKEYS,122,45,16,14
+    COMBOBOX        IDC_FIRST_PULSE_POLARITY_COMBO,82,67,56,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_PULSE_CURRENT_COMBO,82,86,56,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Reference Mode:",IDC_TXREFMODE,148,9,56,8
+    COMBOBOX        IDC_WAVEFORM_USAGEMODE_COMBO,146,20,178,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "",IDC_PIC_WAVEFORM,"Static",SS_OWNERDRAW,146,36,178,47
+    PUSHBUTTON      "Update Waveform",IDC_BTN_UPDATEWF,146,85,178,14
+END
+
+IDD_APERTURE DIALOGEX 0, 0, 235, 156
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Custom Focusing Delays:",IDC_STATIC,10,52,81,8
+    PUSHBUTTON      "Upload file...",IDC_UPLOAD_FILE_BUTTON,28,66,50,14
+    LTEXT           "Arbitrary Scanning Beams:",IDC_ARBBEAMS,10,86,86,8
+    PUSHBUTTON      "Upload file...",IDC_UPLOAD_FILE_ARBITRARY_BEAMS,28,100,50,14
+    PUSHBUTTON      "Save to file...",IDC_SAVE_FILE_BUTTON,106,66,50,14
+    LTEXT           "Custom Focusing:",IDC_CUSTOM_FOC,10,8,58,8
+    LTEXT           "Reference Mode:",IDC_CUSTOM_FOC2,19,17,56,8
+    COMBOBOX        IDC_DELAYS_USAGEMODE_COMBO,21,30,132,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_TRANSMIT_DELAYS_SHIFT DIALOGEX 0, 0, 235, 156
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Number in samples:",IDC_STATIC,7,7,63,8
+    EDITTEXT        IDC_NUMBER_EDIT,7,21,40,14,ES_AUTOHSCROLL
+    PUSHBUTTON      "Confirm",IDC_CONFIRM_BUTTON,61,21,50,14
+END
+
+IDD_CHANNEL_MAPPING DIALOGEX 0, 0, 235, 200
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Active channels:",IDC_STATIC,7,7,54,8
+    PUSHBUTTON      "All",IDC_ALL_BUTTON,79,149,50,14
+    PUSHBUTTON      "None",IDC_NONE_BUTTON,137,149,50,14
+    PUSHBUTTON      "Apply",IDC_APPLY_BUTTON,107,167,50,14
+END
+
+IDD_AGC DIALOGEX 0, 0, 340, 190
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    PUSHBUTTON      "Copy AGC Curve",IDC_COPY_AGC_CURVE_BUTTON,7,154,66,14
+    PUSHBUTTON      "Paste AGC Curve",IDC_PASTE_AGC_CURVE_BUTTON,7,169,66,14
+    PUSHBUTTON      "Save AGC Curve...",IDC_SAVE_AGC_CURVE_BUTTON,76,154,66,14
+    PUSHBUTTON      "Load AGC Curve...",IDC_LOAD_AGC_CURVE_BUTTON,76,169,66,14
+    LTEXT           "AGC (mm, code)",IDC_STATIC,166,152,53,8
+    LTEXT           "Depth",IDC_STATIC,156,160,20,8
+    LTEXT           "Value",IDC_STATIC,209,160,18,8
+    EDITTEXT        IDC_AGC_DEPTH_EDIT,146,169,40,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_AGC_VALUE_EDIT,200,169,40,14,ES_AUTOHSCROLL
+    CONTROL         "",IDC_AGC_DEPTH_SPIN,"msctls_updown32",UDS_ARROWKEYS,186,169,10,14
+    CONTROL         "",IDC_AGC_VALUE_SPIN,"msctls_updown32",UDS_ARROWKEYS,240,169,10,14
+    PUSHBUTTON      "Add",IDC_ADD_BUTTON,253,154,39,14
+    PUSHBUTTON      "Insert",IDC_INSERT_BUTTON,294,154,39,14
+    PUSHBUTTON      "Sort",IDC_SORT_BUTTON,253,169,39,14
+    PUSHBUTTON      "Delete",IDC_DELETE_BUTTON,294,169,39,14
+    CONTROL         "",IDC_AGC_DEPTH_VALUE_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP,253,7,80,142
+    LTEXT           "Hidden placeholder to set AGC curve position",IDC_AGC_CURVE_STATIC,7,7,241,142,NOT WS_VISIBLE | WS_BORDER
+END
+
+IDD_AFE DIALOGEX 0, 0, 235, 156
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "RIN_GAIN (RIN, Ohm; GAIN, dB):",IDC_STATIC_RIN_GAIN,7,7,116,8
+    LTEXT           "LPF_BW (Bandwidth, MHz):",IDC_STATIC_LPF_BW,7,37,116,8
+    LTEXT           "HPF_BW (F (-3 dB), MHz (40 MHz Fclk)):",IDC_STATIC_HPF_BW,7,67,144,8
+    LTEXT           "HPF_ATT (Attenuation, dB):",IDC_STATIC_HPF_ATT,7,97,116,8
+    COMBOBOX        IDC_RIN_GAIN_COMBO,7,18,132,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_LPF_BW_COMBO,7,48,132,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_HPF_BW_COMBO,7,78,132,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_HPF_ATT_COMBO,7,108,132,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_CDRF_CONTROLS DIALOGEX 0, 0, 314, 418
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    CONTROL         "Beamformer output (I, 16 bit)",IDC_RADIO_AFTER_SUMCD,
+                    "Button",BS_AUTORADIOBUTTON | WS_GROUP,21,20,164,10
+    CONTROL         "TFC filter output (I, 16 bit)",IDC_RADIO_AFTER_TFCCD,
+                    "Button",BS_AUTORADIOBUTTON,21,36,164,10
+    CONTROL         "Angle apodization output (I, 16 bit)",IDC_RADIO_AFTER_APODIZATIONCD,
+                    "Button",BS_AUTORADIOBUTTON,21,50,164,10
+    CONTROL         "Hilbert transform output (I+Q, 16 bit + 16 bit)",IDC_RADIO_AFTER_HILBERTCD,
+                    "Button",BS_AUTORADIOBUTTON,21,66,164,10
+    GROUPBOX        "Window Position",-1,7,99,88,76
+    PUSHBUTTON      "^",IDC_BUTTON_POSITION_UP,39,112,24,19
+    PUSHBUTTON      "<",IDC_BUTTON_POSITION_LEFT,15,131,24,19
+    PUSHBUTTON      ">",IDC_BUTTON_POSITION_RIGHT,63,131,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_POSITION_DOWN,39,149,24,19
+    GROUPBOX        "Window Size",-1,114,99,88,76
+    PUSHBUTTON      "^",IDC_BUTTON_SIZE_UP,144,112,24,19
+    PUSHBUTTON      "<",IDC_BUTTON_SIZE_LEFT,120,131,24,19
+    PUSHBUTTON      ">",IDC_BUTTON_SIZE_RIGHT,168,131,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_SIZE_DOWN,144,149,24,19
+    PUSHBUTTON      "<",IDC_LINE_PREV_BUTTON,13,192,42,24
+    PUSHBUTTON      ">",IDC_LINE_NEXT_BUTTON,59,192,42,24
+    LTEXT           "CD Scan Line: -/-",IDC_CDRF_LINE,15,183,85,8
+    GROUPBOX        "RF Data Source Point",-1,7,7,194,77
+    PUSHBUTTON      "<",IDC_PRF_PREV_BUTTON,18,250,42,24
+    LTEXT           "PRF:",IDC_PRF,20,240,17,8
+    LTEXT           "",IDC_PRF_VALUE,38,240,51,8
+    PUSHBUTTON      ">",IDC_PRF_NEXT_BUTTON,61,250,42,24
+    PUSHBUTTON      "<",IDC_PS_PREV_BUTTON,18,286,42,24
+    LTEXT           "Packet Size:",IDC_PACKETSIZE,20,277,54,8
+    LTEXT           "",IDC_PACKETSIZE_VALUE,70,277,32,8
+    PUSHBUTTON      ">",IDC_PS_NEXT_BUTTON,62,286,42,24
+    PUSHBUTTON      "<",IDC_LD_PREV_BUTTON,17,323,42,24
+    LTEXT           "Lines Density:",IDC_LINESDENSITYCD,19,314,54,8
+    LTEXT           "",IDC_LINESDENSITY_VALUE,70,314,31,8
+    PUSHBUTTON      ">",IDC_LD_NEXT_BUTTON,61,323,42,24
+    PUSHBUTTON      "<",IDC_CDFREQ_PREV_BUTTON,116,250,42,24
+    LTEXT           "CD Frequecny:",IDC_CDFREQ,118,240,49,8
+    LTEXT           "",IDC_CDFREQ_VALUE,167,240,32,8
+    PUSHBUTTON      ">",IDC_CDFREQ_NEXT_BUTTON,160,250,42,24
+    CONTROL         "",IDC_CD_GAIN_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,115,298,88,15
+    LTEXT           "CD Gain:",IDC_CD_GAIN,115,284,29,8
+    LTEXT           "0 %",IDC_CD_GAIN_STATIC,145,284,60,8
+    PUSHBUTTON      "<",IDC_PS_REV_PREV_BUTTON,116,192,42,24
+    PUSHBUTTON      ">",IDC_PS_REV_NEXT_BUTTON,162,192,42,24
+    LTEXT           "CD Packet: -/-",IDC_CDPACKET,118,182,85,8
+    PUSHBUTTON      "<",IDC_CDSTEERANGLE_PREV_BUTTON,115,323,42,24
+    LTEXT           "CD SteerAngle:",IDC_CDSTEERANGLE,117,314,50,8
+    LTEXT           "",IDC_CDSTEERANGLE_VALUE,167,314,32,8
+    PUSHBUTTON      ">",IDC_CDSTEERANGLE_NEXT_BUTTON,159,323,42,24
+END
+
+IDD_PWRF_CONTROLS DIALOGEX 0, 0, 314, 418
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    GROUPBOX        "SV Position",-1,7,94,88,76
+    PUSHBUTTON      "^",IDC_BUTTON_POSITION_UPPW,39,107,24,19
+    PUSHBUTTON      "<",IDC_BUTTON_POSITION_LEFTPW,15,126,24,19
+    PUSHBUTTON      ">",IDC_BUTTON_POSITION_RIGHTPW,63,126,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_POSITION_DOWNPW,39,144,24,19
+    GROUPBOX        "SV Size",-1,98,94,33,76
+    PUSHBUTTON      "^",IDC_BUTTON_SIZE_UPPW,103,107,24,19
+    PUSHBUTTON      "v",IDC_BUTTON_SIZE_DOWNPW,103,144,24,19
+    PUSHBUTTON      "<",IDC_PRF_PREV_BUTTONPW,18,193,42,24
+    LTEXT           "PRF:",IDC_PRF,20,183,17,8
+    LTEXT           "",IDC_PRF_VALUEPW,38,183,51,8
+    PUSHBUTTON      ">",IDC_PRF_NEXT_BUTTONPW,61,193,42,24
+    PUSHBUTTON      "<",IDC_PWFREQ_PREV_BUTTON,116,193,42,24
+    LTEXT           "PW Frequecny:",IDC_CDFREQ,118,183,50,8
+    LTEXT           "",IDC_PWFREQ_VALUE,167,183,32,8
+    PUSHBUTTON      ">",IDC_PWFREQ_NEXT_BUTTON,160,193,42,24
+    CONTROL         "",IDC_PW_GAIN_SLIDER,"msctls_trackbar32",TBS_NOTICKS | WS_TABSTOP,115,241,88,15
+    LTEXT           "PW Gain:",IDC_PW_GAIN,115,227,30,8
+    LTEXT           "0 %",IDC_PW_GAIN_STATIC,145,227,60,8
+    PUSHBUTTON      "<",IDC_PWSTEERANGLE_PREV_BUTTON,17,235,42,24
+    LTEXT           "PW SteerAngle:",IDC_PWSTEERANGLE,19,226,52,8
+    LTEXT           "",IDC_PWSTEERANGLE_VALUE,72,225,32,8
+    PUSHBUTTON      ">",IDC_PWSTEERANGLE_NEXT_BUTTON,61,235,42,24
+    LTEXT           "",IDC_SV_VALUE,105,130,22,8
+    CONTROL         "Beamformer output (I, 16 bit)",IDC_RADIO_AFTER_SUMCD,
+                    "Button",BS_AUTORADIOBUTTON | WS_GROUP,21,20,164,10
+    CONTROL         "TFC filter output (I, 16 bit)",IDC_RADIO_AFTER_TFCCD,
+                    "Button",BS_AUTORADIOBUTTON,21,36,164,10
+    CONTROL         "Angle apodization output (I, 16 bit)",IDC_RADIO_AFTER_APODIZATIONCD,
+                    "Button",BS_AUTORADIOBUTTON,21,50,164,10
+    CONTROL         "Hilbert transform output (I+Q, 16 bit + 16 bit)",IDC_RADIO_AFTER_HILBERTCD,
+                    "Button",BS_AUTORADIOBUTTON,21,66,164,10
+    GROUPBOX        "RF Data Source Point",-1,7,7,194,77
+END
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// DESIGNINFO
+//
+
+#ifdef APSTUDIO_INVOKED
+GUIDELINES DESIGNINFO
+BEGIN
+    IDD_B_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 304
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 426
+    END
+
+    IDD_RF_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 307
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 411
+    END
+
+    IDD_CHANNEL_RF_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 375
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 449
+    END
+
+    IDD_RECORDING_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 309
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 408
+    END
+
+    IDD_L1L2_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 304
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 406
+    END
+
+    IDD_SETTINGS_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 308
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 410
+    END
+
+    IDD_ABOUT, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 310
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 409
+    END
+
+    IDD_TX_PULSES, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 335
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 149
+    END
+
+    IDD_APERTURE, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 228
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 149
+    END
+
+    IDD_TRANSMIT_DELAYS_SHIFT, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 228
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 149
+    END
+
+    IDD_CHANNEL_MAPPING, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 228
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 193
+    END
+
+    IDD_AGC, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 333
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 183
+    END
+
+    IDD_AFE, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 228
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 149
+    END
+
+    IDD_CDRF_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 307
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 411
+    END
+
+    IDD_PWRF_CONTROLS, DIALOG
+    BEGIN
+        LEFTMARGIN, 7
+        RIGHTMARGIN, 307
+        TOPMARGIN, 7
+        BOTTOMMARGIN, 411
+    END
+END
+#endif    // APSTUDIO_INVOKED
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// AFX_DIALOG_LAYOUT
+//
+
+IDD_B_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_RF_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_CHANNEL_RF_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_RECORDING_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_L1L2_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_SETTINGS_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_ABOUT AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_TX_PULSES AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_APERTURE AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_TRANSMIT_DELAYS_SHIFT AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_CHANNEL_MAPPING AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_AGC AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_AFE AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_CDRF_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+IDD_PWRF_CONTROLS AFX_DIALOG_LAYOUT
+BEGIN
+    0
+END
+
+#endif    // English (United States) resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+/////////////////////////////////////////////////////////////////////////////
+// Lithuanian (Lithuania) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_LTH)
+LANGUAGE LANG_LITHUANIAN, SUBLANG_LITHUANIAN
+#pragma code_page(1257)
+
+#ifdef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+//
+// TEXTINCLUDE
+//
+
+1 TEXTINCLUDE 
+BEGIN
+    "resource.h\0"
+END
+
+2 TEXTINCLUDE 
+BEGIN
+    "#include ""afxres.h""\r\n"
+    "\0"
+END
+
+3 TEXTINCLUDE 
+BEGIN
+    "#define _AFX_NO_SPLITTER_RESOURCES\r\n"
+    "#define _AFX_NO_OLE_RESOURCES\r\n"
+    "#define _AFX_NO_TRACKER_RESOURCES\r\n"
+    "#define _AFX_NO_PROPERTY_RESOURCES\r\n"
+    "\r\n"
+    "#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)\r\n"
+    "LANGUAGE 25, 1\r\n"
+    "#pragma code_page(1251)\r\n"
+    "#include ""res\\sample.rc2""  // non-Microsoft Visual C++ edited resources\r\n"
+    "#include ""afxres.rc""     // Standard components\r\n"
+    "#endif\r\n"
+    "\0"
+END
+
+#endif    // APSTUDIO_INVOKED
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Icon
+//
+
+// Icon with lowest ID value placed first to ensure application icon
+// remains consistent on all systems.
+IDR_MAINFRAME           ICON                    "res\\sample.ico"
+
+#endif    // Lithuanian (Lithuania) resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+
+#ifndef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+//
+// Generated from the TEXTINCLUDE 3 resource.
+//
+#define _AFX_NO_SPLITTER_RESOURCES
+#define _AFX_NO_OLE_RESOURCES
+#define _AFX_NO_TRACKER_RESOURCES
+#define _AFX_NO_PROPERTY_RESOURCES
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
+LANGUAGE 25, 1
+#pragma code_page(1251)
+#include "res\sample.rc2"  // non-Microsoft Visual C++ edited resources
+#include "afxres.rc"     // Standard components
+#endif
+
+/////////////////////////////////////////////////////////////////////////////
+#endif    // not APSTUDIO_INVOKED
+

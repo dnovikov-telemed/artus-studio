@@ -1,0 +1,772 @@
+// EdanChain.cpp — см. EdanChain.h. Эталон: C:\rx\edan_chain\edan_chain.py.
+#include "EdanChain.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <thread>
+#include <chrono>
+#include <emmintrin.h>
+
+bool EdanConsts::operator==(const EdanConsts& o) const
+{
+	return gainMin == o.gainMin && gainMax == o.gainMax && gainStep == o.gainStep && gainDefault == o.gainDefault && gainRef == o.gainRef &&
+		drMin == o.drMin && drMax == o.drMax && drStep == o.drStep && drDefault == o.drDefault && pivotGray == o.pivotGray &&
+		tgcCount == o.tgcCount && tgcRangeDb == o.tgcRangeDb && tgcSigmaFrac == o.tgcSigmaFrac && tgcBumpSigmaFrac == o.tgcBumpSigmaFrac &&
+		linePitchMm == o.linePitchMm && samplePitchMm == o.samplePitchMm && aaFwhmFrac == o.aaFwhmFrac && levelFloor == o.levelFloor;
+}
+
+std::wstring EdanConsts::Check() const
+{
+	std::wstring e;
+	auto bad = [&](bool c, const wchar_t* t) { if (c) { if (!e.empty()) e += L"; "; e += t; } };
+	bad(!(gainMin < gainMax) || !(gainStep > 0), L"need gain_min < gain_max, gain_step > 0");
+	bad(!(drMin > 0 && drMin < drMax) || !(drStep > 0), L"need 0 < dr_min < dr_max, dr_step > 0");
+	bad(tgcCount < 1 || tgcCount > EDAN_TGC_MAX, L"need tgc_count 1..16");
+	bad(!(tgcRangeDb > 0), L"need tgc_range_db > 0");
+	bad(!(tgcSigmaFrac > 0) || !(tgcBumpSigmaFrac > 0), L"need tgc_sigma_frac > 0, tgc_bump_sigma_frac > 0");
+	bad(!(linePitchMm > 0) || !(samplePitchMm > 0), L"need line_pitch_mm > 0, sample_pitch_mm > 0");
+	bad(!(aaFwhmFrac >= 0 && aaFwhmFrac <= 10), L"need aa_fwhm_frac 0..10");
+	bad(!(levelFloor > 0), L"need level_floor > 0");
+	return e;
+}
+
+std::wstring EdanConsts::Diff(const EdanConsts& o) const
+{
+	std::wstring d;
+	auto one = [&](const wchar_t* n, double a, double b) { if (a != b) { wchar_t t[128]; swprintf_s(t, L"%s%s: %.10g -> %.10g", d.empty() ? L"" : L"; ", n, a, b); d += t; } };
+	one(L"gain_min", gainMin, o.gainMin); one(L"gain_max", gainMax, o.gainMax); one(L"gain_step", gainStep, o.gainStep);
+	one(L"gain_default", gainDefault, o.gainDefault); one(L"gain_ref", gainRef, o.gainRef);
+	one(L"dr_min", drMin, o.drMin); one(L"dr_max", drMax, o.drMax); one(L"dr_step", drStep, o.drStep); one(L"dr_default", drDefault, o.drDefault);
+	one(L"pivot_gray", pivotGray, o.pivotGray); one(L"tgc_count", tgcCount, o.tgcCount); one(L"tgc_range_db", tgcRangeDb, o.tgcRangeDb);
+	one(L"tgc_sigma_frac", tgcSigmaFrac, o.tgcSigmaFrac); one(L"tgc_bump_sigma_frac", tgcBumpSigmaFrac, o.tgcBumpSigmaFrac);
+	one(L"line_pitch_mm", linePitchMm, o.linePitchMm); one(L"sample_pitch_mm", samplePitchMm, o.samplePitchMm);
+	one(L"aa_fwhm_frac", aaFwhmFrac, o.aaFwhmFrac); one(L"level_floor", levelFloor, o.levelFloor);
+	return d;
+}
+
+bool EdanParams::operator==(const EdanParams& o) const
+{
+	if (gain != o.gain || dr != o.dr || tgcMode != o.tgcMode || raster != o.raster || c != o.c || lcc != o.lcc) return false;
+	for (int i = 0; i < EDAN_TGC_MAX; i++) if (tgc[i] != o.tgc[i]) return false;
+	return true;
+}
+
+// ---------- LCC constants ----------
+bool LccConsts::operator==(const LccConsts& o) const
+{
+	return kMin == o.kMin && kMax == o.kMax && detailMin == o.detailMin && detailMax == o.detailMax && detailStep == o.detailStep && detailDefault == o.detailDefault &&
+		kneeMin == o.kneeMin && kneeMax == o.kneeMax && kneeStep == o.kneeStep && kneeDefault == o.kneeDefault &&
+		windowMin == o.windowMin && windowMax == o.windowMax && windowStep == o.windowStep && windowDefault == o.windowDefault;
+}
+
+std::wstring LccConsts::Check() const
+{
+	std::wstring e;
+	auto bad = [&](bool c, const wchar_t* t) { if (c) { if (!e.empty()) e += L"; "; e += t; } };
+	bad(!(kMin > 0 && kMin < kMax && kMax <= 2), L"need 0 < k_min < k_max <= 2");
+	bad(!(detailMin > 0 && detailMin < detailMax && detailMax <= 300) || !(detailStep > 0) || !(detailDefault >= detailMin && detailDefault <= detailMax),
+		L"need 0 < detail_min < detail_max <= 300, detail_step > 0, detail_min <= detail_default <= detail_max");
+	bad(!(kneeMin > 0 && kneeMin < kneeMax && kneeMax < LCC_KNEE_OFF) || !(kneeStep > 0), L"need 0 < knee_min < knee_max < 99, knee_step > 0");
+	bad(!(windowMin > 0 && windowMin < windowMax && windowMax <= 20) || !(windowStep > 0), L"need 0 < window_min < window_max <= 20, window_step > 0");
+	return e;
+}
+
+std::wstring LccConsts::Diff(const LccConsts& o) const
+{
+	std::wstring d;
+	auto one = [&](const wchar_t* n, double a, double b) { if (a != b) { wchar_t t[128]; swprintf_s(t, L"%s%s: %.10g -> %.10g", d.empty() ? L"" : L"; ", n, a, b); d += t; } };
+	one(L"k_min", kMin, o.kMin); one(L"k_max", kMax, o.kMax);
+	one(L"detail_min", detailMin, o.detailMin); one(L"detail_max", detailMax, o.detailMax); one(L"detail_step", detailStep, o.detailStep); one(L"detail_default", detailDefault, o.detailDefault);
+	one(L"knee_min", kneeMin, o.kneeMin); one(L"knee_max", kneeMax, o.kneeMax); one(L"knee_step", kneeStep, o.kneeStep); one(L"knee_default", kneeDefault, o.kneeDefault);
+	one(L"window_min", windowMin, o.windowMin); one(L"window_max", windowMax, o.windowMax); one(L"window_step", windowStep, o.windowStep); one(L"window_default", windowDefault, o.windowDefault);
+	return d;
+}
+
+double LccConsts::KFor(double dr, double detailDr) const
+{
+	if (!(detailDr > 0) || !(dr > 0)) return kMax;
+	const double k = dr / detailDr;
+	return k < kMin ? kMin : (k > kMax ? kMax : k);
+}
+
+const wchar_t* LccKneeModeName(int m) { return m == LCC_KNEE_FLAT ? L"flat" : m == LCC_KNEE_RETURN ? L"return" : L"return_bright"; }
+int LccKneeModeFromName(const wchar_t* s)
+{
+	if (!s) return -1;
+	if (_wcsicmp(s, L"flat") == 0) return LCC_KNEE_FLAT;
+	if (_wcsicmp(s, L"return") == 0) return LCC_KNEE_RETURN;
+	if (_wcsicmp(s, L"return_bright") == 0) return LCC_KNEE_RETURN_BRIGHT;
+	return -1;
+}
+
+// ---------- 15.12b: frame averaging ----------
+const wchar_t* EdanFaModeName(int m)
+{
+	static const wchar_t* n[EDAN_FA_MODES] = { L"off", L"trad1", L"trad2", L"trad3", L"adaptive" };
+	return (m >= 0 && m < EDAN_FA_MODES) ? n[m] : L"off";
+}
+const wchar_t* EdanFaModeTitle(int m)
+{
+	static const wchar_t* n[EDAN_FA_MODES] = { L"Off", L"Traditional 1", L"Traditional 2", L"Traditional 3", L"Adaptive" };
+	return (m >= 0 && m < EDAN_FA_MODES) ? n[m] : L"Off";
+}
+int EdanFaModeFromName(const wchar_t* s)
+{
+	if (!s) return -1;
+	for (int m = 0; m < EDAN_FA_MODES; m++) if (_wcsicmp(s, EdanFaModeName(m)) == 0) return m;
+	return -1;
+}
+bool EdanFaParams::operator==(const EdanFaParams& o) const
+{
+	return mode == o.mode && tauMs[0] == o.tauMs[0] && tauMs[1] == o.tauMs[1] && tauMs[2] == o.tauMs[2] &&
+		ad.on == o.ad.on && ad.tauS == o.ad.tauS && ad.thr == o.ad.thr && ad.winMm == o.ad.winMm && ad.sigmaPct == o.ad.sigmaPct &&
+		ad.mode == o.ad.mode && ad.thrLevels == o.ad.thrLevels;
+}
+
+void EdanFa::SetParams(const EdanFaParams& p)
+{
+	if (p.mode != m_p.mode) m_reset = true;
+	m_p = p;
+	FaParams a = p.ad; a.on = true;
+	m_ad.SetParams(a);
+}
+
+void EdanFa::Process(const float* gT, int nx, int nz, double dxMm, double dzMm, long long tUs, uint8_t* outT)
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	const size_t n = (size_t)nx * nz;
+	auto round8 = [](float g) { g = g < 0.0f ? 0.0f : (g > 255.0f ? 255.0f : g); return (uint8_t)_mm_cvtss_si32(_mm_set_ss(g)); };   // as xgray (round half to even)
+	if (nx != m_nx || nz != m_nz) { m_reset = true; m_nx = nx; m_nz = nz; }
+	if (m_p.mode == EDAN_FA_ADAPTIVE)
+	{
+		if (m_reset) { m_ad.Reset(); m_reset = false; m_frames = 0; m_tPrev = 0; }
+		FaGeom g; g.beamPitchMm = dxMm; g.dzMm = dzMm;
+		m_ad.ProcessF(gT, nx, nz, nz, g, tUs, outT);
+		m_dtMs = m_tPrev ? (tUs - m_tPrev) / 1000.0 : 0; m_tPrev = tUs;
+		m_alpha = m_ad.Stats().kmin;
+		m_frames++;
+	}
+	else if (m_p.mode >= EDAN_FA_TRAD1 && m_p.mode <= EDAN_FA_TRAD3)
+	{
+		if (m_reset || m_y.size() != n)
+		{
+			m_y.assign(gT, gT + n);
+			m_reset = false; m_frames = 1; m_tPrev = tUs; m_dtMs = 0; m_alpha = 1;
+		}
+		else
+		{
+			long long dt = tUs - m_tPrev;
+			if (dt <= 0) dt = m_dtMs > 0 ? (long long)(m_dtMs * 1000.0) : 30000;     // same time stamp: last interval
+			m_tPrev = tUs;
+			m_dtMs = dt / 1000.0;
+			const double tau = (std::max)(m_p.tauMs[m_p.mode - EDAN_FA_TRAD1], 0.1);
+			m_alpha = 1.0 - std::exp(-m_dtMs / tau);
+			const float a = (float)m_alpha;
+			float* __restrict y = m_y.data();
+			for (size_t i = 0; i < n; i++) y[i] += a * (gT[i] - y[i]);
+			m_frames++;
+		}
+		for (size_t i = 0; i < n; i++) outT[i] = round8(m_y[i]);
+	}
+	else
+	{
+		for (size_t i = 0; i < n; i++) outT[i] = round8(gT[i]);
+		m_reset = true; m_frames = 0;
+	}
+	m_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+int EdanChain::LccBoxWidth(double windowMm, double stepMm)
+{
+	if (!(windowMm > 0) || !(stepMm > 0)) return 1;
+	const double s = windowMm / 2.3548 / stepMm;
+	int w = (int)std::nearbyint(std::sqrt(4.0 * s * s + 1.0));    // round half to even, as Python round()
+	return (w % 2 == 1) ? w : w + 1;
+}
+
+// ---------- профиль ----------
+bool EdanProfile::Load(const std::wstring& file, std::wstring* err)
+{
+	z.clear(); v.clear(); path = file;
+	FILE* f = nullptr;
+	if (_wfopen_s(&f, file.c_str(), L"rt") != 0 || !f) { if (err) *err = L"cannot open: " + file; return false; }
+	char line[512];
+	while (fgets(line, sizeof(line), f))
+	{
+		const char* p = line;
+		while (*p == ' ' || *p == '\t' || *p == '\xEF' || *p == '\xBB' || *p == '\xBF') p++;   // пробелы и BOM
+		if (*p == '#' || *p == '\r' || *p == '\n' || !*p) continue;
+		double a, b;
+		if (sscanf_s(p, "%lf , %lf", &a, &b) == 2) { z.push_back(a); v.push_back(b); }
+	}
+	fclose(f);
+	for (size_t i = 1; i < z.size(); i++)
+		if (!(z[i] > z[i - 1])) { if (err) *err = L"z is not increasing: " + file; z.clear(); v.clear(); return false; }
+	if (!Valid()) { if (err) *err = L"fewer than 2 data rows: " + file; return false; }
+	return true;
+}
+
+double EdanProfile::At(double zmm) const
+{
+	if (z.empty()) return 0;
+	if (zmm <= z.front()) return v.front();
+	if (zmm >= z.back()) return v.back();
+	size_t hi = std::upper_bound(z.begin(), z.end(), zmm) - z.begin();
+	size_t lo = hi - 1;
+	double t = (zmm - z[lo]) / (z[hi] - z[lo]);
+	return v[lo] + t * (v[hi] - v[lo]);
+}
+
+// ---------- веса (как scipy.ndimage) ----------
+static void GaussKernel(double sigma, int& radius, std::vector<double>& w)
+{
+	if (!(sigma > 0)) { radius = 0; w.assign(1, 1.0); return; }   // aa_fwhm_frac = 0: без сглаживания
+	radius = (int)(4.0 * sigma + 0.5);                 // truncate = 4,0
+	w.assign(2 * radius + 1, 0.0);
+	double s = 0;
+	for (int i = -radius; i <= radius; i++) { w[i + radius] = std::exp(-0.5 / (sigma * sigma) * i * i); s += w[i + radius]; }
+	for (double& x : w) x /= s;
+}
+
+// узлы выхода pos_k = k*f; ядро = (1−t)·g(a) + t·g(a−1), индекс i0+a с повтором края
+static void BuildTaps(int nIn, int nOut, double f, double sigma, bool raster, int& taps, std::vector<int>& idx, std::vector<float>& w)
+{
+	if (!raster)
+	{
+		taps = 1; idx.resize(nOut); w.assign(nOut, 1.0f);
+		for (int k = 0; k < nOut; k++) idx[k] = k;
+		return;
+	}
+	int r; std::vector<double> g;
+	GaussKernel(sigma, r, g);
+	taps = 2 * r + 2;
+	idx.resize((size_t)nOut * taps); w.resize((size_t)nOut * taps);
+	for (int k = 0; k < nOut; k++)
+	{
+		const double pos = k * f;
+		const int i0 = (int)std::floor(pos);
+		const double t = pos - i0;
+		for (int a = -r; a <= r + 1; a++)
+		{
+			double ww = 0;
+			if (a <= r) ww += (1.0 - t) * g[a + r];
+			if (a - 1 >= -r) ww += t * g[a - 1 + r];
+			const int j = (std::min)((std::max)(i0 + a, 0), nIn - 1);
+			idx[(size_t)k * taps + a + r] = j;
+			w[(size_t)k * taps + a + r] = (float)ww;
+		}
+	}
+}
+
+EdanChain::EdanChain() {}
+
+void EdanChain::SetProfiles(const EdanProfile& calib, const EdanProfile& target)
+{
+	m_calib = calib; m_target = target;
+	m_rowOffValid = false;
+}
+
+void EdanChain::PrepGeom(const EdanInput& in, const EdanParams& p)
+{
+	const bool raster = p.raster;
+	const EdanConsts& c = p.c;
+	if (in.L == m_L && in.R == m_R && in.dzMm == m_dz && in.dxMm == m_dx && raster == m_raster && !m_zIdx.empty() &&
+	    c.linePitchMm == m_gLine && c.samplePitchMm == m_gSample && c.aaFwhmFrac == m_gAa) return;
+	m_L = in.L; m_R = in.R; m_dz = in.dzMm; m_dx = in.dxMm; m_raster = raster;
+	m_gLine = c.linePitchMm; m_gSample = c.samplePitchMm; m_gAa = c.aaFwhmFrac;
+	if (raster)
+	{
+		const double fz = c.samplePitchMm / in.dzMm, fx = c.linePitchMm / in.dxMm;
+		m_nz = (int)std::floor((in.L - 1) / fz) + 1;
+		m_nx = (int)std::floor((in.R - 1) / fx) + 1;
+		// σ = FWHM/2,355, FWHM = aa_fwhm_frac · шаг выхода в отсчётах входа (эталон: frac = 1)
+		BuildTaps(in.L, m_nz, fz, c.aaFwhmFrac * fz / 2.355, true, m_zTaps, m_zIdx, m_zW);
+		BuildTaps(in.R, m_nx, fx, c.aaFwhmFrac * fx / 2.355, true, m_xTaps, m_xIdx, m_xW);
+		m_outDz = c.samplePitchMm; m_outDx = c.linePitchMm;
+	}
+	else
+	{
+		m_nz = in.L; m_nx = in.R;
+		BuildTaps(in.L, m_nz, 1, 0, false, m_zTaps, m_zIdx, m_zW);
+		BuildTaps(in.R, m_nx, 1, 0, false, m_xTaps, m_xIdx, m_xW);
+		m_outDz = in.dzMm; m_outDx = in.dxMm;
+	}
+	m_pValid = false;           // TGC зависит от nz
+	m_rowOffValid = false;
+}
+
+void EdanChain::PrepRows(const EdanInput& in)
+{
+	if (m_rowOffValid && in.z0Mm == m_z0 && (int)m_rowOff.size() == in.L) return;
+	m_z0 = in.z0Mm;
+	m_rowOff.resize(in.L);
+	for (int l = 0; l < in.L; l++)
+	{
+		const double z = in.z0Mm + l * in.dzMm;
+		m_rowOff[l] = (float)(-m_calib.At(z) + m_target.At(z));
+	}
+	m_rowOffValid = true;
+}
+
+void EdanChain::TgcCurve(const std::vector<double>& z, const double* s, int n, double depthMm, int mode, std::vector<double>& out,
+                         double sigmaFrac, double bumpSigmaFrac)
+{
+	const size_t N = z.size();
+	out.assign(N, 0.0);
+	if (N == 0 || n <= 0) return;
+	const double sp = depthMm / n;
+	if (mode == 0)                                    // bump
+	{
+		const double sig = bumpSigmaFrac * sp;
+		for (size_t i = 0; i < N; i++)
+		{
+			double t = 0;
+			for (int k = 0; k < n; k++) { const double d = (z[i] - (k + 0.5) * sp) / sig; t += s[k] * std::exp(-0.5 * d * d); }
+			out[i] = t;
+		}
+		return;
+	}
+	// pou: np.interp по узлам (за краями — крайнее значение), затем gaussian_filter1d(sigma = 0,5·sp/dz, mode nearest)
+	std::vector<double> lin(N);
+	for (size_t i = 0; i < N; i++)
+	{
+		const double zz = z[i];
+		const double n0 = 0.5 * sp, n1 = (n - 0.5) * sp;
+		if (zz <= n0) lin[i] = s[0];
+		else if (zz >= n1) lin[i] = s[n - 1];
+		else { int k = (int)std::floor(zz / sp - 0.5); k = (std::min)(k, n - 2); const double t = (zz - (k + 0.5) * sp) / sp; lin[i] = s[k] + t * (s[k + 1] - s[k]); }
+	}
+	if (N < 2) { out = lin; return; }
+	const double dz = z[1] - z[0];
+	int r; std::vector<double> g;
+	GaussKernel(sigmaFrac * sp / dz, r, g);
+	for (size_t i = 0; i < N; i++)
+	{
+		double t = 0;
+		for (int a = -r; a <= r; a++) { long long j = (long long)i + a; j = j < 0 ? 0 : (j >= (long long)N ? N - 1 : j); t += g[a + r] * lin[(size_t)j]; }
+		out[i] = t;
+	}
+}
+
+// 1) + 2): x[l][c] = 20·lg(sqrt(I²+Q²) + 0,5) − P + T
+void EdanChain::LevelRows(const EdanInput& in, int l0, int l1, float bias, bool addOff)
+{
+	const int R = in.R;
+	if (in.sampleStride <= in.beamStride || R == 1)
+	{
+		// ближние отсчёты — вдоль луча (буфер прибора): блоки по 16 точек, внутри — по лучам
+		for (int lb = l0; lb < l1; lb += 16)
+		{
+			const int le = (std::min)(lb + 16, l1);
+			for (int c = 0; c < R; c++)
+			{
+				const int16_t* pi = in.I + c * in.beamStride;
+				const int16_t* pq = in.Q + c * in.beamStride;
+				for (int l = lb; l < le; l++)
+				{
+					const float a = pi[l * in.sampleStride] + bias, b = pq[l * in.sampleStride] + bias;
+					m_x[(size_t)l * R + c] = a * a + b * b;
+				}
+			}
+		}
+	}
+	else
+	{
+		for (int l = l0; l < l1; l++)
+		{
+			const int16_t* pi = in.I + l * in.sampleStride;
+			const int16_t* pq = in.Q + l * in.sampleStride;
+			float* xr = &m_x[(size_t)l * R];
+			for (int c = 0; c < R; c++) { const float a = pi[c * in.beamStride] + bias, b = pq[c * in.beamStride] + bias; xr[c] = a * a + b * b; }
+		}
+	}
+	for (int l = l0; l < l1; l++)
+	{
+		float* xr = &m_x[(size_t)l * R];
+		const float off = addOff ? m_rowOff[l] : 0.0f;   // LCC: L without (-P + T); the offset is added after LCC
+		const float fl = m_floor;
+		for (int c = 0; c < R; c++) xr[c] = 20.0f * std::log10(std::sqrt(xr[c]) + fl) + off;
+	}
+}
+
+// 3a) проход по z: y[k][c] = Σ_t wz[k][t] · x[iz[k][t]][c]
+void EdanChain::ZPass(int k0, int k1, int R)
+{
+	for (int k = k0; k < k1; k++)
+	{
+		float* yr = &m_y[(size_t)k * R];
+		const int* id = &m_zIdx[(size_t)k * m_zTaps];
+		const float* w = &m_zW[(size_t)k * m_zTaps];
+		{
+			const float* xr = &m_x[(size_t)id[0] * R]; const float ww = w[0];
+			for (int c = 0; c < R; c++) yr[c] = ww * xr[c];
+		}
+		for (int t = 1; t < m_zTaps; t++)
+		{
+			const float* xr = &m_x[(size_t)id[t] * R]; const float ww = w[t];
+			if (ww == 0.0f) continue;
+			for (int c = 0; c < R; c++) yr[c] += ww * xr[c];
+		}
+	}
+}
+
+// ---------- LCC (lcc.py) ----------
+// local_mean = 3 moving-average passes of odd width w per axis, edge replication (np.pad 'edge'), running sums in double,
+// every pass output rounded to float32 (as lcc.movavg). The 3 passes are cascaded in one sweep over the first index of a
+// [N][M] array (columns c0..c1, vectorised across columns): stage outputs live in ring buffers of w+1 rows (fit in cache),
+// so the array is read once. Order of additions is the same as 3 separate passes -> identical float results.
+// sink(i, row) receives the final row i (n = c1 - c0 values).
+static void LccAccAdd(double* __restrict a, const float* __restrict s, int n) { for (int c = 0; c < n; c++) a[c] += s[c]; }
+static void LccAccUpd(double* __restrict a, const float* __restrict si, const float* __restrict so, int n)
+{ for (int c = 0; c < n; c++) a[c] += (double)si[c] - (double)so[c]; }
+static void LccAccOut(const double* __restrict a, float* __restrict d, int n, double inv) { for (int c = 0; c < n; c++) d[c] = (float)(a[c] * inv); }
+
+template <class Sink>
+static void LccCascade3(const float* src, int N, int M, int c0, int c1, int w, Sink sink)
+{
+	const int n = c1 - c0;
+	if (n <= 0 || N <= 0) return;
+	if (w <= 1) { for (int i = 0; i < N; i++) sink(i, src + (size_t)i * M + c0); return; }
+	const int r = w / 2, W = w + 1;
+	const double inv = 1.0 / w;
+	std::vector<float> r1((size_t)W * n), r2((size_t)W * n), out(n);
+	std::vector<double> a1(n), a2(n), a3(n);
+	const float* const s0 = src + c0;
+	float* const p1 = r1.data(); float* const p2 = r2.data();
+	auto cl = [N](int j) { return j < 0 ? 0 : (j >= N ? N - 1 : j); };
+	// stage: output row i of a moving average over rows of the previous stage (base + (cl(q) % mod) * stride)
+	auto stage = [&](int i, double* acc, const float* base, int mod, size_t stride, float* dst)
+	{
+		auto row = [&](int q) { const int j = cl(q); return base + (size_t)(mod ? j % mod : j) * stride; };
+		if (i == 0)
+		{
+			std::fill(acc, acc + n, 0.0);
+			for (int q = -r; q <= r; q++) LccAccAdd(acc, row(q), n);
+		}
+		else LccAccUpd(acc, row(i + r), row(i - r - 1), n);
+		LccAccOut(acc, dst, n, inv);
+	};
+	for (int j = 0; j < N + 2 * r; j++)
+	{
+		if (j < N) stage(j, a1.data(), s0, 0, (size_t)M, p1 + (size_t)(j % W) * n);
+		const int i2 = j - r;
+		if (i2 >= 0 && i2 < N) stage(i2, a2.data(), p1, W, (size_t)n, p2 + (size_t)(i2 % W) * n);
+		const int i3 = j - 2 * r;
+		if (i3 >= 0 && i3 < N) { stage(i3, a3.data(), p2, W, (size_t)n, out.data()); sink(i3, (const float*)out.data()); }
+	}
+}
+
+// depth: columns c0..c1 of m_x [L][R] -> local mean along depth -> m_t [L][R]
+void EdanChain::LccMeanZ(int c0, int c1, int L, int R, int w)
+{
+	float* T = m_t.data();
+	const size_t nb = sizeof(float) * (size_t)(c1 - c0);
+	LccCascade3(m_x.data(), L, R, c0, c1, w, [&](int i, const float* row) { memcpy(T + (size_t)i * R + c0, row, nb); });
+}
+
+// compression of one row (contiguous, branch-free -> vectorised): y = m + f(L - m) + off
+static void LccCompressRow(float* __restrict x, const float* __restrict m, int n, float k, float knee, float kk, bool noKnee, float off, int mode, float k2, float knee2)
+{
+	if (noKnee) { for (int c = 0; c < n; c++) { const float d = x[c] - m[c]; x[c] = (m[c] + k * d) + off; } return; }
+	if (mode != LCC_KNEE_FLAT)
+	{
+		// 15.12b return / return_bright (lcc.py): ret = |d| <= 2*knee ? sign(d)*(k*knee + (2-k)*(|d|-knee)) : d; flat as below;
+		// return_bright: d > 0 -> ret, d <= 0 -> flat
+		const __m128 K = _mm_set1_ps(k), KN = _mm_set1_ps(knee), KK = _mm_set1_ps(kk), OF = _mm_set1_ps(off), SG = _mm_set1_ps(-0.0f);
+		const __m128 K2 = _mm_set1_ps(k2), KN2 = _mm_set1_ps(knee2), Z = _mm_setzero_ps();
+		const __m128 ALLRET = mode == LCC_KNEE_RETURN ? _mm_castsi128_ps(_mm_set1_epi32(-1)) : Z;
+		int c = 0;
+		for (; c + 4 <= n; c += 4)
+		{
+			const __m128 mv = _mm_loadu_ps(m + c), d = _mm_sub_ps(_mm_loadu_ps(x + c), mv);
+			const __m128 sg = _mm_and_ps(d, SG), a = _mm_andnot_ps(SG, d);
+			const __m128 lin = _mm_mul_ps(K, d);
+			const __m128 flat = _mm_xor_ps(_mm_sub_ps(_mm_add_ps(KK, a), KN), sg);
+			const __m128 r1 = _mm_xor_ps(_mm_add_ps(KK, _mm_mul_ps(K2, _mm_sub_ps(a, KN))), sg);
+			const __m128 le2 = _mm_cmple_ps(a, KN2);
+			const __m128 ret = _mm_or_ps(_mm_and_ps(le2, r1), _mm_andnot_ps(le2, d));
+			const __m128 useRet = _mm_or_ps(ALLRET, _mm_cmpgt_ps(d, Z));
+			const __m128 sat = _mm_or_ps(_mm_and_ps(useRet, ret), _mm_andnot_ps(useRet, flat));
+			const __m128 le = _mm_cmple_ps(a, KN);
+			const __m128 y = _mm_or_ps(_mm_and_ps(le, lin), _mm_andnot_ps(le, sat));
+			_mm_storeu_ps(x + c, _mm_add_ps(_mm_add_ps(mv, y), OF));
+		}
+		for (; c < n; c++)
+		{
+			const float d = x[c] - m[c], a = std::fabs(d);
+			float y;
+			if (a <= knee) y = k * d;
+			else if (mode == LCC_KNEE_RETURN || d > 0.0f) { const float r = kk + k2 * (a - knee); y = a <= knee2 ? (d < 0.0f ? -r : r) : d; }
+			else { const float s = kk + a - knee; y = d < 0.0f ? -s : s; }
+			x[c] = (m[c] + y) + off;
+		}
+		return;
+	}
+	// SSE2: same operations as the scalar tail, select via masks (MSVC does not vectorise ?:)
+	const __m128 K = _mm_set1_ps(k), KN = _mm_set1_ps(knee), KK = _mm_set1_ps(kk), OF = _mm_set1_ps(off), SG = _mm_set1_ps(-0.0f);
+	int c = 0;
+	for (; c + 4 <= n; c += 4)
+	{
+		const __m128 mv = _mm_loadu_ps(m + c), d = _mm_sub_ps(_mm_loadu_ps(x + c), mv);
+		const __m128 a = _mm_andnot_ps(SG, d);
+		const __m128 lin = _mm_mul_ps(K, d);
+		const __m128 s = _mm_sub_ps(_mm_add_ps(KK, a), KN);
+		const __m128 sat = _mm_xor_ps(s, _mm_and_ps(d, SG));            // sign of d (s > 0 when a > knee)
+		const __m128 le = _mm_cmple_ps(a, KN);
+		const __m128 y = _mm_or_ps(_mm_and_ps(le, lin), _mm_andnot_ps(le, sat));
+		_mm_storeu_ps(x + c, _mm_add_ps(_mm_add_ps(mv, y), OF));
+	}
+	for (; c < n; c++)
+	{
+		const float d = x[c] - m[c], a = std::fabs(d);
+		const float lin = k * d, s = kk + a - knee, sat = d < 0.0f ? -s : s;
+		x[c] = (m[c] + (a <= knee ? lin : sat)) + off;
+	}
+}
+
+// beams: rows l0..l1 in blocks of 16 rows: tile [R][16] (in L1) -> 3 passes across beams (vectorised over the 16 rows)
+// -> local mean m (tile [R][16]); then per row y = m + f(L - m) + (-P + T) -> m_x
+void EdanChain::LccRows(int l0, int l1, int L, int R, int w, const LccParams& p)
+{
+	(void)L;
+	const float k = (float)p.k, knee = (float)p.kneeDb, kk = (float)(p.k * p.kneeDb);
+	const float k2 = (float)(2.0 - p.k), knee2 = (float)(2.0 * p.kneeDb);
+	const bool noKnee = p.kneeDb >= LCC_KNEE_OFF;
+	const int B = 16;
+	std::vector<float> tile((size_t)R * B), tm((size_t)R * B), mrow(R);
+	for (int lb = l0; lb < l1; lb += B)
+	{
+		const int nb = (std::min)(B, l1 - lb);
+		for (int q = 0; q < nb; q++) { const float* s = &m_t[(size_t)(lb + q) * R]; for (int c = 0; c < R; c++) tile[(size_t)c * nb + q] = s[c]; }
+		float* TM = tm.data();
+		LccCascade3(tile.data(), R, nb, 0, nb, w, [&](int c, const float* row) { memcpy(TM + (size_t)c * nb, row, sizeof(float) * nb); });
+		for (int q = 0; q < nb; q++)
+		{
+			for (int c = 0; c < R; c++) mrow[c] = TM[(size_t)c * nb + q];
+			LccCompressRow(&m_x[(size_t)(lb + q) * R], mrow.data(), R, k, knee, kk, noKnee, m_rowOff[lb + q], p.kneeMode, k2, knee2);
+		}
+	}
+}
+
+static long long EcNowUs()
+{
+	using namespace std::chrono;
+	return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+bool EdanChain::Render(const EdanInput& in, const EdanParams& p, std::vector<uint8_t>& out, int& nz, int& nx,
+                       std::vector<uint8_t>* outT, std::wstring* why, EdanFa* fa, long long tUs)
+{
+	const long long t0 = EcNowUs();
+	if (!in.I || !in.Q || in.L < 2 || in.R < 2 || in.dzMm <= 0 || in.dxMm <= 0) { if (why) *why = L"Edan: no I/Q frame"; return false; }
+	if (!HasProfiles()) { if (why) *why = L"Edan: P_cal / T profiles not loaded"; return false; }
+	if (!(p.dr > 0)) { if (why) *why = L"Edan: DR <= 0"; return false; }
+	{ std::wstring ce = p.c.Check(); if (!ce.empty()) { if (why) *why = L"Edan: invalid ini [edan] constants: " + ce; return false; } }
+	PrepGeom(in, p);
+	PrepRows(in);
+	m_floor = (float)p.c.levelFloor;
+	const int L = in.L, R = in.R;
+	nz = m_nz; nx = m_nx;
+	// 4) TGC + gain по выходным строкам
+	if (!m_pValid || p != m_pPrev)
+	{
+		std::vector<double> z(m_nz), t;
+		for (int k = 0; k < m_nz; k++) z[k] = k * m_outDz;
+		const double depth = m_nz * m_outDz;              // как edan_chain.gray: z[-1] + dz
+		TgcCurve(z, p.tgc, p.c.tgcCount, depth, p.tgcMode, t, p.c.tgcSigmaFrac, p.c.tgcBumpSigmaFrac);
+		m_rowAdd.resize(m_nz);
+		for (int k = 0; k < m_nz; k++) m_rowAdd[k] = (float)((p.gain - p.c.gainRef) + t[k]);
+		m_pPrev = p; m_pValid = true;
+	}
+	m_x.resize((size_t)L * R);
+	m_y.resize((size_t)m_nz * R);
+
+	out.resize((size_t)m_nz * m_nx);
+	if (outT) outT->resize((size_t)m_nz * m_nx);
+	const bool useFa = fa && fa->Active();      // 15.12b: gray stays float [nx][nz] -> frame averaging -> 8 bits
+	if (useFa) m_gT.resize((size_t)m_nz * m_nx);
+	const float sc = (float)(256.0 / p.dr);
+	// 3b) проход по лучам + 5) серый (+ транспонирование для вывода) — для выходных строк k0..k1
+	auto xgray = [&](int k0, int k1)
+	{
+		for (int k = k0; k < k1; k++)
+		{
+			const float* yr = &m_y[(size_t)k * R];
+			uint8_t* orow = &out[(size_t)k * m_nx];
+			const float base = (float)p.c.pivotGray + sc * m_rowAdd[k];
+			if (useFa)
+			{
+				float* gt = m_gT.data() + k;
+				for (int j = 0; j < m_nx; j++)
+				{
+					const int* id = &m_xIdx[(size_t)j * m_xTaps];
+					const float* w = &m_xW[(size_t)j * m_xTaps];
+					float s = 0;
+					for (int t = 0; t < m_xTaps; t++) s += w[t] * yr[id[t]];
+					float g = base + sc * s;
+					gt[(size_t)j * m_nz] = g < 0.0f ? 0.0f : (g > 255.0f ? 255.0f : g);
+				}
+				continue;
+			}
+			for (int j = 0; j < m_nx; j++)
+			{
+				const int* id = &m_xIdx[(size_t)j * m_xTaps];
+				const float* w = &m_xW[(size_t)j * m_xTaps];
+				float s = 0;
+				for (int t = 0; t < m_xTaps; t++) s += w[t] * yr[id[t]];
+				float g = base + sc * s;
+				g = g < 0.0f ? 0.0f : (g > 255.0f ? 255.0f : g);
+				orow[j] = (uint8_t)_mm_cvtss_si32(_mm_set_ss(g));   // округление к ближайшему чётному (как np.round)
+			}
+			if (outT) { uint8_t* tp = outT->data() + k; for (int j = 0; j < m_nx; j++) tp[(size_t)j * m_nz] = orow[j]; }
+		}
+	};
+
+	// по полосам строк в m_threads потоках: фаза 1 — 1)+2) по входным строкам; фаза 2 — 3a)+3b)+5) по выходным строкам
+	const int nt = m_threads;
+	// LCC (lcc.py): L without offset -> local mean (3 passes along depth, then 3 across beams) -> compression -> + (-P + T)
+	const bool lcc = p.lcc.on;
+	const float bias = (lcc && p.lcc.iqBias) ? 0.5f : 0.0f;
+	int wz = 1, wx = 1;
+	if (lcc)
+	{
+		wz = LccBoxWidth(p.lcc.windowMm, in.dzMm); wx = LccBoxWidth(p.lcc.windowMm, in.dxMm);
+		m_t.resize((size_t)L * R);
+		m_lccWz = wz; m_lccWx = wx;
+	}
+	else { m_lccWz = m_lccWx = 0; }
+	auto work = [&](int part)
+	{
+		const int l0 = (int)((long long)L * part / nt), l1 = (int)((long long)L * (part + 1) / nt);
+		if (lcc) LevelRows(in, l0, l1, bias, false); else LevelRows(in, l0, l1);
+	};
+	auto lzwork = [&](int part)
+	{
+		const int c0 = (int)((long long)R * part / nt), c1 = (int)((long long)R * (part + 1) / nt);
+		LccMeanZ(c0, c1, L, R, wz);
+	};
+	auto lxwork = [&](int part)
+	{
+		const int l0 = (int)((long long)L * part / nt), l1 = (int)((long long)L * (part + 1) / nt);
+		LccRows(l0, l1, L, R, wx, p.lcc);
+	};
+	long long tl0 = 0, tl1 = 0, tlz = 0;
+	auto zwork = [&](int part)
+	{
+		const int k0 = (int)((long long)m_nz * part / nt), k1 = (int)((long long)m_nz * (part + 1) / nt);
+		ZPass(k0, k1, R);
+		xgray(k0, k1);
+	};
+	if (nt <= 1) { work(0); tl0 = EcNowUs(); if (lcc) { lzwork(0); tlz = EcNowUs(); lxwork(0); } tl1 = EcNowUs(); zwork(0); }
+	else
+	{
+		std::vector<std::thread> th;
+		for (int i = 1; i < nt; i++) th.emplace_back(work, i);
+		work(0);
+		for (auto& t : th) t.join();
+		th.clear();
+		tl0 = EcNowUs();
+		if (lcc)
+		{
+			for (int i = 1; i < nt; i++) th.emplace_back(lzwork, i);
+			lzwork(0);
+			for (auto& t : th) t.join();
+			th.clear();
+			tlz = EcNowUs();
+			for (int i = 1; i < nt; i++) th.emplace_back(lxwork, i);
+			lxwork(0);
+			for (auto& t : th) t.join();
+			th.clear();
+		}
+		tl1 = EcNowUs();
+		for (int i = 1; i < nt; i++) th.emplace_back(zwork, i);
+		zwork(0);
+		for (auto& t : th) t.join();
+	}
+	m_lastFaMs = 0;
+	if (useFa)
+	{
+		const long long tf = EcNowUs();
+		uint8_t* ot;
+		if (outT) ot = outT->data(); else { m_o8T.resize((size_t)m_nz * m_nx); ot = m_o8T.data(); }
+		fa->Process(m_gT.data(), m_nx, m_nz, m_outDx, m_outDz, tUs, ot);
+		for (int k = 0; k < m_nz; k++) { uint8_t* orow = &out[(size_t)k * m_nx]; for (int j = 0; j < m_nx; j++) orow[j] = ot[(size_t)j * m_nz + k]; }
+		m_lastFaMs = (EcNowUs() - tf) / 1000.0;
+	}
+	m_lastMs = (EcNowUs() - t0) / 1000.0;
+	m_lastLccMs = lcc ? (tl1 - tl0) / 1000.0 : 0.0;
+	m_lastLccZMs = lcc ? (tlz - tl0) / 1000.0 : 0.0;
+	return true;
+}
+
+// ---------- калибровка ----------
+static float MedianOf(std::vector<float>& a)       // как np.median: для чётного числа — среднее двух средних
+{
+	const size_t n = a.size();
+	if (!n) return 0;
+	std::nth_element(a.begin(), a.begin() + n / 2, a.end());
+	const float hi = a[n / 2];
+	if (n & 1) return hi;
+	const float lo = *std::max_element(a.begin(), a.begin() + n / 2);
+	return 0.5f * (lo + hi);
+}
+
+void EdanChain::CalibFrameProfile(const EdanInput& in, std::vector<float>& prof, double levelFloor)
+{
+	prof.assign(in.L, 0.0f);
+	std::vector<float> row(in.R);
+	for (int l = 0; l < in.L; l++)
+	{
+		for (int c = 0; c < in.R; c++)
+		{
+			const double a = in.I[c * in.beamStride + l * in.sampleStride], b = in.Q[c * in.beamStride + l * in.sampleStride];
+			row[c] = (float)(20.0 * std::log10(std::sqrt(a * a + b * b) + levelFloor));
+		}
+		prof[l] = MedianOf(row);
+	}
+}
+
+bool EdanChain::CalibFinish(const std::vector<std::vector<float>>& frames, double dzMm, double z0Mm,
+                            std::vector<double>& zq, std::vector<double>& pq)
+{
+	zq.clear(); pq.clear();
+	if (frames.empty() || dzMm <= 0) return false;
+	const size_t L = frames[0].size();
+	for (auto& f : frames) if (f.size() != L) return false;
+	if (L < 2) return false;
+	std::vector<double> p(L);
+	std::vector<float> col(frames.size());
+	for (size_t l = 0; l < L; l++)
+	{
+		for (size_t i = 0; i < frames.size(); i++) col[i] = frames[i][l];
+		p[l] = MedianOf(col);
+	}
+	// uniform_filter1d(size N, mode 'reflect', origin 0): окно [i − N/2, i + N − N/2 − 1]; reflect: d c b a | a b c d
+	const int N = (std::max)(1, (int)std::lround(1.0 / dzMm));
+	auto refl = [&](long long j) -> double
+	{
+		const long long n = (long long)L;
+		while (j < 0 || j >= n) { if (j < 0) j = -j - 1; if (j >= n) j = 2 * n - j - 1; }
+		return p[(size_t)j];
+	};
+	std::vector<double> ps(L);
+	for (size_t i = 0; i < L; i++)
+	{
+		double s = 0;
+		for (long long j = (long long)i - N / 2; j <= (long long)i + N - N / 2 - 1; j++) s += refl(j);
+		ps[i] = s / N;
+	}
+	const double zEnd = (L - 1) * dzMm;
+	for (int q = 0; q * 0.25 < zEnd; q++)
+	{
+		const double z = q * 0.25;
+		double f = z / dzMm;
+		size_t i = (size_t)std::floor(f);
+		if (i >= L - 1) { zq.push_back(z + z0Mm); pq.push_back(ps[L - 1]); continue; }
+		const double t = f - i;
+		zq.push_back(z + z0Mm);
+		pq.push_back(ps[i] + t * (ps[i + 1] - ps[i]));
+	}
+	return true;
+}

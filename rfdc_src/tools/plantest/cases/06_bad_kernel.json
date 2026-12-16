@@ -1,0 +1,15 @@
+{
+  "plan_id": "PLAN-20261125-KERNELS",
+  "experiment": "EXP-20261125-KERNELS",
+  "description": "Выбор ядра: все плотности на 20 мм, фантом",
+  "frames_per_series": 20,
+  "settle_frames": 30,
+  "steps": [
+    {"op": "operator", "message": "Поставьте датчик на фантом (нити в кадре). Не двигайте до следующего сообщения."},
+    {"op": "set", "depth_mm": 20},
+    {"op": "set", "kernel": "lanczos5"},
+    {"op": "set", "density": "Low"},        {"op": "record", "label": "phantom"},
+    {"op": "set", "density": "Medium"},     {"op": "record", "label": "phantom"},
+    {"op": "operator", "message": "План выполнен. Датчик можно снимать."}
+  ]
+}
