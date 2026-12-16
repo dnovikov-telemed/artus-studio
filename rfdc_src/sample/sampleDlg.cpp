@@ -75,6 +75,16 @@ void CsampleDlg::CreateUsgControls()
 	{
 		using_regs_line_mode = false;
 
+		// 16.12 (rfwin_ui3, checks): ini [test] no_device=1 - the Usgfw2 library is not opened at all (interface snapshots without
+		// any chance of scanning, also when a probe is connected). Temporary test key; not in the normal ini.
+		if (!m_sc_ini.empty() && GetPrivateProfileIntW(L"test", L"no_device", 0, m_sc_ini.c_str()) != 0)
+		{
+			if (!m_test_no_device) ScLog(L"[TEST] ini [test] no_device=1: Usgfw2 not opened (no device, no scanning)");
+			m_test_no_device = true;
+			hr = E_ABORT;
+			break;
+		}
+
 		// create main Usgfw2 library object
 		if (usgfw2 == NULL)
 			hr = CoCreateInstance(CLSID_Usgfw2, NULL, CLSCTX_INPROC_SERVER, IID_IUsgfw2, (LPVOID*)&usgfw2);
@@ -4187,6 +4197,7 @@ BOOL CsampleDlg::OnInitDialog()
 		m_sc_layout = GetPrivateProfileIntW(L"view", L"layout", 1, m_sc_ini.c_str()) != 0;
 
 		ScLogInit(std::wstring(dir) + L"\\sc_interp.log");
+		ScLog(L"[LOG] %s", ScLogRotateNote().c_str());     // 16.12: the previous log is kept in the logs folder
 		extern int g_sc_dpi_requested; extern HRESULT g_sc_dpi_hr;
 		int aw = ScDpiAwareness();
 		CRect du(4, 8, 0, 0); MapDialogRect(&du);
@@ -13681,6 +13692,9 @@ void CsampleDlg::ScEdanSetOn(bool on, const wchar_t* why)
 		if (!m_own_on) { m_own_on = true; ScOwnApply(L"Edan chain"); extra = L"; ScInterp output (F4) turned on"; }
 		m_edan_on = true;
 		s.Format(L"%s: Edan chain ON - G %g, DR %g; P_cal %s (%s)%s", why, m_edan.gain, m_edan.dr, EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str(), extra.c_str());
+		ScEdanApply(why, s);
+		ScRfWinEnsure(why);     // 16.12: full-frame RF window (own message if it changes)
+		return;
 	}
 	else
 	{
@@ -13688,6 +13702,67 @@ void CsampleDlg::ScEdanSetOn(bool on, const wchar_t* why)
 		s.Format(L"%s: Edan chain off - ScInterp output back to Usgfw2 lines", why);
 	}
 	ScEdanApply(why, s);
+}
+
+// 16.12 (TASK_artus_studio_rfwin_ui3.md, item 1): while the ACI chain (F2) is on, the RF window (IUsgWindowRF) is the full frame.
+// Fact 16.12: after Scanning Type / compound / depth changes the SDK narrowed the window to 0..20 mm and the program kept it in the
+// program ini (rf_window_*), so the ACI image ended at 20 mm. Checked on F2, at start and every second in the slow tick (any cause).
+bool CsampleDlg::ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth)
+{
+	if (!m_pUsgWindowRF) return false;
+	LONG l1 = 0, l2 = 0, d1 = 0, d2 = 0;
+	if (FAILED(m_pUsgWindowRF->GetWindow(&l1, &l2, &d1, &d2))) return false;
+	cur.l1 = l1; cur.l2 = l2; cur.d1 = d1; cur.d2 = d2;
+	VALUE_STEPPING lr{}, dr{};
+	if (FAILED(m_pUsgWindowRF->get_LinesRange(&lr)) || FAILED(m_pUsgWindowRF->get_DepthsRange(&dr))) return false;
+	LONG dc = 0;
+	if (depth_ctrl) depth_ctrl->get_Current(&dc);
+	depth = dc;
+	full = ScRfWinFull(lr.minimum, lr.maximum, dr.minimum, dr.maximum, dc);
+	return full.Valid();
+}
+
+void CsampleDlg::ScRfWinEnsure(const wchar_t* why)
+{
+	if (!m_edan_on || !m_pUsgWindowRF || !data_view || IsFreeze()) return;
+	ScRfWin cur, full; long depth = 0;
+	if (!ScRfWinRead(cur, full, depth)) return;
+	const bool first = m_rfwin_first;
+	m_rfwin_first = false;
+	if (cur == full) { m_rfwin_refused = ScRfWin(); return; }
+	if (full == m_rfwin_refused) return;          // the SDK did not accept this target before: no repeated messages
+	const HRESULT hr = m_pUsgWindowRF->SetWindow(full.l1, full.l2, full.d1, full.d2);
+	ScRfWin got, full2; long depth2 = 0;
+	ScRfWinRead(got, full2, depth2);
+	CString s;
+	if (SUCCEEDED(hr) && got == full)
+	{
+		m_rfwin_refused = ScRfWin();
+		m_nLineIndex = (full.l2 - full.l1) / 2;
+		number_of_RF_rows = full.l2 - full.l1;
+		s.Format(L"RF window set to full frame: lines %ld..%ld, depth %ld..%ld mm (%s; was %s%s)", full.l1, full.l2, full.d1, full.d2, why, cur.Str().c_str(),
+			first ? L", saved in the program ini - ignored while ACI is on" : L"");
+		ScLog(L"[RFWIN] [%s] %s -> %s (LinesRange/DepthsRange, depth %ld mm)", why, cur.Str().c_str(), full.Str().c_str(), depth);
+		ScEdanApply(why, s);
+	}
+	else
+	{
+		m_rfwin_refused = full;
+		s.Format(L"RF window: the SDK did not accept the full frame (lines %ld..%ld, depth %ld..%ld mm; hr 0x%08X) - window now %s (%s)", full.l1, full.l2, full.d1, full.d2, (unsigned)hr, got.Str().c_str(), why);
+		ScLog(L"[RFWIN] [%s] %s", why, (const wchar_t*)s);
+		ScEdanApply(why, s, true);
+	}
+}
+
+std::wstring CsampleDlg::ScRfWinStatus(const EdanStatus& s)
+{
+	std::wstring t;
+	ScRfWin cur, full; long depth = 0;
+	if (!ScRfWinRead(cur, full, depth)) return t;
+	t = L"\nRF window: " + cur.Str() + (cur == full ? L" (full frame)" : L" - NOT the full frame (" + full.Str() + L")");
+	const std::wstring w = ScRfWinFrameWarning(s.g.beams, s.g.samples, s.g.dzMm, s.g.z0Mm, full, depth);
+	if (!w.empty()) t += L"\nWARNING: " + w;
+	return t;
 }
 
 // 15.12d A3: line densities of IUsgLineDensity (Usgfw2_h.h LINE_DENSITY_*; names as on the B Controls tab, ScPlanDensityName)
@@ -13905,6 +13980,7 @@ std::wstring CsampleDlg::ScEdanStatusText(bool forLog)
 		swprintf_s(b, L"\nI/Q frame: %d x %d (dz %.4f, dx %.3f mm) -> raster %dx%d; compute %.2f / max %.2f ms (LCC %.2f, FA %.2f)\nI/Q received %lld (to FA %lld), FA frames %lld, FA dropped %lld, displayed frames %lld",
 			s.g.samples, s.g.beams, s.g.dzMm, s.g.dxMm, s.nz, s.nx, s.msAvg, s.msMax, s.lccMsAvg, s.faMsAvg, s.iqIn, s.faQueued, s.faThFrames, s.faDropped, s.displayed);
 		t += b;
+		t += ScRfWinStatus(s);     // 16.12: RF window and I+Q frame size check
 		if (!s.problem.empty()) t += L"\nPROBLEM: " + s.problem;
 	}
 	return t;
@@ -13933,17 +14009,37 @@ void CsampleDlg::ScEdanTick()
 		}
 	}
 	if (now - m_edan_tick_t < 500) return;
+	if (m_test_no_device && !m_test_no_device_shown)
+	{	// 16.12: visible notice of the test mode
+		m_test_no_device_shown = true;
+		SetWindowText(ScStudioTitle(L"TEST MODE: ini [test] no_device=1 - the device is not opened"));
+		m_sc_title_hold = GetTickCount64() + 6000;
+		MessageBeep(MB_OK);
+	}
 	const bool slow = (now / 1000) != (m_edan_tick_t / 1000);
 	m_edan_tick_t = now;
 	// 15.12b: Freeze / Cine -> one frame without averaging (also set directly in FreezeRun); dark interface once all windows exist
 	if (data_view) m_own.SetFrozen(IsFreeze());
 	if (!m_dark_applied && m_dark_ui) { m_dark_applied = true; ScDarkUi::Apply(CDialog::m_hWnd); ScLog(L"[EDAN] dark interface applied (ini [display] dark_ui=1): %s", ScDarkUi::Report().c_str()); }
+	if (!m_clip_checked && now > m_clip_check_t)
+	{	// 16.12 item 4: one log line per text that does not fit
+		m_clip_checked = true;
+		const std::wstring all = ScDarkUi::ClippedTexts(CDialog::m_hWnd);
+		size_t a = 0;
+		while (a <= all.size())
+		{
+			size_t e = all.find(L'\n', a); if (e == std::wstring::npos) e = all.size();
+			if (e > a) ScLog(L"[UI] texts check: %s", all.substr(a, e - a).c_str());
+			a = e + 1;
+		}
+	}
 	if (slow && data_view)
 	{
 		// 15.12b: frequency / depth / line density / probe / focus / power changed -> frame averaging anew
 		const EdanAcq a = ScEdanAcq();
 		LONG dens = 0; if (b_lines_density_ctrl) b_lines_density_ctrl->get_Current(&dens);
 		if (dens > 0 && dens != m_lcc_density) ScLccDensityChanged(dens, L"line density");     // 15.12d A3: Detail DR of this density
+		ScRfWinEnsure(m_rfwin_first ? L"start" : L"scan type / compound / depth / line density / probe changed the window");     // 16.12: full-frame RF window
 		wchar_t k[300]; swprintf_s(k, L"%s|%.3f|%ld|%ld|%ld|%ld", a.probe.c_str(), a.freqMHz, a.power, a.focus, a.depth, (long)dens);
 		if (m_edan_fa_key != k) { if (!m_edan_fa_key.empty()) { m_own.ResetEdanFa(); ScLog(L"[EDAN] frame averaging reset: acquisition changed (%s -> %s)", m_edan_fa_key.c_str(), k); } m_edan_fa_key = k; }
 	}
@@ -14310,7 +14406,8 @@ std::wstring CsampleDlg::ScViewLoadIni()
 	{
 		ScDarkUi::Palette pal;
 		struct K { const wchar_t* k; COLORREF* c; };
-		const K ks[6] = { { L"ui_bg", &pal.bg }, { L"ui_ctl", &pal.ctl }, { L"ui_border", &pal.border }, { L"ui_text", &pal.text }, { L"ui_value", &pal.value }, { L"ui_accent", &pal.accent } };
+		const K ks[7] = { { L"ui_bg", &pal.bg }, { L"ui_ctl", &pal.ctl }, { L"ui_border", &pal.border }, { L"ui_text", &pal.text }, { L"ui_value", &pal.value }, { L"ui_accent", &pal.accent },
+			{ L"ui_text_disabled", &pal.disabled } };     // 16.12 item 3
 		for (const K& k : ks)
 		{
 			wchar_t v[64] = L"";

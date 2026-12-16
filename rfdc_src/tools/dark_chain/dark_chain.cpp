@@ -26,7 +26,7 @@ int wmain(int argc, wchar_t** argv)
 {
 	_setmode(_fileno(stdout), _O_U8TEXT);
 	if (!AfxWinInit(::GetModuleHandle(NULL), NULL, ::GetCommandLine(), 0)) return 2;
-	INITCOMMONCONTROLSEX ic{ sizeof(ic), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES }; InitCommonControlsEx(&ic);
+	INITCOMMONCONTROLSEX ic{ sizeof(ic), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_UPDOWN_CLASS }; InitCommonControlsEx(&ic);
 	std::wstring out = argc > 1 ? argv[1] : L".";
 	ScLogInit(out + L"\\dark_chain_sc_interp.log");
 	const std::wstring dir = L"C:\\rx\\edan_chain";
@@ -75,6 +75,16 @@ int wmain(int argc, wchar_t** argv)
 	::CreateWindowExW(0, L"Button", L"LCC on", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 50, 120, 20, panel.m_hWnd, (HMENU)3, NULL, NULL);
 	::CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE, 10, 80, 250, 30, panel.m_hWnd, (HMENU)4, NULL, NULL);
 	::CreateWindowExW(0, L"Static", L"Gain, dB", WS_CHILD | WS_VISIBLE, 10, 120, 120, 20, panel.m_hWnd, (HMENU)5, NULL, NULL);
+	// 16.12 (rfwin_ui3): layer 3 and disabled controls too - group box, tab control with scroll arrows, disabled check box / button / text
+	::CreateWindowExW(0, L"Button", L"Scan Mode:", WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 5, 150, 280, 90, panel.m_hWnd, (HMENU)6, NULL, NULL);
+	::CreateWindowExW(0, L"Button", L"SCAN MODE B", WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_AUTORADIOBUTTON, 15, 170, 150, 20, panel.m_hWnd, (HMENU)7, NULL, NULL);
+	::CreateWindowExW(0, L"Button", L"TGC = 0", WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_PUSHBUTTON, 15, 200, 100, 28, panel.m_hWnd, (HMENU)8, NULL, NULL);
+	::CreateWindowExW(0, L"Static", L"knee mode:", WS_CHILD | WS_VISIBLE | WS_DISABLED, 130, 205, 100, 20, panel.m_hWnd, (HMENU)9, NULL, NULL);
+	{
+		HWND tab = ::CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 5, 260, 280, 200, panel.m_hWnd, (HMENU)10, NULL, NULL);
+		const wchar_t* names[] = { L"B Controls", L"Frame Averaging", L"Edan", L"RF Controls", L"CD RF Controls", L"PW RF Controls" };
+		for (int i = 0; i < 6; i++) { TCITEMW it{}; it.mask = TCIF_TEXT; it.pszText = (LPWSTR)names[i]; ::SendMessageW(tab, TCM_INSERTITEMW, i, (LPARAM)&it); }
+	}
 
 	ScOwnDisplay disp;
 	disp.CreateDisplay(&host, CRect(0, 0, 1000, 800));
@@ -129,6 +139,7 @@ int wmain(int argc, wchar_t** argv)
 	ScDarkUi::Apply(host.m_hWnd); pump(200);
 	wprintf(L"   ScDarkUi::Apply: %s\n", ScDarkUi::Report().c_str());
 	Res b = run(L"dark_ui=1 (dark interface)");
+	wprintf(L"   ScDarkUi::Stats: %s\n", ScDarkUi::Stats().c_str());
 	ScDarkUi::Remove(host.m_hWnd); pump(200);
 	Res c = run(L"dark_ui=0 again (Remove)");
 	disp.Shutdown();

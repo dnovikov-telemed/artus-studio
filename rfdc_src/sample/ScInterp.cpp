@@ -52,12 +52,64 @@ UINT ScRealSystemDpi()
 static std::mutex g_logLock;
 static std::wstring g_logPath;
 
+// 16.12 (rfwin_ui3, item 2): the previous log is not erased. It is moved to <log folder>\logs\<name>_<YYYYMMDD_HHMMSS>.log:
+// time of day from its first line ("HH:MM:SS.mmm [tid] ..."), date from the file's last write (one day back if the first line
+// is later in the day than the last write: the session went over midnight); no first-line time -> last write time.
+// If moving fails, the old file is copied; if copying fails too, the new lines are appended (nothing is lost).
+static std::wstring g_logRotNote;
+std::wstring ScLogRotateNote() { std::lock_guard<std::mutex> g(g_logLock); return g_logRotNote; }
+
+static bool ScLogRotate(const std::wstring& path, std::wstring& note)
+{
+	WIN32_FILE_ATTRIBUTE_DATA fa{};
+	if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) { note = L"no previous log"; return true; }
+	if (fa.nFileSizeHigh == 0 && fa.nFileSizeLow <= 3) { note = L"previous log empty"; return true; }
+	FILETIME lft{}; SYSTEMTIME st{};
+	::FileTimeToLocalFileTime(&fa.ftLastWriteTime, &lft); ::FileTimeToSystemTime(&lft, &st);
+	int hh = -1, mm = -1, ss = -1;
+	FILE* f = NULL;
+	if (_wfopen_s(&f, path.c_str(), L"rb") == 0 && f)
+	{
+		char b[32] = {}; const size_t n = fread(b, 1, sizeof(b) - 1, f); fclose(f);
+		const char* p = (n >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) ? b + 3 : b;
+		if (sscanf_s(p, "%2d:%2d:%2d", &hh, &mm, &ss) != 3 || hh > 23 || mm > 59 || ss > 59) hh = mm = ss = -1;
+	}
+	if (hh >= 0)
+	{
+		if (hh * 3600 + mm * 60 + ss > st.wHour * 3600 + st.wMinute * 60 + st.wSecond + 60)
+		{	// started on the day before the last write
+			ULARGE_INTEGER u; u.LowPart = lft.dwLowDateTime; u.HighPart = lft.dwHighDateTime; u.QuadPart -= 864000000000ULL;
+			FILETIME t2{ u.LowPart, u.HighPart }; ::FileTimeToSystemTime(&t2, &st);
+		}
+		st.wHour = (WORD)hh; st.wMinute = (WORD)mm; st.wSecond = (WORD)ss;
+	}
+	const size_t sl = path.find_last_of(L"\\/");
+	const std::wstring dir = (sl == std::wstring::npos ? std::wstring(L".") : path.substr(0, sl)) + L"\\logs";
+	std::wstring stem = sl == std::wstring::npos ? path : path.substr(sl + 1);
+	const size_t dot = stem.find_last_of(L'.');
+	const std::wstring ext = dot == std::wstring::npos ? L"" : stem.substr(dot);
+	if (dot != std::wstring::npos) stem = stem.substr(0, dot);
+	::CreateDirectoryW(dir.c_str(), NULL);
+	wchar_t ts[32]; swprintf_s(ts, L"_%04u%02u%02u_%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+	std::wstring dst = dir + L"\\" + stem + ts + ext;
+	for (int k = 2; ::GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES && k < 1000; k++)
+		dst = dir + L"\\" + stem + ts + L"_" + std::to_wstring(k) + ext;
+	const wchar_t* how = hh >= 0 ? L"time from its first line, date from the file" : L"time of the file";
+	if (::MoveFileExW(path.c_str(), dst.c_str(), MOVEFILE_COPY_ALLOWED)) { note = L"previous log moved to " + dst + L" (" + how + L")"; return true; }
+	const DWORD e1 = ::GetLastError();
+	if (::CopyFileW(path.c_str(), dst.c_str(), TRUE)) { note = L"previous log copied to " + dst + L" (moving failed, error " + std::to_wstring(e1) + L")"; return true; }
+	note = L"ERROR: previous log could not be moved or copied (error " + std::to_wstring(e1) + L"/" + std::to_wstring(::GetLastError()) + L") - new lines are appended to it";
+	return false;
+}
+
 void ScLogInit(const std::wstring& path)
 {
 	std::lock_guard<std::mutex> g(g_logLock);
 	g_logPath = path;
+	const bool fresh = ScLogRotate(path, g_logRotNote);
 	FILE* f = NULL;
-	if (_wfopen_s(&f, g_logPath.c_str(), L"wb") == 0 && f) { fwrite("\xEF\xBB\xBF", 1, 3, f); fclose(f); }
+	if (fresh) { if (_wfopen_s(&f, g_logPath.c_str(), L"wb") == 0 && f) { fwrite("\xEF\xBB\xBF", 1, 3, f); fclose(f); } }
+	else if (_wfopen_s(&f, g_logPath.c_str(), L"ab") == 0 && f) { fwrite("\r\n----- new start -----\r\n", 1, 25, f); fclose(f); }
 }
 
 std::wstring ScLogPath() { std::lock_guard<std::mutex> g(g_logLock); return g_logPath; }

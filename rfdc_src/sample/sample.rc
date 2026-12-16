@@ -87,7 +87,7 @@ BEGIN
     PUSHBUTTON      "Play",IDC_CINE_PLAY,42,365,24,19
     PUSHBUTTON      "Stop",IDC_CINE_STOP,66,365,24,19
     PUSHBUTTON      ">",IDC_CINE_NEXT,90,365,24,19
-    LTEXT           "Frame (current/total):",IDC_STATIC,118,371,72,8
+    LTEXT           "Frame (current/total):",IDC_STATIC,118,371,73,8
     LTEXT           "-/-",IDC_CINE_FRAME,192,371,51,8
     PUSHBUTTON      "<",IDC_DISPLAY_RANGE_PREV_BUTTON,442,418,24,19
     PUSHBUTTON      ">",IDC_DISPLAY_RANGE_NEXT_BUTTON,468,418,24,19
@@ -209,13 +209,13 @@ BEGIN
     LTEXT           "0 °",IDC_WIDEVIEW_ANGLE_STATIC,107,35,29,8
     LTEXT           "Angle:",IDC_COMPOUND_ANGLE_CAPTION_STATIC,77,73,22,8
     LTEXT           "0 °",IDC_COMPOUND_ANGLE_STATIC,107,73,29,8
-    LTEXT           "Frames Num.:",IDC_COMPOUND_FRAMES_CAPTION_STATIC,77,112,46,8
+    LTEXT           "Frames Num.:",IDC_COMPOUND_FRAMES_CAPTION_STATIC,77,112,48,8
     LTEXT           "1",IDC_COMPOUND_FRAMES_STATIC,127,112,11,8
-    LTEXT           "Compound Subframe:",IDC_COMPOUND_SUBFRAME_CAPTION_STATIC,79,151,70,8
+    LTEXT           "Compound Subframe:",IDC_COMPOUND_SUBFRAME_CAPTION_STATIC,79,151,73,8
     LTEXT           "0",IDC_COMPOUND_SUBFRAME_STATIC,155,151,16,8
-    LTEXT           "Steering Angle:",IDC_STATIC,15,199,50,8
+    LTEXT           "Steering Angle:",IDC_STATIC,15,199,55,8
     LTEXT           "0 °",IDC_STEERING_ANGLE_STATIC,73,199,43,8
-    LTEXT           "View Area:",IDC_STATIC,15,266,36,8
+    LTEXT           "View Area:",IDC_STATIC,15,266,40,8
     LTEXT           "0 %",IDC_VIEW_AREA_STATIC,73,266,43,8
     LTEXT           "Dynamic Range:",IDC_STATIC,15,309,53,8
     LTEXT           "0 dB",IDC_DYNAMIC_RANGE_STATIC,73,309,43,8
@@ -268,10 +268,10 @@ IDD_CHANNEL_RF_CONTROLS DIALOGEX 0, 0, 382, 456
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
-    LTEXT           "B mode frames / Channel data frames:",IDC_STATIC,7,12,124,8
+    LTEXT           "B mode frames / Channel data frames:",IDC_STATIC,7,12,132,8
     EDITTEXT        IDC_CHANNEL_FRAMES_EDIT,7,28,40,14,ES_AUTOHSCROLL
     PUSHBUTTON      "Confirm",IDC_CHANNEL_FRAMES_CONFIRM_BUTTON,59,28,50,14
-    LTEXT           "Transmit controls:",IDC_STATIC,7,58,58,8
+    LTEXT           "Transmit controls:",IDC_STATIC,7,58,64,8
     LTEXT           "Receive controls:",IDC_STATIC,7,212,56,8
     CONTROL         "",IDC_TRANSMIT_TAB,"SysTabControl32",0x0,7,70,342,137
     CONTROL         "",IDC_RECEIVE_TAB,"SysTabControl32",0x0,7,224,342,201
@@ -296,7 +296,7 @@ BEGIN
     EDITTEXT        IDC_SAVE_TO_EDIT,81,189,27,14,ES_AUTOHSCROLL
     LTEXT           "to",IDC_STATIC,67,191,12,8
     PUSHBUTTON      "Save...",IDC_SAVE_BUTTON,119,183,61,24
-    LTEXT           "Save frames (from cine to memory):",IDC_STATIC,9,168,116,8
+    LTEXT           "Save frames (from cine to memory):",IDC_STATIC,9,168,124,8
     LTEXT           "2. Write N frames (optionally directly to disk, or from cine memory without drop out of frames to disk after freezing scanning):",IDC_STATIC,9,58,145,35
 END
 
@@ -323,12 +323,12 @@ BEGIN
     PUSHBUTTON      "Save Settings to File...",IDC_SAVE_SETTINGS_TO_FILE,7,7,95,24
     PUSHBUTTON      "Load Settings from File...",IDC_LOAD_SETTINGS_FROM_FILE,111,7,95,24
     DEFPUSHBUTTON   "Set",IDOK,85,79,50,25
-    LTEXT           "Required cine size, MB:",IDC_STATIC,7,42,75,8
+    LTEXT           "Required cine size, MB:",IDC_STATIC,7,42,77,8
     LTEXT           "(Takes effect after software restart)",IDC_STATIC,133,42,119,8
     EDITTEXT        IDC_CINE_SIZE_EDIT,85,39,40,14,ES_AUTOHSCROLL
-    LTEXT           "Current cine size, MB:",IDC_STATIC,7,61,71,8
+    LTEXT           "Current cine size, MB:",IDC_STATIC,7,61,76,8
     LTEXT           "-",IDC_CURRENT_CINE_SIZE_STATIC,88,61,35,8
-    LTEXT           "Max allowed cine size, MB:",IDC_STATIC,131,61,86,8
+    LTEXT           "Max allowed cine size, MB:",IDC_STATIC,131,61,92,8
     LTEXT           "-",IDC_MAX_ALLOWED_CINE_SIZE_STATIC,227,61,34,8
     LTEXT           "Probe:",IDC_STATIC,7,127,22,8
     PUSHBUTTON      "",IDC_PROBE_NAME_BUTTON,36,122,108,19
@@ -339,25 +339,25 @@ STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     LTEXT           "Artus RF Data Control",IDC_STATIC,17,31,72,8
-    LTEXT           "Version:                                2.3.0",IDC_STATIC,17,49,108,8
-    LTEXT           "Manufacturer:                      TELEMED",IDC_STATIC,17,68,120,8
-    LTEXT           "Address:                              Savanoriu pr. 178A, Vilnius, Lithuania (LT-02301)",IDC_STATIC,18,88,246,8
-    LTEXT           "Phone:                                 (+370-5) 2106272",IDC_STATIC,18,111,149,8
-    LTEXT           "Fax:                                     (+370-5) 2306733",IDC_STATIC,18,131,149,8
-    LTEXT           "Internet page:                     www.pcultrasound.com",IDC_STATIC,18,153,166,8
-    LTEXT           "Information:                         info@pcultrasound.com",IDC_STATIC,18,175,166,8
-    LTEXT           "Support:                               support@pcultrasound.com",IDC_STATIC,18,198,179,8
+    LTEXT           "Version:                                2.3.0",IDC_STATIC,17,49,121,8
+    LTEXT           "Manufacturer:                      TELEMED",IDC_STATIC,17,68,131,8
+    LTEXT           "Address:                              Savanoriu pr. 178A, Vilnius, Lithuania (LT-02301)",IDC_STATIC,18,88,263,8
+    LTEXT           "Phone:                                 (+370-5) 2106272",IDC_STATIC,18,111,162,8
+    LTEXT           "Fax:                                     (+370-5) 2306733",IDC_STATIC,18,131,162,8
+    LTEXT           "Internet page:                     www.pcultrasound.com",IDC_STATIC,18,153,176,8
+    LTEXT           "Information:                         info@pcultrasound.com",IDC_STATIC,18,175,178,8
+    LTEXT           "Support:                               support@pcultrasound.com",IDC_STATIC,18,198,192,8
 END
 
 IDD_TX_PULSES DIALOGEX 0, 0, 342, 156
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
-    LTEXT           "Half Periods [pulses]:",IDC_STATIC,13,10,69,8
-    LTEXT           "Half Period [ns]:",IDC_STATIC,13,29,53,8
-    LTEXT           "Half Width [ns]:",IDC_STATIC,13,48,52,8
-    LTEXT           "First Half Polarity:",IDC_STATIC,13,68,58,8
-    LTEXT           "Pulse Current [A]:",IDC_STATIC,13,87,59,8
+    LTEXT           "Half Periods [pulses]:",IDC_STATIC,10,10,71,8
+    LTEXT           "Half Period [ns]:",IDC_STATIC,10,29,58,8
+    LTEXT           "Half Width [ns]:",IDC_STATIC,10,48,52,8
+    LTEXT           "First Half Polarity:",IDC_STATIC,10,68,58,8
+    LTEXT           "Pulse Current [A]:",IDC_STATIC,10,87,63,8
     EDITTEXT        IDC_PERIODS_EDIT,82,7,40,14,ES_AUTOHSCROLL
     EDITTEXT        IDC_PULSE_PERIOD_EDIT,82,26,40,14,ES_AUTOHSCROLL
     EDITTEXT        IDC_PULSE_WIDTH_EDIT,82,45,40,14,ES_AUTOHSCROLL
@@ -376,9 +376,9 @@ IDD_APERTURE DIALOGEX 0, 0, 235, 156
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
-    LTEXT           "Custom Focusing Delays:",IDC_STATIC,10,52,81,8
+    LTEXT           "Custom Focusing Delays:",IDC_STATIC,10,52,86,8
     PUSHBUTTON      "Upload file...",IDC_UPLOAD_FILE_BUTTON,28,66,50,14
-    LTEXT           "Arbitrary Scanning Beams:",IDC_ARBBEAMS,10,86,86,8
+    LTEXT           "Arbitrary Scanning Beams:",IDC_ARBBEAMS,10,86,91,8
     PUSHBUTTON      "Upload file...",IDC_UPLOAD_FILE_ARBITRARY_BEAMS,28,100,50,14
     PUSHBUTTON      "Save to file...",IDC_SAVE_FILE_BUTTON,106,66,50,14
     LTEXT           "Custom Focusing:",IDC_CUSTOM_FOC,10,8,58,8
@@ -413,7 +413,7 @@ BEGIN
     PUSHBUTTON      "Paste AGC Curve",IDC_PASTE_AGC_CURVE_BUTTON,7,169,66,14
     PUSHBUTTON      "Save AGC Curve...",IDC_SAVE_AGC_CURVE_BUTTON,76,154,66,14
     PUSHBUTTON      "Load AGC Curve...",IDC_LOAD_AGC_CURVE_BUTTON,76,169,66,14
-    LTEXT           "AGC (mm, code)",IDC_STATIC,166,152,53,8
+    LTEXT           "AGC (mm, code)",IDC_STATIC,166,152,58,8
     LTEXT           "Depth",IDC_STATIC,156,160,20,8
     LTEXT           "Value",IDC_STATIC,209,160,18,8
     EDITTEXT        IDC_AGC_DEPTH_EDIT,146,169,40,14,ES_AUTOHSCROLL

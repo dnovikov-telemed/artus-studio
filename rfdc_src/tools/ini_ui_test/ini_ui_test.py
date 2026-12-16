@@ -21,6 +21,7 @@ u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 u32.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, ctypes.POINTER(ctypes.c_size_t)]
 u32.GetDlgItem.argtypes = [W.HWND, ctypes.c_int]; u32.GetDlgItem.restype = W.HWND
 u32.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]; u32.FindWindowExW.restype = W.HWND
+u32.EnableWindow.argtypes = [W.HWND, W.BOOL]
 k32.OpenProcess.restype = W.HANDLE
 k32.VirtualAllocEx.argtypes = [W.HANDLE, W.LPVOID, ctypes.c_size_t, W.DWORD, W.DWORD]; k32.VirtualAllocEx.restype = W.LPVOID
 k32.ReadProcessMemory.argtypes = [W.HANDLE, W.LPCVOID, W.LPVOID, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
@@ -33,6 +34,7 @@ TCM_GETITEMRECT = 0x130A
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
 WM_TEST_DENSITY = 0x8000 + 41
 DENS = {'Low': 8, 'Medium': 16, 'High': 32}
+NEED_NO_DEVICE = os.environ.get('SC_NEED_NO_DEVICE') == '1'     # 16.12: start only in the ini test mode [test] no_device=1
 
 OUT = sys.argv[2] if len(sys.argv) > 2 else '.'
 os.makedirs(OUT, exist_ok=True)
@@ -83,6 +85,11 @@ class App:
             ws = windows_of(self.p.pid)
             say('ERROR: main window not found; windows:', [title(w) for w in ws]); self.stop(); sys.exit(2)
         time.sleep(4.0)       # dark interface is applied by the 0.5 s tick; Edan tab status
+        if NEED_NO_DEVICE:
+            lg = log_tail(0)
+            if '[TEST] ini [test] no_device=1' not in lg:
+                say('ERROR: test mode line not in the log - the device may be opened -> program closed at once (SC_CLOSE)'); self.stop(); sys.exit(4)
+            say('test mode confirmed in the log: Usgfw2 not opened')
         sc, fps, iq = scanning(self.log0)
         say('started pid %d, window "%s"; acquisition in the log: %s (frames/s %.1f, I/Q %d)' % (self.p.pid, title(self.h)[:120], 'YES' if sc else 'no', fps, iq))
         if sc:
@@ -259,13 +266,32 @@ elif step == 'shots':
     prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
     app = App().start()
     tabs = [(2, 'edan'), (0, 'b_controls'), (1, 'frame_averaging'), (3, 'rf_controls')]
+    if 'disabled' in prefix:
+        # 16.12 item 3: some controls disabled from outside (EnableWindow), as in Run mode on the device
+        u32.GetParent.restype = W.HWND; u32.GetParent.argtypes = [W.HWND]
+        allw = []
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def cb(h, l): allw.append(h); return True
+        u32.EnumChildWindows(app.h, cb, 0)
+        def rect(h):
+            r = W.RECT(); u32.GetWindowRect(h, ctypes.byref(r)); return r
+        names = {'B Standard', 'B WideView', 'B Compound', 'SCAN MODE B', 'SCAN MODE BCD', 'SCAN MODE BPW', 'Change Scan Direction', 'Steering',
+                 'iq_bias_fix', 'TGC = 0', 'Edan tint', 'knee mode:', 'Play', 'Stop', 'Freeze after scanning'}
+        dis = [h for h in allw if title(h) in names]
+        st = [h for h in allw if title(h) == 'Steering']
+        if st:
+            sr = rect(st[0]); par = u32.GetParent(st[0])
+            dis += [h for h in allw if title(h) in ('<', '>') and u32.GetParent(h) == par and sr.bottom <= rect(h).top <= sr.bottom + 80]
+        for h in dis: u32.EnableWindow(h, False)
+        time.sleep(0.5)
+        say('disabled from outside (EnableWindow FALSE): %d controls: %s' % (len(dis), sorted(set(title(h) for h in dis))))
     for idx, name in tabs:
         cur = app.tab_click(idx)
         if cur != idx: say('ERROR: tab %d wanted, %d selected' % (idx, cur))
         p = app.shot(os.path.join(OUT, '%s_%s.png' % (prefix, name)))
         say('snapshot', p)
     t = log_tail(app.log0)
-    m = re.findall(r'dark interface applied.*', t)
+    m = re.findall(r'dark interface applied.*', t) or re.findall(r'\[TEST\].*', t)
     say('log:', m[-1][:900] if m else 'dark interface not applied (dark_ui=0)')
     app.stop()
 elif step == 'setdark':

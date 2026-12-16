@@ -276,6 +276,7 @@ UINT ScRealSystemDpi();                 // настоящий системный
 
 // C:\rx: файл-лог sc_interp.log рядом с sc_interp.ini (потокобезопасный, строка с временем; файл обнуляется при старте)
 void ScLogInit(const std::wstring& path);
+std::wstring ScLogRotateNote();     // 16.12: where the previous log went (logs\<name>_<YYYYMMDD_HHMMSS>.log)
 void ScLog(const wchar_t* fmt, ...);
 std::wstring ScLogPath();
 bool ScLogLockBusy();          // сторож (BUGS п.3): занят ли замок лога сейчас

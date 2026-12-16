@@ -38,7 +38,8 @@
 #include "ScDisplay.h"      // C:\rx 25.11: вывод ScInterp в главном окне
 #include "ScRecorder.h"     // C:\rx 25.11: длинная запись входа (ArtUs Studio, шаг 1)
 #include "ScFaPage.h"       // C:\rx 25.11: вкладка «Frame Averaging» (ArtUs Studio, шаг 2)
-#include "ScEdanPage.h"     // C:\rx 11.12: вкладка «Edan» (Edan-цепочка)
+#include "ScEdanPage.h"     // C:\rx 11.12: вкладка «Edan» (Edan-цепочка)
+#include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
 
 #include <iostream>
 #include <fstream>
@@ -500,6 +501,14 @@ private:
 	void ScEdanApplyStatsLog(const wchar_t* why);	// 15.12d: time of ScEdanApply + ini writing statistics -> log
 	void ScEdanApply(const wchar_t* why, const wchar_t* msg, bool error = false, bool beep = true);	// -> вывод ScInterp, вкладка, ini, meta; msg — видимое сообщение + сигнал
 	void ScEdanSetOn(bool on, const wchar_t* why);
+	// 16.12 (rfwin_ui3, item 1): RF window = full frame while the ACI chain (F2) is on
+	bool ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth);	// false: no IUsgWindowRF
+	void ScRfWinEnsure(const wchar_t* why);					// set the full window if it differs (message + beep + log)
+	std::wstring ScRfWinStatus(const EdanStatus& s);		// Edan tab status: window, I+Q frame size, warning
+	ScRfWin m_rfwin_refused;								// target the SDK did not accept (not retried until the target changes)
+	bool m_rfwin_first = true;
+	bool m_clip_checked = false; ULONGLONG m_clip_check_t = GetTickCount64() + 3000;	// 16.12 item 4: clipped texts -> log once, 3 s after start
+	bool m_test_no_device = false, m_test_no_device_shown = false;	// 16.12: ini [test] no_device=1 (interface snapshots, Usgfw2 not opened)								// first check after start: the window restored from the program ini
 	void ScEdanCalibStart();
 	void ScEdanTick();						// раз в 200 мс: смена датчика/частоты/фокуса -> профиль; состояние на вкладке (0,5 с); [EDAN] в лог (2 с)
 	std::string ScEdanJson();				// блок edan для header.json (UTF-8)

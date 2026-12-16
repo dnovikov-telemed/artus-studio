@@ -10,7 +10,11 @@
 //     drop-down lists of combo boxes coloured through WM_CTLCOLORLISTBOX;
 //   - layer 2: NM_CUSTOMDRAW (no owner-draw): trackbars - channel ui_ctl with ui_border frame, thumb ui_accent, ticks ui_border;
 //     push buttons - ui_ctl, frame ui_border, text ui_text; pressed / focus ui_accent.
-//   Not done here (layer 3, later): tab headers and check box squares (owner-draw).
+//   - layer 3 (16.12, C:\rx\TASK_artus_studio_rfwin_ui3.md): check boxes / radio buttons by NM_CUSTOMDRAW (field ui_ctl, frame ui_border,
+//     mark ui_accent); own WM_PAINT (window subclass) for group boxes (line ui_border, caption ui_text on ui_bg), tab controls
+//     (strip ui_bg, tab ui_ctl, selected tab with an ui_accent bar) and their scroll arrows (up-down);
+//   - disabled controls (16.12 item 3): text ui_text_disabled (ini ui_text_disabled); disabled push buttons ui_bg + ui_border frame
+//     (active ones ui_ctl); disabled static texts painted by the subclass (the system ignores the text colour for them).
 // Remove(): dark_ui=0 at run time (F9) - subclasses, themes and title bar back to the system look.
 #pragma once
 #include <windows.h>
@@ -22,7 +26,8 @@ namespace ScDarkUi
 	{
 		COLORREF bg = RGB(37, 37, 38), ctl = RGB(51, 51, 55), border = RGB(63, 63, 70);
 		COLORREF text = RGB(200, 200, 200), value = RGB(215, 215, 215), accent = RGB(90, 120, 150);
-		bool operator==(const Palette& o) const { return bg == o.bg && ctl == o.ctl && border == o.border && text == o.text && value == o.value && accent == o.accent; }
+		COLORREF disabled = RGB(130, 130, 135);     // 16.12: ui_text_disabled
+		bool operator==(const Palette& o) const { return bg == o.bg && ctl == o.ctl && border == o.border && text == o.text && value == o.value && accent == o.accent && disabled == o.disabled; }
 		bool operator!=(const Palette& o) const { return !(*this == o); }
 	};
 	void SetPalette(const Palette& p);  // new brushes; call Apply again (or Redraw) to repaint
@@ -34,6 +39,7 @@ namespace ScDarkUi
 	bool Applied();
 	std::wstring Report();              // what was applied (for the log / report)
 	std::wstring Stats();               // messages handled so far (diagnostics)
+	std::wstring ClippedTexts(HWND root);   // 16.12 item 4: labels / check boxes / buttons whose text does not fit (log)
 	COLORREF Mute(COLORREF c);          // own program colour muted towards ui_text (red / green lines stay distinguishable)
 	COLORREF Bg();
 	COLORREF Text();
