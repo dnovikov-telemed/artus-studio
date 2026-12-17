@@ -264,8 +264,8 @@
     <ClCompile Include="ScDisplay.cpp" />
     <ClCompile Include="ScRecorder.cpp" />
     <ClCompile Include="FrameAvg.cpp" />
-    <ClCompile Include="EdanChain.cpp" />
-    <ClCompile Include="ScEdanPage.cpp" />
+    <ClCompile Include="AciChain.cpp" />
+    <ClCompile Include="ScAciPage.cpp" />
     <ClCompile Include="ScFaPage.cpp" />
     <ClCompile Include="ScWatchdog.cpp" />
     <ClCompile Include="ScDarkUi.cpp" />
@@ -308,8 +308,8 @@
     <ClInclude Include="ScDisplay.h" />
     <ClInclude Include="ScRecorder.h" />
     <ClInclude Include="FrameAvg.h" />
-    <ClInclude Include="EdanChain.h" />
-    <ClInclude Include="ScEdanPage.h" />
+    <ClInclude Include="AciChain.h" />
+    <ClInclude Include="ScAciPage.h" />
     <ClInclude Include="ScFaPage.h" />
     <ClInclude Include="ScWatchdog.h" />
     <ClInclude Include="ScDarkUi.h" />

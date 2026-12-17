@@ -1,5 +1,5 @@
 // fa_order.cpp - checks 3, 4, 5, 6, 8 of C:\rx\TASK_artus_studio_fa_order.md (frame averaging before LCC, dB, native I+Q grid).
-// Same EdanChain.cpp / FrameAvg.cpp as ArtUs Studio. Recording 10.12 (20 I+Q frames 2075 x 384, cycled), 33 frames/s time stamps.
+// Same AciChain.cpp / FrameAvg.cpp as ArtUs Studio. Recording 10.12 (20 I+Q frames 2075 x 384, cycled), 33 frames/s time stamps.
 //   3) Traditional, order before_lcc: step of L 40 -> 60 dB on the native grid, frame intervals +-10 %, 33 and 60 frames/s; tau from the response.
 //   4) Adaptive, still scene: 60 frames -> dump of the FA input (L) and output (averaged L) -> fa_offline --float (EFA2) compares bitwise.
 //   5) Adaptive with motion (synthetic, from the same frames), 5 segments x 20 frames: rest, across 1 line/frame, across 3 lines/frame,
@@ -8,7 +8,7 @@
 //   8) before_lcc vs after_gray (Adaptive, LCC return_bright): sigma dB, asymmetry, share of dips (< -10 dB from the local mean),
 //      zone 30-38 mm, segments "rest" and "across 1 line".
 // fa_order.exe <out dir>
-#include "EdanChain.h"
+#include "AciChain.h"
 #include "recio.h"
 #include <cstdio>
 #include <cmath>
@@ -40,9 +40,9 @@ static void Shift(const std::vector<int16_t>& src, int pitch, int sx, int sz, st
 	}
 }
 
-static EdanInput DevIn(const std::vector<int16_t>& d, int pitch)
+static AciInput DevIn(const std::vector<int16_t>& d, int pitch)
 {
-	EdanInput in; in.I = d.data() + 2; in.Q = d.data() + 3; in.beamStride = pitch; in.sampleStride = 2; in.L = L; in.R = R; in.dzMm = DZ; in.dxMm = DX;
+	AciInput in; in.I = d.data() + 2; in.Q = d.data() + 3; in.beamStride = pitch; in.sampleStride = 2; in.L = L; in.R = R; in.dzMm = DZ; in.dxMm = DX;
 	return in;
 }
 
@@ -65,7 +65,7 @@ static void SeqShift(int i, int& sx, int& sz)
 	else if (s == 4) { sx = 80; sz = 100; }
 }
 
-static void WriteEfa2(const std::wstring& f, int frames, const EdanFaParams& fp, std::FILE** fi)
+static void WriteEfa2(const std::wstring& f, int frames, const AciFaParams& fp, std::FILE** fi)
 {
 	EfaHdr h{}; memcpy(h.magic, "EFA2", 4); h.frames = frames; h.nx = L; h.nz = R;
 	const FaParams a = fp.AdParams(0);
@@ -111,7 +111,7 @@ int wmain(int argc, wchar_t** argv)
 	CreateDirectoryW(od.c_str(), NULL); CreateDirectoryW(dd.c_str(), NULL);
 	std::vector<std::vector<int16_t>> fr; int pitch = 0;
 	if (!RioLoad(kRioRec, L, R, fr, pitch)) { printf("ERROR: recording\n"); return 2; }
-	EdanProfile cal, tgt; std::wstring err;
+	AciProfile cal, tgt; std::wstring err;
 	if (!cal.Load(kRioCal, &err) || !tgt.Load(kRioTgt, &err)) { printf("ERROR: profiles\n"); return 2; }
 	printf("recording 10.12: %zu I+Q frames %dx%d (cycled), dz %.5f mm, dx %.3f mm; FA input L = 20*lg(|I+jQ|+0.5) dB\n", fr.size(), L, R, DZ, DX);
 
@@ -121,9 +121,9 @@ int wmain(int argc, wchar_t** argv)
 		printf("| mode | tau set, ms | frames/s | points | tau measured, ms | deviation, %% | result |\n|---|---|---|---|---|---|---|\n");
 		const int sl = 64, sr = 32; const size_t n = (size_t)sl * sr;
 		for (int fps : { 33, 60 })
-		for (int m = EDAN_FA_TRAD1; m <= EDAN_FA_TRAD3; m++)
+		for (int m = ACI_FA_TRAD1; m <= ACI_FA_TRAD3; m++)
 		{
-			EdanFaParams fp; fp.mode = m; fp.order = EDAN_FA_BEFORE_LCC; EdanFa fa; fa.SetParams(fp);
+			AciFaParams fp; fp.mode = m; fp.order = ACI_FA_BEFORE_LCC; AciFa fa; fa.SetParams(fp);
 			std::vector<float> x(n);
 			const double dt = 1e6 / fps; long long t = 1000000, tStep0 = 0;
 			double sum = 0; int cnt = 0;
@@ -136,24 +136,24 @@ int wmain(int argc, wchar_t** argv)
 				fa.ProcessL(x.data(), sl, sr, DZ, DX, t);
 				if (i >= 10) { const double r = (x[0] - 40.0) / 20.0; if (r >= 0.1 && r <= 0.95) { sum += -(t - tStep0) / 1000.0 / std::log(1.0 - r); cnt++; } }
 			}
-			const double tauSet = fp.tauMs[m - EDAN_FA_TRAD1], tauM = cnt ? sum / cnt : 0, dev = 100.0 * (tauM - tauSet) / tauSet;
+			const double tauSet = fp.tauMs[m - ACI_FA_TRAD1], tauM = cnt ? sum / cnt : 0, dev = 100.0 * (tauM - tauSet) / tauSet;
 			const bool ok = cnt > 0 && std::fabs(dev) <= 5.0;
 			if (!ok) g_fails++;
 			printf("| trad%d | %g | %d | %d | %.2f | %+.2f | %s |\n", m, tauSet, fps, cnt, tauM, dev, ok ? "OK" : "FAILED");
 		}
 	}
 
-	EdanParams pBase; pBase.lcc.on = true; pBase.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; pBase.lcc.kneeDb = 13; pBase.lcc.windowMm = 2.5; pBase.lcc.detailDr = 94;
+	AciParams pBase; pBase.lcc.on = true; pBase.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; pBase.lcc.kneeDb = 13; pBase.lcc.windowMm = 2.5; pBase.lcc.detailDr = 94;
 	pBase.lcc.k = pBase.lcc.c.KFor(60, 94);
-	EdanFaParams fpA; fpA.mode = EDAN_FA_ADAPTIVE; fpA.order = EDAN_FA_BEFORE_LCC;     // defaults: tau 0.20 s, 2.34 dB, 1.00 mm
+	AciFaParams fpA; fpA.mode = ACI_FA_ADAPTIVE; fpA.order = ACI_FA_BEFORE_LCC;     // defaults: tau 0.20 s, 2.34 dB, 1.00 mm
 	const FaParams ap = fpA.AdParams(0);
 	printf("\nAdaptive before_lcc: tau %.2f s, threshold %.2f dB = %.4f levels (1 level = %.6f dB, x256 = round((L + %.2f) * %.2f)), window %.2f mm -> %d samples x %d beams\n",
 		fpA.tauAdS, fpA.thrAdDb, ap.thrLevels, 1.0 / FA_DB_LEVELS, (double)FA_DB_OFFSET, (double)FA_DB_X256, fpA.winAdMm, (int)std::lround(1.0 / DZ), (int)std::lround(1.0 / DX));
 
 	// ---- 4) adaptive, still scene, 60 frames: dump for fa_offline ----
 	{
-		EdanFa fa; fa.SetParams(fpA);
-		EdanChain ch; ch.SetProfiles(cal, tgt); ch.SetThreads(4);
+		AciFa fa; fa.SetParams(fpA);
+		AciChain ch; ch.SetProfiles(cal, tgt); ch.SetThreads(4);
 		std::vector<float> lv; ch.KeepLevel(&lv);
 		std::FILE* fi = nullptr; std::FILE* fo = nullptr;
 		WriteEfa2(dd + L"\\still60.efa", 60, fpA, &fi);
@@ -179,11 +179,11 @@ int wmain(int argc, wchar_t** argv)
 	auto runSeq = [&](int order, double dr, bool dump, int mode) -> Run
 	{
 		Run r;
-		EdanFaParams fp = fpA; fp.order = order; fp.mode = mode;
-		EdanFa fa; fa.SetParams(fp);
-		EdanChain ch; ch.SetProfiles(cal, tgt); ch.SetThreads(4);
+		AciFaParams fp = fpA; fp.order = order; fp.mode = mode;
+		AciFa fa; fa.SetParams(fp);
+		AciChain ch; ch.SetProfiles(cal, tgt); ch.SetThreads(4);
 		std::vector<float> lv; if (dump) ch.KeepLevel(&lv);
-		EdanParams p = pBase; p.dr = dr; p.lcc.k = p.lcc.c.KFor(dr, p.lcc.detailDr);
+		AciParams p = pBase; p.dr = dr; p.lcc.k = p.lcc.c.KFor(dr, p.lcc.detailDr);
 		std::FILE* fi = nullptr; std::FILE* fo = nullptr;
 		if (dump) { WriteEfa2(dd + L"\\motion100.efa", 100, fp, &fi); _wfopen_s(&fo, (dd + L"\\motion100.efo2").c_str(), L"wb"); }
 		std::vector<int16_t> sh;
@@ -193,9 +193,9 @@ int wmain(int argc, wchar_t** argv)
 			Shift(fr[i % fr.size()], pitch, sx, sz, sh);
 			const long long t = 1000000 + 30200LL * i;
 			std::vector<uint8_t> o, oT; int nz, nx;
-			ch.Render(DevIn(sh, pitch), p, o, nz, nx, &oT, nullptr, mode == EDAN_FA_OFF ? nullptr : &fa, t);
+			ch.Render(DevIn(sh, pitch), p, o, nz, nx, &oT, nullptr, mode == ACI_FA_OFF ? nullptr : &fa, t);
 			r.faMs += ch.LastFaMs();
-			if (order == EDAN_FA_BEFORE_LCC && mode != EDAN_FA_OFF) r.h.push_back(Fnv(fa.AvgL().data(), fa.AvgL().size() * sizeof(float)));
+			if (order == ACI_FA_BEFORE_LCC && mode != ACI_FA_OFF) r.h.push_back(Fnv(fa.AvgL().data(), fa.AvgL().size() * sizeof(float)));
 			r.st.push_back(fa.AdStats());
 			r.rm.push_back(o); r.nz = nz; r.nx = nx; r.dzO = ch.OutDzMm(); r.dxO = ch.OutDxMm();
 			if (fi) { fwrite(&t, 8, 1, fi); fwrite(lv.data(), sizeof(float), lv.size(), fi); }
@@ -204,7 +204,7 @@ int wmain(int argc, wchar_t** argv)
 		if (fi) fclose(fi); if (fo) fclose(fo);
 		return r;
 	};
-	const Run b60 = runSeq(EDAN_FA_BEFORE_LCC, 60, true, EDAN_FA_ADAPTIVE);
+	const Run b60 = runSeq(ACI_FA_BEFORE_LCC, 60, true, ACI_FA_ADAPTIVE);
 	printf("\n5) Adaptive before_lcc with motion (synthetic: frames of 10.12 shifted; content moves by sx beams, sz samples, edges repeated), DR 60, LCC return_bright\n");
 	printf("   dump %s\\motion100.efa / motion100.efo2 for fa_offline --float\n", std::string(dd.begin(), dd.end()).c_str());
 	printf("| segment | frames | motion, %% of samples (mean / max) | mean weight k (mean over frames) | k min | k max | kmin at rest |\n|---|---|---|---|---|---|---|\n");
@@ -231,7 +231,7 @@ int wmain(int argc, wchar_t** argv)
 
 	// 6) DR independence
 	{
-		const Run b90 = runSeq(EDAN_FA_BEFORE_LCC, 90, false, EDAN_FA_ADAPTIVE);
+		const Run b90 = runSeq(ACI_FA_BEFORE_LCC, 90, false, ACI_FA_ADAPTIVE);
 		int same = 0;
 		for (int i = 0; i < 100; i++) same += b60.h[i] == b90.h[i];
 		const bool ok = same == 100;
@@ -241,8 +241,8 @@ int wmain(int argc, wchar_t** argv)
 
 	// 8) order comparison
 	{
-		const Run a60 = runSeq(EDAN_FA_AFTER_GRAY, 60, false, EDAN_FA_ADAPTIVE);
-		const Run o60 = runSeq(EDAN_FA_BEFORE_LCC, 60, false, EDAN_FA_OFF);
+		const Run a60 = runSeq(ACI_FA_AFTER_GRAY, 60, false, ACI_FA_ADAPTIVE);
+		const Run o60 = runSeq(ACI_FA_BEFORE_LCC, 60, false, ACI_FA_OFF);
 		printf("\n8) Order comparison, Adaptive, LCC return_bright (k %.2f, knee 13 dB, window 2.5 mm), G 46, DR 60; zone 30-38 mm, central 80 %% of the width;\n", pBase.lcc.k);
 		printf("   d = gray in dB minus local mean (box 2 x 2 mm); mean over the last 10 frames of the segment (frames 11-20 and 31-40); 0 / 255 left out\n");
 		printf("| segment | chain | sigma, dB | asymmetry (skewness) | dips < -10 dB, %% | clipped, %% |\n|---|---|---|---|---|---|\n");

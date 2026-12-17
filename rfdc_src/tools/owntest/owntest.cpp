@@ -1,4 +1,4 @@
-﻿// Офлайн-проверка нашего вывода (TASK_rfdc_own_display.md п.3): ScOwnDisplay::RenderFrame (буфер img_w x img_h, stride (w+3)&~3,
+﻿// Офлайн-проверка вывода ScInterp (TASK_rfdc_own_display.md п.3): ScOwnDisplay::RenderFrame (буфер img_w x img_h, stride (w+3)&~3,
 // ядро catrom) на input серий против interim_catrom.bin, записанного программой. Сравнение побитно в области изображения
 // (u >= 0 и v >= 0); вне области — отдельно (у нас там 0).
 #include "stdafx.h"

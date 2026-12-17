@@ -393,6 +393,6 @@ C:\rx\sdk\USGFW2 SDK 4.4.1b60\SDK\include\USGFWSDK\include\usgdatatemp.h(1): war
 C:\rx\sdk\USGFW2 SDK 4.4.1b60\SDK\include\USGFWSDK\include\usgdatatemp.h(1): warning C4828: The file contains a character starting at offset 0x886 that is not valid in the current source character set (codepage 65001).
 ScPlan.cpp
 FrameAvg.cpp
-EdanChain.cpp
+AciChain.cpp
 Generating code
 Finished generating code

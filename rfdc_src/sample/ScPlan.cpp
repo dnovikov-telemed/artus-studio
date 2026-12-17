@@ -359,7 +359,7 @@ bool ScParsePlan(const std::string& utf8, const ScPlanLimits& lim, ScPlan& out, 
 			}
 			else if (st.op == SCP_SET && k == L"display_own")
 			{
-				// только наш вывод в главном окне (TASK_rfdc_own_display.md п.2.2)
+				// только вывод ScInterp в главном окне (TASK_rfdc_own_display.md п.2.2)
 				if (v.t == JVal::BOOL) st.displayOwn = v.b ? 1 : 0;
 				else if (IsInt(v) && (v.n == 0 || v.n == 1)) st.displayOwn = (int)v.n;
 				else { err = std::wstring(pre) + L"display_own: нужно 0 или 1"; return false; }

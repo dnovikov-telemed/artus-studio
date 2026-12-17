@@ -190,10 +190,10 @@ bool ScInputRecorder::WriteJson(const ScRecMeta& meta, const std::vector<ScRecEv
 	j += b;
 	sprintf_s(b, "  \"fa_sigma_pct\": %d,\n", meta.faPct); j += b;
 	sprintf_s(b, "  \"fa_mode\": \"%s\",\n  \"fa_thr_levels\": %.1f,\n", meta.faMode == 1 ? "sigma" : meta.faMode == 2 ? "zones" : "simple", meta.faThrLevels); j += b;
-	if (!meta.edanJson.empty()) j += "  \"edan\": " + meta.edanJson + ",\n";
+	if (!meta.aciJson.empty()) j += "  \"aci\": " + meta.aciJson + ",\n";
 	if (!meta.lccJson.empty()) j += "  \"lcc\": " + meta.lccJson + ",\n";            // 15.12
-	if (!meta.edanFaJson.empty()) j += "  \"edan_fa\": " + meta.edanFaJson + ",\n";   // 15.12b
-	if (!meta.deviceJson.empty()) j += "  \"device\": " + meta.deviceJson + ",\n";   // Edan-цепочка (11.12)
+	if (!meta.aciFaJson.empty()) j += "  \"aci_fa\": " + meta.aciFaJson + ",\n";   // 15.12b
+	if (!meta.deviceJson.empty()) j += "  \"device\": " + meta.deviceJson + ",\n";   // ACI-цепочка (11.12)
 	j += "  \"write_error\": " + ScJsonStr(s.writeError) + ",\n";
 	j += "  \"stop_reason\": " + ScJsonStr(meta.stopReason) + ",\n";
 	j += "  \"script\": [";

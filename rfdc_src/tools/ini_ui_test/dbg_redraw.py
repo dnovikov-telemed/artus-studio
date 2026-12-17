@@ -1,4 +1,4 @@
-# dbg_redraw.py - diagnostics (15.12d part B): Edan tab snapshot before / after RedrawWindow of the page from outside
+# dbg_redraw.py - diagnostics (15.12d part B): ACI tab snapshot before / after RedrawWindow of the page from outside
 import sys, os, time, ctypes
 sys.argv = ['x', 'dbg', r'C:\Users\SurfaceLaptop User\AppData\Local\Temp\claude\s\333511391449\scratchpad\dbg']
 exec(open(r'C:\rx\rfdc_src\tools\ini_ui_test\ini_ui_test.py', encoding='utf-8').read().split("step = sys.argv[1]")[0])

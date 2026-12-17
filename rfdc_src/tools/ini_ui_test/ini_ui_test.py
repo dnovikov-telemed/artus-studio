@@ -1,10 +1,10 @@
 # ini_ui_test.py - 15.12d (C:\rx\TASK_artus_studio_ini_fa_rate_ui.md): checks of ArtUs Studio WITHOUT the probe (probe unplugged).
-#   a1    - 10 passes of the Edan Gain slider over the whole range (TBM_SETPOS + WM_HSCROLL, TB_ENDTRACK at the end of a pass):
+#   a1    - 10 passes of the ACI Gain slider over the whole range (TBM_SETPOS + WM_HSCROLL, TB_ENDTRACK at the end of a pass):
 #           watchdog (hang_*.txt), main thread answer time (WM_NULL), [INI] lines of sc_interp.log, ini sections before / after exit
 #   a3    - line density Low / High / Medium by the test message WM_APP+41 (the same function as a real density change),
 #           Detail DR moved on Low and remembered; ini after exit has detail_dr_high / _medium / _low
 #   a4    - knee mode list: flat -> exit -> start: flat; return_bright -> exit -> start: return_bright
-#   shots - main window + tabs Edan, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
+#   shots - main window + tabs ACI, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
 # Every start: if sc_interp.log shows acquisition (frames/s > 0) the program is closed at once and this is written to the output.
 # py ini_ui_test.py <step> <out dir> [prefix]
 import ctypes, ctypes.wintypes as W, subprocess, time, os, sys, re, glob, configparser
@@ -84,7 +84,7 @@ class App:
         if not self.h:
             ws = windows_of(self.p.pid)
             say('ERROR: main window not found; windows:', [title(w) for w in ws]); self.stop(); sys.exit(2)
-        time.sleep(4.0)       # dark interface is applied by the 0.5 s tick; Edan tab status
+        time.sleep(4.0)       # dark interface is applied by the 0.5 s tick; ACI tab status
         if NEED_NO_DEVICE:
             lg = log_tail(0)
             if '[TEST] ini [test] no_device=1' not in lg:
@@ -201,8 +201,8 @@ if step == 'a1':
     say('10 passes, %d slider steps in %.2f s; main thread answer (WM_NULL) during the passes: mean %.1f ms, max %.1f ms (%d probes); last position %d' %
         (steps, dt, sum(pings) / len(pings), max(pings), len(pings), last))
     t = log_tail(logp)
-    rel = re.findall(r'\[INI\] \[slider released\] ScEdanApply: (\d+) calls, mean ([0-9.]+) ms, max ([0-9.]+) ms.*?ini: Put (\d+), queued (\d+), flushes (\d+), keys written (\d+)', t)
-    for i, r in enumerate(rel): say('  pass %d: ScEdanApply %s calls, mean %s ms, max %s ms; ini so far: Put %s, queued %s, flushes %s, keys written %s' % ((i + 1,) + r))
+    rel = re.findall(r'\[INI\] \[slider released\] ScAciApply: (\d+) calls, mean ([0-9.]+) ms, max ([0-9.]+) ms.*?ini: Put (\d+), queued (\d+), flushes (\d+), keys written (\d+)', t)
+    for i, r in enumerate(rel): say('  pass %d: ScAciApply %s calls, mean %s ms, max %s ms; ini so far: Put %s, queued %s, flushes %s, keys written %s' % ((i + 1,) + r))
     wr = re.findall(r'\[INI\] written (\d+) key\(s\), (\d+) unchanged, ([0-9.]+) ms \(worker thread\)(.*)', t)
     say('  [INI] writes during the passes: %d flushes, keys written %d, flush time max %.1f ms' % (len(wr), sum(int(w[0]) for w in wr), max([float(w[2]) for w in wr] or [0])))
     for w in wr[:12]: say('    written %s key(s), %s unchanged, %s ms%s' % (w[0], w[1], w[2], w[3][:200]))
@@ -216,8 +216,8 @@ if step == 'a1':
         b, a = before.get(sec, {}), after.get(sec, {})
         ch = [(k, b.get(k), a.get(k)) for k in sorted(set(b) | set(a)) if b.get(k) != a.get(k)]
         if ch: say('  [%s] changed: %s' % (sec, '; '.join('%s: %s -> %s' % c for c in ch)))
-    exp = 20 + last      # Edan Gain slider: 20-80 dB, step 1 (label "Gain, dB (20-80, step 1 ...)"), position 0 = 20 dB
-    say('ini gain after exit = %s (slider position %d = %d dB) -> %s' % (after.get('edan', {}).get('gain'), last, exp, 'OK' if after.get('edan', {}).get('gain') == str(exp) else 'DIFFERENT'))
+    exp = 20 + last      # ACI Gain slider: 20-80 dB, step 1 (label "Gain, dB (20-80, step 1 ...)"), position 0 = 20 dB
+    say('ini gain after exit = %s (slider position %d = %d dB) -> %s' % (after.get('aci', {}).get('gain'), last, exp, 'OK' if after.get('aci', {}).get('gain') == str(exp) else 'DIFFERENT'))
     say('RESULT a1: watchdog reports %d -> %s' % (len(hangs or []), 'OK' if not hangs else 'FAILED'))
 elif step == 'a3':
     app = App().start()
@@ -265,7 +265,7 @@ elif step == 'a4':
 elif step == 'shots':
     prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
     app = App().start()
-    tabs = [(2, 'edan'), (0, 'b_controls'), (1, 'frame_averaging'), (3, 'rf_controls')]
+    tabs = [(2, 'aci'), (0, 'b_controls'), (1, 'frame_averaging'), (3, 'rf_controls')]
     if 'disabled' in prefix:
         # 16.12 item 3: some controls disabled from outside (EnableWindow), as in Run mode on the device
         u32.GetParent.restype = W.HWND; u32.GetParent.argtypes = [W.HWND]
@@ -276,7 +276,7 @@ elif step == 'shots':
         def rect(h):
             r = W.RECT(); u32.GetWindowRect(h, ctypes.byref(r)); return r
         names = {'B Standard', 'B WideView', 'B Compound', 'SCAN MODE B', 'SCAN MODE BCD', 'SCAN MODE BPW', 'Change Scan Direction', 'Steering',
-                 'iq_bias_fix', 'TGC = 0', 'Edan tint', 'knee mode:', 'Play', 'Stop', 'Freeze after scanning'}
+                 'iq_bias_fix', 'TGC = 0', 'Cool tint', 'knee mode:', 'Play', 'Stop', 'Freeze after scanning'}
         dis = [h for h in allw if title(h) in names]
         st = [h for h in allw if title(h) == 'Steering']
         if st:

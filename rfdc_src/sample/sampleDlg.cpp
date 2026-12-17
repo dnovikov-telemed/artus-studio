@@ -76,7 +76,8 @@ void CsampleDlg::CreateUsgControls()
 		using_regs_line_mode = false;
 
 		// 16.12 (rfwin_ui3, checks): ini [test] no_device=1 - the Usgfw2 library is not opened at all (interface snapshots without
-		// any chance of scanning, also when a probe is connected). Temporary test key; not in the normal ini.
+		// any chance of scanning, also when a probe is connected). Test key; not in the normal ini.
+		// 17.12 (TASK_artus_studio_aci_rename.md, item 8): kept in the code - the snapshot / old-ini checks use it; it must not stay in sc_interp.ini.
 		if (!m_sc_ini.empty() && GetPrivateProfileIntW(L"test", L"no_device", 0, m_sc_ini.c_str()) != 0)
 		{
 			if (!m_test_no_device) ScLog(L"[TEST] ini [test] no_device=1: Usgfw2 not opened (no device, no scanning)");
@@ -918,7 +919,7 @@ void CsampleDlg::CreateUsgControls()
 		else if (m_plugin4 != NULL)
 		{
 			m_sc = new ScInterpCallback(CDialog::m_hWnd);           // счётчик ссылок = 1
-			m_sc->SetFrameSink(&m_own);                              // C:\rx 25.11: наш вывод в главном окне (TASK_rfdc_own_display.md)
+			m_sc->SetFrameSink(&m_own);                              // C:\rx 25.11: вывод ScInterp в главном окне (TASK_rfdc_own_display.md)
 			ScLoadKernelFromIni(L"старт");                           // C:\rx 25.11: [kernel] lateral — ядро F7
 			ULONG caps = m_plugin4->GetCallbackCapabilities();
 			// C:\rx: кроме INTERIM подписываемся на колбэки, которые только наблюдаем (лог + снимок для «Сравнения»):
@@ -1989,12 +1990,12 @@ void CsampleDlg::OnClose()
 		m_pwrf_controls->DestroyWindow();
 
 	ScWdStop();	// BUGS п.3: сторож — не следить за закрытием
-	ScEdanApplyStatsLog(L"exit");
+	ScAciApplyStatsLog(L"exit");
 	if (ScDarkUi::Applied()) ScLog(L"[UI] dark interface at exit: %s", ScDarkUi::Stats().c_str());
 	ScIni::Stop();	// 15.12d: last values -> sc_interp.ini (waits for the worker thread)
 	{ const ScIni::Stats s = ScIni::GetStats(); ScLog(L"[INI] exit: ini written, total flushes %lld, keys written %lld, unchanged %lld, Put calls %lld", s.flushes, s.keysWritten, s.keysSame, s.puts); }
 	if (m_rec.Active()) RecStop(L"программа закрыта");	// C:\rx 25.11: дописать запись входа
-	m_own.Shutdown();	// C:\rx 25.11: остановить поток нашего вывода
+	m_own.Shutdown();	// C:\rx 25.11: остановить поток вывода ScInterp
 	__super::OnClose();
 }
 
@@ -2073,8 +2074,8 @@ BEGIN_MESSAGE_MAP(CsampleDlg, CDialog)
 	ON_MESSAGE(WM_MESSAGE_SC_FA, &CsampleDlg::OnScFa)			// C:\rx 25.11: вкладка «Frame Averaging» (ArtUs Studio, шаг 2)
 	ON_MESSAGE(WM_MESSAGE_SC_PLAN, &CsampleDlg::OnScPlan)		// C:\rx 25.11: режим плана (кнопки)
 	ON_MESSAGE(WM_MESSAGE_SC_TEST_DENSITY, &CsampleDlg::OnScTestDensity)	// 15.12d A3: test without the device (tools\ini_ui_test)
-	ON_MESSAGE(WM_MESSAGE_SC_EDAN, &CsampleDlg::OnScEdan)		// C:\rx 11.12: вкладка «Edan» (Edan-цепочка)
-	ON_MESSAGE(WM_MESSAGE_SC_EDAN_CALIB, &CsampleDlg::OnScEdanCalib)	// C:\rx 11.12: калибровка Edan рассчитана
+	ON_MESSAGE(WM_MESSAGE_SC_ACI, &CsampleDlg::OnScAci)		// C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
+	ON_MESSAGE(WM_MESSAGE_SC_ACI_CALIB, &CsampleDlg::OnScAciCalib)	// C:\rx 11.12: калибровка ACI рассчитана
 
 END_MESSAGE_MAP()
 
@@ -2110,7 +2111,7 @@ IUsgfwScanConverterPlugin4* CsampleDlg::ScGetPlugin4FromFilter(IUnknown* filter,
 
 // ScInterp: перестроение карты в UI-потоке (INTEGRATION.md, шаг 5)
 // C:\rx: формат пинов скан-конвертера (UI-поток). Ищем выход (FORMAT_VideoInfo) -> размер interim;
-// если не нашли — прямоугольник SetOutputRect (img_w x img_h).
+// если не найдено — прямоугольник SetOutputRect (img_w x img_h).
 void CsampleDlg::ScQueryMediaTypes()
 {
 	if (m_plugin4 == NULL || m_sc == NULL) return;
@@ -2170,7 +2171,7 @@ LRESULT CsampleDlg::OnScRebuild(WPARAM, LPARAM)
 	auto map = BuildScMap(image_properties_b, scan_line_properties_b, m_sc->GetFormat(), m_sc_ini, &log);
 	m_sc->SetMap(map);
 	m_sc_rebuild_count++;		// C:\rx 25.11: режим плана ждёт перестройки карты после смены плотности/глубины
-	ScOwnBuildMap(L"перестройка");	// C:\rx 25.11: карта нашего вывода img_w x img_h
+	ScOwnBuildMap(L"перестройка");	// C:\rx 25.11: карта вывода ScInterp img_w x img_h
 	ScLog(L"%s", log.c_str());
 	ScLog(L"%s", m_sc->StatusText().c_str());
 	ScUpdateTitle();
@@ -2213,12 +2214,12 @@ void CsampleDlg::ScUpdateTitle()
 	if (m_sc)
 	{
 		std::wstring st = m_sc->StatusText();
-		if (m_edan_on)          // Edan-цепочка (11.12): профиль P_cal и признак «точный / ближайший» — в строке статуса
+		if (m_aci_on)          // ACI-цепочка (11.12): профиль P_cal и признак «точный / ближайший» — в строке статуса
 		{
-			size_t q = m_edan_calib_file.find_last_of(L"\\/");
-			st += L" | EDAN ON: P_cal " + (q == std::wstring::npos ? m_edan_calib_file : m_edan_calib_file.substr(q + 1)) + L" (" + m_edan_calib_note + L")";
-			st += m_edan.lcc.on ? L" | LCC ON" : L" | LCC off";		// 15.12
-			st += std::wstring(L" | FA ") + EdanFaModeTitle(m_edan_fa.mode);	// 15.12b
+			size_t q = m_aci_calib_file.find_last_of(L"\\/");
+			st += L" | ACI ON: P_cal " + (q == std::wstring::npos ? m_aci_calib_file : m_aci_calib_file.substr(q + 1)) + L" (" + m_aci_calib_note + L")";
+			st += m_aci.lcc.on ? L" | LCC ON" : L" | LCC off";		// 15.12
+			st += std::wstring(L" | FA ") + AciFaModeTitle(m_aci_fa.mode);	// 15.12b
 		}
 		CString t = ScStudioTitle(st.c_str()), old;
 		GetWindowText(old);
@@ -2589,20 +2590,20 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	}
 	if (vk == VK_F2 && (GetKeyState(VK_SHIFT) & 0x8000) == 0)
 	{
-		// Edan-цепочка (11.12): F2 — вкл/выкл (FA перенесён на Shift+F2)
-		ScEdanSetOn(!m_edan_on, L"F2");
+		// ACI-цепочка (11.12): F2 — вкл/выкл (FA перенесён на Shift+F2)
+		ScAciSetOn(!m_aci_on, L"F2");
 		return true;
 	}
 	if (vk == VK_F2 || vk == VK_F3)
 	{
 		// ArtUs Studio шаг 2: Shift+F2 (было F2) — FA вкл/выкл, F3 — карта движения
-		if (vk == VK_F2) { m_fa.on = !m_fa.on; ScFaApply(L"Shift+F2", m_fa.on ? (m_edan_on ? L"Shift+F2: FA включён, но сейчас показывается Edan-цепочка (F2) — FA работает только без неё" : m_own_on ? L"Shift+F2: FA ВКЛЮЧЁН" : L"Shift+F2: FA включён, но вывод ScInterp выключен (F4) — FA работает только с ним") : L"Shift+F2: FA выключен — вывод ScInterp без усреднения"); }
+		if (vk == VK_F2) { m_fa.on = !m_fa.on; ScFaApply(L"Shift+F2", m_fa.on ? (m_aci_on ? L"Shift+F2: FA включён, но сейчас показывается ACI-цепочка (F2) — FA работает только без неё" : m_own_on ? L"Shift+F2: FA ВКЛЮЧЁН" : L"Shift+F2: FA включён, но вывод ScInterp выключен (F4) — FA работает только с ним") : L"Shift+F2: FA выключен — вывод ScInterp без усреднения"); }
 		else { m_fa_map = !m_fa_map; ScFaApply(L"F3", m_fa_map ? L"F3: карта движения ВКЛ — красным места, где m > T" : L"F3: карта движения выключена"); }
 		return true;
 	}
 	if (vk == VK_F4)
 	{
-		// C:\rx 25.11: наш вывод в главном окне вкл/выкл (TASK_rfdc_own_display.md п.1.1)
+		// C:\rx 25.11: вывод ScInterp в главном окне вкл/выкл (TASK_rfdc_own_display.md п.1.1)
 		m_own_on = !m_own_on;
 		ScOwnApply(L"F4");
 		CString s;
@@ -2617,9 +2618,9 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	}
 	if (vk == VK_F12 && (GetKeyState(VK_SHIFT) & 0x8000))
 	{
-		// 15.12b: Shift+F12 - frame averaging of the Edan chain: Off -> Traditional 1 -> 2 -> 3 -> Adaptive -> Off; banner + beep
-		m_edan_fa.mode = (m_edan_fa.mode + 1) % EDAN_FA_MODES;
-		ScEdanFaApply(L"Shift+F12", true);
+		// 15.12b: Shift+F12 - frame averaging of the ACI chain: Off -> Traditional 1 -> 2 -> 3 -> Adaptive -> Off; banner + beep
+		m_aci_fa.mode = (m_aci_fa.mode + 1) % ACI_FA_MODES;
+		ScAciFaApply(L"Shift+F12", true);
 		return true;
 	}
 	if (vk == VK_F12)
@@ -2635,7 +2636,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	case VK_F5: m_sc->SetMode(SC_NATIVE); ScOwnSyncKernel(); ScUpdateTitle(); return true;
 	case VK_F6: m_sc->SetMode(SC_OWN_BILINEAR); ScOwnSyncKernel(); ScUpdateTitle(); return true;
 	case VK_F7:
-		// C:\rx 25.11: F7 — «наше ядро». Если F7 уже включён — следующее ядро по кругу:
+		// C:\rx 25.11: F7 — «своё ядро» (ядро F7). Если F7 уже включён — следующее ядро по кругу:
 		// Кэтмулл-Ром -> Ланцош 2 -> Ланцош 3 -> Кэтмулл-Ром; иначе включить F7 с текущим ядром (из ini или прошлого выбора)
 		if (m_sc->GetMode() == SC_LANCZOS3)
 		{
@@ -2652,25 +2653,29 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	case VK_F8: ScMetaUpdate(L"запись серии", true); m_sc->RequestDump(); ScLog(L"F8: запрошена серия из 20 кадров (снимается в InInterimBufferCB); %s", m_sc->CallbackStats().c_str()); return true;
 	case VK_F9:                                                   // перечитать sc_interp.ini
 		ScIni::FlushSync(3000);		// 15.12d: values not written yet go to the file first, then the file is read
+		{	// 17.12: an old section pasted into the ini by hand is renamed here too (visible message + beep)
+			std::wstring mn; ScAciCompat::MigrateIni(m_sc_ini, mn);
+			if (!mn.empty()) { ScLog(L"[INI] F9: names before 17.12 (ACI rename): %s", mn.c_str()); m_ini_migrate_note = mn; m_ini_migrate_shown = false; }
+		}
 		ScLoadKernelFromIni(L"F9");
 		ScFaLoadIni(L"F9"); ScFaApply(L"F9", NULL);	// ArtUs Studio шаг 2: [fa]
-		{	// Edan-цепочка (11.12): [edan], включая константы (п.7) — изменения показываются в сообщении
-			const std::wstring ch = ScEdanLoadIni(L"F9");
+		{	// ACI-цепочка (11.12): [aci], включая константы (п.7) — изменения показываются в сообщении
+			const std::wstring ch = ScAciLoadIni(L"F9");
 			const std::wstring lc = ScLccLoadIni(L"F9");			// 15.12: [lcc]
-			const std::wstring fc = ScEdanFaLoadIni(L"F9");		// 15.12b: [edan_fa], [display]
-			ScEdanFaApply(L"F9", false);
+			const std::wstring fc = ScAciFaLoadIni(L"F9");		// 15.12b: [aci_fa], [display]
+			ScAciFaApply(L"F9", false);
 			const bool tintWas = m_tint;
 			std::wstring vw = ScViewLoadIni();
 			// 15.12d part B: dark_ui / palette changed -> apply, remove or repaint at once
-			if (m_dark_ui && !ScDarkUi::Applied()) { ScDarkUi::Apply(CDialog::m_hWnd); m_dark_applied = true; vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface ON"; ScLog(L"[EDAN] dark interface applied (F9): %s", ScDarkUi::Report().c_str()); }
-			else if (!m_dark_ui && ScDarkUi::Applied()) { ScDarkUi::Remove(CDialog::m_hWnd); vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface off (system look)"; ScLog(L"[EDAN] dark interface removed (F9, dark_ui=0)"); }
+			if (m_dark_ui && !ScDarkUi::Applied()) { ScDarkUi::Apply(CDialog::m_hWnd); m_dark_applied = true; vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface ON"; ScLog(L"[ACI] dark interface applied (F9): %s", ScDarkUi::Report().c_str()); }
+			else if (!m_dark_ui && ScDarkUi::Applied()) { ScDarkUi::Remove(CDialog::m_hWnd); vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface off (system look)"; ScLog(L"[ACI] dark interface removed (F9, dark_ui=0)"); }
 			else if (m_dark_ui && !vw.empty()) ScDarkUi::Redraw(CDialog::m_hWnd);
-			ScEdanSelectCalib(L"F9", true);
-			std::wstring m = std::wstring(L"F9: [edan] reloaded - Edan chain ") + (m_edan_on ? L"ON" : L"off") + L"; " + (ch.empty() ? L"constants unchanged" : L"constants: " + ch)
-				+ L" | [lcc]: " + ScLccStr(m_edan.lcc) + (lc.empty() ? L", unchanged" : L"; changes: " + lc)
-				+ L" | " + ScEdanFaStr() + (fc.empty() ? L"" : L" (" + fc + L")")
-				+ (!fc.empty() && fc.find(L"ERROR") == std::wstring::npos && m_edan_on && m_own.Frozen() ? L" - FA change applies after Run" : L"") + (tintWas != m_tint ? (m_tint ? L" | tint ON" : L" | tint off") : L"") + (vw.empty() ? L"" : L" | [display]: " + vw);
-			ScEdanApply(L"F9", m.c_str(), ch.find(L"ERROR") != std::wstring::npos || lc.find(L"ERROR") != std::wstring::npos || fc.find(L"ERROR") != std::wstring::npos || vw.find(L"ERROR") != std::wstring::npos);
+			ScAciSelectCalib(L"F9", true);
+			std::wstring m = std::wstring(L"F9: [aci] reloaded - ACI chain ") + (m_aci_on ? L"ON" : L"off") + L"; " + (ch.empty() ? L"constants unchanged" : L"constants: " + ch)
+				+ L" | [lcc]: " + ScLccStr(m_aci.lcc) + (lc.empty() ? L", unchanged" : L"; changes: " + lc)
+				+ L" | " + ScAciFaStr() + (fc.empty() ? L"" : L" (" + fc + L")")
+				+ (!fc.empty() && fc.find(L"ERROR") == std::wstring::npos && m_aci_on && m_own.Frozen() ? L" - FA change applies after Run" : L"") + (tintWas != m_tint ? (m_tint ? L" | tint ON" : L" | tint off") : L"") + (vw.empty() ? L"" : L" | [display]: " + vw);
+			ScAciApply(L"F9", m.c_str(), ch.find(L"ERROR") != std::wstring::npos || lc.find(L"ERROR") != std::wstring::npos || fc.find(L"ERROR") != std::wstring::npos || vw.find(L"ERROR") != std::wstring::npos);
 		}                               // C:\rx 25.11: [kernel] lateral; [map] fit и [kernel] axial_aa — в BuildScMap
 		PostMessage(WM_MESSAGE_SC_REBUILD);
 		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.ReloadIni();
@@ -2967,7 +2972,7 @@ void CsampleDlg::PlanBeginStep()
 		}
 		if (st.displayOwn >= 0 || st.native >= 0)
 		{
-			// только наш вывод (TASK_rfdc_own_display.md п.2.2); при смене native меняется размер interim -> перестройка, стабилизация заново
+			// только вывод ScInterp (TASK_rfdc_own_display.md п.2.2); при смене native меняется размер interim -> перестройка, стабилизация заново
 			if (st.displayOwn >= 0) m_own_on = st.displayOwn != 0;
 			if (st.native >= 0) m_own_tiny = st.native != 0;
 			ScOwnApply(L"план");
@@ -3049,7 +3054,7 @@ void CsampleDlg::PlanTick()
 	ULONGLONG now = GetTickCount64();
 	RecTick();      // C:\rx 25.11: сценарий длинной записи входа (смена шагов, обратный отсчёт, конец)
 	ScFaTick();     // ArtUs Studio шаг 2: метрики FA
-	ScEdanTick();   // Edan-цепочка (11.12): профиль P_cal по датчику/частоте/фокусу, состояние, калибровка
+	ScAciTick();   // ACI-цепочка (11.12): профиль P_cal по датчику/частоте/фокусу, состояние, калибровка
 	// контроль «кадры идут» и кадр/с — всегда
 	long fr = m_sc ? m_sc->FramesIn() : 0;
 	if (fr != m_plan_last_frames) { m_plan_last_frames = fr; m_plan_last_frames_t = now; }
@@ -3462,7 +3467,7 @@ LRESULT CsampleDlg::OnScPlan(WPARAM w, LPARAM)
 
 std::wstring CsampleDlg::ScOwnKernelId() { return ScFromUtf8(ScKernelId(m_own.Kernel())); }
 
-// ядро нашего вывода: F6 — билинейное, иначе ядро F7 (catrom/lanczos2/lanczos3)
+// ядро вывода ScInterp: F6 — билинейное, иначе ядро F7 (catrom/lanczos2/lanczos3)
 void CsampleDlg::ScOwnSyncKernel()
 {
 	if (m_sc == NULL) return;
@@ -3474,7 +3479,7 @@ void CsampleDlg::ScOwnSyncKernel()
 	}
 }
 
-// карта нашего вывода: img_w x img_h, всегда «по габариту» (не зависит от размера interim Usgfw2)
+// карта вывода ScInterp: img_w x img_h, всегда «по габариту» (не зависит от размера interim Usgfw2)
 void CsampleDlg::ScOwnBuildMap(const wchar_t* why)
 {
 	if (m_sc == NULL) { m_own.SetMap(nullptr); return; }
@@ -3507,9 +3512,9 @@ void CsampleDlg::ScApplyMixerRect(const wchar_t* why)
 
 void CsampleDlg::ScOwnApply(const wchar_t* why)
 {
-	// поверх картинки Usgfw2 при native=full: главное окно с WS_CLIPCHILDREN, чтобы вывод Usgfw2 в окно не затирал наше
+	// поверх картинки Usgfw2 при native=full: главное окно с WS_CLIPCHILDREN, чтобы вывод Usgfw2 в окно не затирал вывод ScInterp
 	// ArtUs Studio шаг 2 п.0 (мигание): при native=tiny флаг раньше снимался, и микшер Usgfw2 заливал фоном (put_BkColor 150,150,150)
-	// всё окно, включая область вывода ScInterp, между нашими кадрами -> серое мигание. Теперь флаг стоит всегда, пока включён вывод ScInterp.
+	// всё окно, включая область вывода ScInterp, между кадрами ScInterp -> серое мигание. Теперь флаг стоит всегда, пока включён вывод ScInterp.
 	if (m_own_on) ModifyStyle(0, WS_CLIPCHILDREN);
 	else ModifyStyle(WS_CLIPCHILDREN, 0);
 	if (m_own.GetSafeHwnd()) m_own.MoveWindow(img_x, img_y, img_w, img_h, FALSE);
@@ -3683,9 +3688,9 @@ bool CsampleDlg::RecStart(const std::wstring& label, const std::vector<std::pair
 	if (fromPlan) { m.planId = m_plan.planId; m.planStep = m_plan_k + 1; }
 	m.script = script;
 	{ FaGeom fg = m_own.CurrentFaGeom(); m.faOn = withFa; m.faTau = m_fa.tauS; m.faThr = m_fa.thr; m.faWin = m_fa.winMm; m.faPct = m_fa.sigmaPct; m.faMode = m_fa.mode; m.faThrLevels = m_fa.thrLevels; m.beamPitchMm = fg.beamPitchMm; m.dzMm = fg.dzMm; }
-	m.edanJson = ScEdanJson();      // Edan-цепочка (11.12)
+	m.aciJson = ScAciJson();      // ACI-цепочка (11.12)
 	m.lccJson = ScLccJson(); m.deviceJson = ScDeviceJson();     // 15.12: LCC + device state
-	m.edanFaJson = ScEdanFaJson();                              // 15.12b: frame averaging of the Edan chain + view (tint)
+	m.aciFaJson = ScAciFaJson();                              // 15.12b: frame averaging of the ACI chain + view (tint)
 	m_rec_meta = m;
 	m_rec_events.clear();
 	m_rec_step = -1;
@@ -3927,7 +3932,7 @@ std::wstring CsampleDlg::ScFaMetricsText(bool forLog)
 	wchar_t b[1200];
 	if (!m_own_on) return L"Вывод ScInterp выключен (F4) — FA не работает";
 	if (!m_fa.on) return L"FA выключен (Shift+F2 или галка «FA вкл»)";
-	if (m_edan_on) return L"Показывается Edan-цепочка (F2) — FA сейчас не работает (он работает на строках Usgfw2)";
+	if (m_aci_on) return L"Показывается ACI-цепочка (F2) — FA сейчас не работает (он работает на строках Usgfw2)";
 	FaStats s = m_own.GetFaStats();
 	if (s.frames < 2) return L"FA: ждём кадры";
 	wchar_t settle[48];
@@ -4190,6 +4195,7 @@ BOOL CsampleDlg::OnInitDialog()
 	{
 		wchar_t dir[MAX_PATH]; GetCurrentDirectoryW(MAX_PATH, dir);
 		m_sc_ini = std::wstring(dir) + L"\\sc_interp.ini";
+		ScAciCompat::MigrateIni(m_sc_ini, m_ini_migrate_note);	// 17.12: old names [edan] / [edan_fa] / edan_raster (before any ini read; logged below)
 		ScIni::Start(m_sc_ini);		// 15.12d: deferred ini writing (worker thread)
 		img_w = (std::min)((std::max)((int)GetPrivateProfileIntW(L"view", L"img_w", 640, m_sc_ini.c_str()), 128), 2048);
 		img_h = (std::min)((std::max)((int)GetPrivateProfileIntW(L"view", L"img_h", 640, m_sc_ini.c_str()), 128), 2048);
@@ -4198,6 +4204,7 @@ BOOL CsampleDlg::OnInitDialog()
 
 		ScLogInit(std::wstring(dir) + L"\\sc_interp.log");
 		ScLog(L"[LOG] %s", ScLogRotateNote().c_str());     // 16.12: the previous log is kept in the logs folder
+		if (!m_ini_migrate_note.empty()) ScLog(L"[INI] names before 17.12 (ACI rename): %s", m_ini_migrate_note.c_str());   // 17.12: once, shown in the title by ScAciTick
 		extern int g_sc_dpi_requested; extern HRESULT g_sc_dpi_hr;
 		int aw = ScDpiAwareness();
 		CRect du(4, 8, 0, 0); MapDialogRect(&du);
@@ -4439,14 +4446,14 @@ BOOL CsampleDlg::OnInitDialog()
 		::SetTimer(CDialog::m_hWnd, 0x5C0A, 200, &CsampleDlg::ScPlanTimerProc);
 		PlanUpdateStatus();
 	}
-	// C:\rx 25.11: наш вывод в главном окне (TASK_rfdc_own_display.md п.1): дочернее окно на месте картинки Usgfw2
+	// C:\rx 25.11: вывод ScInterp в главном окне (TASK_rfdc_own_display.md п.1): дочернее окно на месте картинки Usgfw2
 	{
 		m_own_on = GetPrivateProfileIntW(L"display", L"own", 0, m_sc_ini.c_str()) != 0;
 		wchar_t nv[16] = L"";
 		GetPrivateProfileStringW(L"display", L"native", L"full", nv, 16, m_sc_ini.c_str());
 		m_own_tiny = _wcsicmp(nv, L"tiny") == 0;
 		m_own.SetMaxFps(GetPrivateProfileIntW(L"display", L"max_fps", 60, m_sc_ini.c_str()));
-		if (m_tiny_rc.IsRectEmpty()) m_tiny_rc = CRect(img_x, img_y, img_x + 64, img_y + 45);   // layout=0: под нашим окном
+		if (m_tiny_rc.IsRectEmpty()) m_tiny_rc = CRect(img_x, img_y, img_x + 64, img_y + 45);   // layout=0: под окном ScInterp
 		SYSTEM_INFO si; GetSystemInfo(&si); m_cpu_cores = (std::max)(1, (int)si.dwNumberOfProcessors);
 		BOOL ok = m_own.CreateDisplay(this, CRect(img_x, img_y, img_x + img_w, img_y + img_h));
 		ScLog(L"ini: [display] own=%d native=%s max_fps=%d; окно вывода ScInterp %d,%d %dx%d (создано: %d); маленькая картинка Usgfw2 %d,%d %dx%d; логических процессоров %d",
@@ -4468,22 +4475,22 @@ BOOL CsampleDlg::OnInitDialog()
 		m_fa_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
 		m_fa_page.ShowWindow(SW_HIDE);
 		ScFaApply(L"старт", NULL);
-		// Edan-цепочка (11.12): вкладка «Edan» третьей (индекс 2), параметры из ini [edan]
-		ScEdanLoadIni(L"startup");
+		// ACI-цепочка (11.12): вкладка «ACI» третьей (индекс 2), параметры из ini [aci]
+		ScAciLoadIni(L"startup");
 		ScLccLoadIni(L"startup");		// 15.12: [lcc]
-		ScEdanFaLoadIni(L"startup");	// 15.12b: [edan_fa]
-		TCITEM te; te.mask = TCIF_TEXT; te.pszText = (LPWSTR)L"Edan";
+		ScAciFaLoadIni(L"startup");	// 15.12b: [aci_fa]
+		TCITEM te; te.mask = TCIF_TEXT; te.pszText = (LPWSTR)L"ACI";
 		m_main_tab_ctrl.InsertItem(2, &te);
-		m_edan_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
-		m_edan_page.ShowWindow(SW_HIDE);
-		ScEdanSelectCalib(L"startup", true);
+		m_aci_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
+		m_aci_page.ShowWindow(SW_HIDE);
+		ScAciSelectCalib(L"startup", true);
 		{
-			const bool want = m_edan_on;
-			m_edan_on = false;
-			ScEdanApply(L"startup", NULL);
-			ScEdanFaApply(L"startup", false);	// 15.12b
+			const bool want = m_aci_on;
+			m_aci_on = false;
+			ScAciApply(L"startup", NULL);
+			ScAciFaApply(L"startup", false);	// 15.12b
 			ScViewLoadIni();
-			if (want) ScEdanSetOn(true, L"startup (ini [edan] enabled=1)");
+			if (want) ScAciSetOn(true, L"startup (ini [aci] enabled=1)");
 		}
 	}
 
@@ -4515,9 +4522,9 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 	*pResult = 0;
 
 	int idx = m_main_tab_ctrl.GetCurSel();
-	// ArtUs Studio шаг 2: вкладка «Frame Averaging» вставлена второй (индекс 1); 11.12: «Edan» — третьей (индекс 2); остальные сдвинуты на 2
+	// ArtUs Studio шаг 2: вкладка «Frame Averaging» вставлена второй (индекс 1); 11.12: «ACI» — третьей (индекс 2); остальные сдвинуты на 2
 	const bool faTab = (idx == 1);
-	const bool edanTab = m_edan_page.GetSafeHwnd() && (idx == 2);
+	const bool aciTab = m_aci_page.GetSafeHwnd() && (idx == 2);
 	if (m_fa_page.GetSafeHwnd())
 	{
 		// BUGS п.3: фокус не должен оставаться в скрытой вкладке
@@ -4525,14 +4532,14 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 		if (!faTab && hf && (hf == m_fa_page.GetSafeHwnd() || ::IsChild(m_fa_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
 		m_fa_page.ShowWindow(faTab ? SW_SHOW : SW_HIDE);
 	}
-	if (m_edan_page.GetSafeHwnd())
+	if (m_aci_page.GetSafeHwnd())
 	{
 		HWND hf = ::GetFocus();
-		if (!edanTab && hf && (hf == m_edan_page.GetSafeHwnd() || ::IsChild(m_edan_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
-		m_edan_page.ShowWindow(edanTab ? SW_SHOW : SW_HIDE);
+		if (!aciTab && hf && (hf == m_aci_page.GetSafeHwnd() || ::IsChild(m_aci_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
+		m_aci_page.ShowWindow(aciTab ? SW_SHOW : SW_HIDE);
 	}
-	if (faTab || edanTab) idx = -1;
-	else if (idx > 1) idx -= m_edan_page.GetSafeHwnd() ? 2 : 1;
+	if (faTab || aciTab) idx = -1;
+	else if (idx > 1) idx -= m_aci_page.GetSafeHwnd() ? 2 : 1;
 
 	if (idx == 0)
 		m_b_controls->ShowWindow(SW_SHOW);
@@ -5588,7 +5595,7 @@ void CsampleDlg::FreezeRun()
 	{
 		// Freeze
 		data_view->put_ScanState(SCAN_STATE_FREEZE);
-		m_own.SetFrozen(true);		// 15.12b: Edan chain - last frame, recomputed on changes, no averaging
+		m_own.SetFrozen(true);		// 15.12b: ACI chain - last frame, recomputed on changes, no averaging
 		ScIni::FlushSoon();			// 15.12d: Freeze - write the changed ini keys now (worker thread)
 		EnableDisableUserInterfaceControls();
 		UpdateBitmap();
@@ -5844,7 +5851,7 @@ BOOL CsampleDlg::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 
 BOOL CsampleDlg::PreTranslateMessage(MSG* pMsg)
 {
-	// ScInterp: F5 родной, F6 наша билинейная, F7 Ланцош-3, F8 дамп, F9 перечитать ini, F11 окно «Сравнение»
+	// ScInterp: F5 родной, F6 билинейная ScInterp, F7 Ланцош-3, F8 дамп, F9 перечитать ini, F11 окно «Сравнение»
 	if (pMsg->message == WM_KEYDOWN && ScHandleKey((UINT)pMsg->wParam))
 		return TRUE;
 	if (SelectorPreTranslateMessage(pMsg))
@@ -9466,10 +9473,10 @@ void CsampleDlg::StopRfWrite()
 		MoveFile(src_fn, pathName);
 		if (m_recording_controls != NULL)
 			m_recording_controls->SetRfFileName(fn3);
-		// Edan-цепочка (11.12): параметры Edan на момент записи — рядом с RF-файлом: <имя>.header.json
+		// ACI-цепочка (11.12): параметры ACI на момент записи — рядом с RF-файлом: <имя>.header.json
 		{
 			std::string ej;
-			{ std::lock_guard<std::mutex> g(m_edan_meta_lock); ej = m_edan_meta_json; }
+			{ std::lock_guard<std::mutex> g(m_aci_meta_lock); ej = m_aci_meta_json; }
 			CString jn = pathName;
 			if (jn.GetLength() > 4 && jn.Right(4).CompareNoCase(L".bin") == 0) jn = jn.Left(jn.GetLength() - 4);
 			jn += L".header.json";
@@ -9478,11 +9485,11 @@ void CsampleDlg::StopRfWrite()
 			{
 				std::string lj, dj;
 				std::string fj;
-				{ std::lock_guard<std::mutex> g(m_edan_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_edan_fa_meta_json; }
-				std::string j = "{\n  \"rf_file\": " + ScJsonStr((LPCWSTR)fn3) + ",\n  \"rf_source_point\": " + std::to_string(rf_data_source_point_id) + ",\n  \"edan\": " + ej
-					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"edan_fa\": " + fj) + (dj.empty() ? "" : ",\n  \"device\": " + dj) + "\n}\n";   // 15.12: lcc, device; 15.12b: edan_fa
+				{ std::lock_guard<std::mutex> g(m_aci_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_aci_fa_meta_json; }
+				std::string j = "{\n  \"rf_file\": " + ScJsonStr((LPCWSTR)fn3) + ",\n  \"rf_source_point\": " + std::to_string(rf_data_source_point_id) + ",\n  \"aci\": " + ej
+					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"aci_fa\": " + fj) + (dj.empty() ? "" : ",\n  \"device\": " + dj) + "\n}\n";   // 15.12: lcc, device; 15.12b: aci_fa
 				fwrite(j.data(), 1, j.size(), jf); fclose(jf);
-				ScLog(L"RF-запись: параметры Edan записаны в %s", (LPCWSTR)jn);
+				ScLog(L"RF-запись: параметры ACI записаны в %s", (LPCWSTR)jn);
 			}
 		}
 	}
@@ -10934,12 +10941,12 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 
 		ULONG mode = SCAN_MODE_UNKNOWN;
 		data_view->get_ScanMode(&mode);
-		// Edan-цепочка (11.12): кадр Hilbert I+Q (B, 32 бита на отсчёт) -> вывод ScInterp / калибровка.
+		// ACI-цепочка (11.12): кадр Hilbert I+Q (B, 32 бита на отсчёт) -> вывод ScInterp / калибровка.
 		// Здесь только копия кадра (try_lock, без ожиданий); расчёт — в потоке вывода ScInterp.
 		if (mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && nSubFrameIndex == 0 && m_own.WantsIq())
 		{
 			const RFUSGFRAMEINFOHEADER& fh = pFrameInfo->UsgFrameInfoHeader;
-			EdanIqGeom g;
+			AciIqGeom g;
 			g.beams = (fh.ChannelsPerBeam > 1 || fh.SubBeamsNumber > 1) ? 0 : (int)fh.BeamsPerFrame;   // только обычный B-кадр
 			g.samples = (int)fh.SamplesPerChannel - 2;                 // 2 отсчёта (4 байта) в начале строки — метка времени
 			g.pitchBytes = (int)fh.Pitch;
@@ -13354,15 +13361,15 @@ void CsampleDlg::CdPwRfDataSourceUpdateGui()
 
 
 // =================================================================================================
-// Edan-цепочка (11.12, C:\rx\TASK_artus_studio_edan_chain.md): тракт «как Edan» по Hilbert I+Q.
-// Расчёт — EdanChain (эталон C:\rx\edan_chain\edan_chain.py) в потоке вывода ScInterp (ScDisplay.cpp).
-// Здесь: ini [edan], выбор P_cal, F2, вкладка «Edan», калибровка (CIRS), meta для записей.
+// ACI-цепочка (11.12, ACI chain task of 11.12): тракт «как reference» по Hilbert I+Q.
+// Расчёт — AciChain (эталон C:\rx\aci_chain\aci_chain.py) в потоке вывода ScInterp (ScDisplay.cpp).
+// Здесь: ini [aci], выбор P_cal, F2, вкладка «ACI», калибровка (CIRS), meta для записей.
 // Передача, мощность, частота, фокус, TGC/DR/Gain прибора, аподизация, реестр — только читаются (для имени профиля).
 // =================================================================================================
 static std::wstring EdIniStr(const wchar_t* ini, const wchar_t* key, const wchar_t* def)
 {
 	wchar_t b[1024] = L"";
-	GetPrivateProfileStringW(L"edan", key, def, b, 1024, ini);
+	GetPrivateProfileStringW(L"aci", key, def, b, 1024, ini);
 	return b;
 }
 
@@ -13379,7 +13386,7 @@ static std::wstring EdResolve(const std::wstring& dir, const std::wstring& f)
 	return dir + L"\\" + f;
 }
 
-std::wstring CsampleDlg::ScEdanFreqStr(double mhz)
+std::wstring CsampleDlg::ScAciFreqStr(double mhz)
 {
 	wchar_t b[32]; swprintf_s(b, L"%.1f", mhz);
 	std::wstring s = b;
@@ -13387,7 +13394,7 @@ std::wstring CsampleDlg::ScEdanFreqStr(double mhz)
 	return s;
 }
 
-std::wstring CsampleDlg::ScEdanProbeFile(const std::wstring& probe)
+std::wstring CsampleDlg::ScAciProbeFile(const std::wstring& probe)
 {
 	std::wstring s;
 	for (wchar_t c : probe) s += (c < 32 || wcschr(L"\\/:*?\"<>|_ ", c)) ? L'-' : c;
@@ -13395,9 +13402,9 @@ std::wstring CsampleDlg::ScEdanProbeFile(const std::wstring& probe)
 	return s.empty() ? L"probe" : s;
 }
 
-CsampleDlg::EdanAcq CsampleDlg::ScEdanAcq()
+CsampleDlg::AciAcq CsampleDlg::ScAciAcq()
 {
-	EdanAcq a;
+	AciAcq a;
 	if (probe) { BSTR b = NULL; if (SUCCEEDED(probe->get_Name(&b)) && b) { a.probe = b; SysFreeString(b); } }
 	if (b_frequency_ctrl) { FREQUENCY3 fq{}; if (SUCCEEDED(b_frequency_ctrl->get_Current(&fq))) a.freqMHz = fq.nFrequency / 1e6; }
 	if (b_power_ctrl) { LONG v = 0; if (SUCCEEDED(b_power_ctrl->get_Current(&v))) a.power = v; }
@@ -13406,20 +13413,20 @@ CsampleDlg::EdanAcq CsampleDlg::ScEdanAcq()
 	return a;
 }
 
-std::wstring CsampleDlg::ScEdanTgcStr(const EdanParams& p, const wchar_t* sep)
+std::wstring CsampleDlg::ScAciTgcStr(const AciParams& p, const wchar_t* sep)
 {
 	std::wstring t;
 	for (int k = 0; k < p.c.tgcCount; k++) { wchar_t b[32]; swprintf_s(b, L"%s%g", k ? sep : L"", p.tgc[k]); t += b; }
 	return t;
 }
 
-// п.7 задания: все константы цепочки — из ini [edan] (по умолчанию — как в edan_chain.py). Возвращает «что изменилось» (для F9).
-std::wstring CsampleDlg::ScEdanLoadIni(const wchar_t* why)
+// п.7 задания: все константы цепочки — из ini [aci] (по умолчанию — как в aci_chain.py). Возвращает «что изменилось» (для F9).
+std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 {
 	const wchar_t* f = m_sc_ini.c_str();
 	auto D = [&](const wchar_t* key, double def) { std::wstring v = EdIniStr(f, key, L""); return v.empty() ? def : _wtof(v.c_str()); };
-	const EdanConsts old = m_edan.c, d;
-	EdanConsts c;
+	const AciConsts old = m_aci.c, d;
+	AciConsts c;
 	c.gainMin = D(L"gain_min", d.gainMin); c.gainMax = D(L"gain_max", d.gainMax); c.gainStep = D(L"gain_step", d.gainStep);
 	c.gainDefault = D(L"gain_default", d.gainDefault); c.gainRef = D(L"gain_ref", d.gainRef);
 	c.drMin = D(L"dr_min", d.drMin); c.drMax = D(L"dr_max", d.drMax); c.drStep = D(L"dr_step", d.drStep); c.drDefault = D(L"dr_default", d.drDefault);
@@ -13432,44 +13439,46 @@ std::wstring CsampleDlg::ScEdanLoadIni(const wchar_t* why)
 	const std::wstring bad = c.Check();
 	if (!bad.empty())
 	{
-		res = L"ERROR in ini [edan]: " + bad + L" - previous constants kept";
-		c = m_edan_consts_loaded ? old : d;
+		res = L"ERROR in ini [aci]: " + bad + L" - previous constants kept";
+		c = m_aci_consts_loaded ? old : d;
 	}
-	else if (m_edan_consts_loaded) res = old.Diff(c);
-	m_edan.c = c; m_edan_consts_loaded = true;
-	m_edan_on = GetPrivateProfileIntW(L"edan", L"enabled", 0, f) != 0;
+	else if (m_aci_consts_loaded) res = old.Diff(c);
+	m_aci.c = c; m_aci_consts_loaded = true;
+	m_aci_on = GetPrivateProfileIntW(L"aci", L"enabled", 0, f) != 0;
 	auto snap = [](double v, double lo, double hi, double st) { v = (std::min)((std::max)(v, lo), hi); return (std::min)(lo + st * std::lround((v - lo) / st), hi); };
-	m_edan.gain = snap(D(L"gain", c.gainDefault), c.gainMin, c.gainMax, c.gainStep);
-	m_edan.dr = snap(D(L"dr", c.drDefault), c.drMin, c.drMax, c.drStep);
+	m_aci.gain = snap(D(L"gain", c.gainDefault), c.gainMin, c.gainMax, c.gainStep);
+	m_aci.dr = snap(D(L"dr", c.drDefault), c.drMin, c.drMax, c.drStep);
 	std::wstring t = EdIniStr(f, L"tgc", L"");
 	const wchar_t* q = t.c_str();
-	for (int k = 0; k < EDAN_TGC_MAX; k++)
+	for (int k = 0; k < ACI_TGC_MAX; k++)
 	{
 		wchar_t* e = nullptr;
 		double v = (k < c.tgcCount && q && *q) ? wcstod(q, &e) : 0;
-		m_edan.tgc[k] = k < c.tgcCount ? CScEdanPage::kTgcStep * std::lround((std::min)((std::max)(v, -c.tgcRangeDb), c.tgcRangeDb) / CScEdanPage::kTgcStep) : 0.0;
+		m_aci.tgc[k] = k < c.tgcCount ? CScAciPage::kTgcStep * std::lround((std::min)((std::max)(v, -c.tgcRangeDb), c.tgcRangeDb) / CScAciPage::kTgcStep) : 0.0;
 		q = e ? wcschr(e, L',') : nullptr;
 		if (q) q++;
 	}
-	m_edan.tgcMode = _wcsicmp(EdIniStr(f, L"tgc_mode", L"pou").c_str(), L"bump") == 0 ? 0 : 1;   // по умолчанию pou (как Edan, 10.12)
-	m_edan.raster = GetPrivateProfileIntW(L"edan", L"edan_raster", 1, f) != 0;
-	m_edan_dir = EdIniStr(f, L"calib_dir", L"");
-	if (m_edan_dir.empty()) m_edan_dir = EdIniStr(f, L"dir", L"C:\\rx\\calib\\active");      // прежнее имя ключа; 15.12: по умолчанию C:\rx\calib\active
-	while (!m_edan_dir.empty() && (m_edan_dir.back() == L'\\' || m_edan_dir.back() == L'/')) m_edan_dir.pop_back();
-	m_edan_target_file = EdResolve(m_edan_dir, EdIniStr(f, L"target", L"C:\\rx\\edan_chain\\target_edan_L12-5HQ_F8-11.csv"));   // 15.12: T is not in calib_dir
-	const int thr = (int)GetPrivateProfileIntW(L"edan", L"threads", 4, f);
-	m_own.SetEdanThreads(thr);
-	m_edan_calib_key.clear();       // профиль выбрать заново
-	ScLog(L"[EDAN] [%s] ini [edan]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s edan_raster=%d calib_dir=%s target=%s threads=%d calib=%s; constants: %s%s%s", why,
-		(int)m_edan_on, m_edan.gain, m_edan.dr, ScEdanTgcStr(m_edan, L",").c_str(), m_edan.tgcMode ? L"pou" : L"bump", (int)m_edan.raster,
-		m_edan_dir.c_str(), m_edan_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), ScEdanConstsStr().c_str(),
+	m_aci.tgcMode = _wcsicmp(EdIniStr(f, L"tgc_mode", L"pou").c_str(), L"bump") == 0 ? 0 : 1;   // по умолчанию pou (как reference, 10.12)
+	m_aci.raster = GetPrivateProfileIntW(L"aci", L"reference_raster", 1, f) != 0;
+	m_aci_dir = EdIniStr(f, L"calib_dir", L"");
+	if (m_aci_dir.empty()) m_aci_dir = EdIniStr(f, L"dir", L"C:\\rx\\calib\\active");      // прежнее имя ключа; 15.12: по умолчанию C:\rx\calib\active
+	while (!m_aci_dir.empty() && (m_aci_dir.back() == L'\\' || m_aci_dir.back() == L'/')) m_aci_dir.pop_back();
+	m_aci_apod_in_use = EdIniStr(f, L"apodization_in_use", L"");     // 17.12: registry key of the apodization the driver uses - set by hand (the SDK does not report it)
+	m_aci_target_file = EdResolve(m_aci_dir, EdIniStr(f, L"target", L"C:\\rx\\aci_chain\\target_reference_F8-11.csv"));   // 15.12: T is not in calib_dir
+	{ std::wstring tn; m_aci_target_file = ScAciCompat::Target(m_aci_target_file, tn); if (!tn.empty()) ScLog(L"[ACI] [%s] %s", why, tn.c_str()); }   // 17.12: old target file name
+	const int thr = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
+	m_own.SetAciThreads(thr);
+	m_aci_calib_key.clear();       // профиль выбрать заново
+	ScLog(L"[ACI] [%s] ini [aci]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s reference_raster=%d calib_dir=%s target=%s threads=%d calib=%s; constants: %s%s%s", why,
+		(int)m_aci_on, m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", (int)m_aci.raster,
+		m_aci_dir.c_str(), m_aci_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), ScAciConstsStr().c_str(),
 		res.empty() ? L"" : L"; changes: ", res.c_str());
 	return res;
 }
 
-std::wstring CsampleDlg::ScEdanConstsStr()
+std::wstring CsampleDlg::ScAciConstsStr()
 {
-	const EdanConsts& c = m_edan.c;
+	const AciConsts& c = m_aci.c;
 	wchar_t b[640];
 	swprintf_s(b, L"gain %g..%g step %g default %g, gain_ref %g; dr %g..%g step %g default %g; pivot_gray %g; tgc_count %d, tgc_range_db %g, tgc_sigma_frac %g, tgc_bump_sigma_frac %g; "
 		L"line_pitch_mm %.10g, sample_pitch_mm %.10g, aa_fwhm_frac %g; level_floor %g",
@@ -13478,25 +13487,26 @@ std::wstring CsampleDlg::ScEdanConstsStr()
 	return b;
 }
 
-void CsampleDlg::ScEdanSaveIni()
+void CsampleDlg::ScAciSaveIni()
 {
 	const wchar_t* f = m_sc_ini.c_str();
 	wchar_t b[160];
 	{
-	auto W = [&](const wchar_t* k, double v) { swprintf_s(b, L"%.10g", v); ScIni::Put(L"edan", k, b); };
-	ScIni::Put(L"edan", L"enabled", m_edan_on ? L"1" : L"0");
-	W(L"gain", m_edan.gain); W(L"dr", m_edan.dr);
+	auto W = [&](const wchar_t* k, double v) { swprintf_s(b, L"%.10g", v); ScIni::Put(L"aci", k, b); };
+	ScIni::Put(L"aci", L"enabled", m_aci_on ? L"1" : L"0");
+	W(L"gain", m_aci.gain); W(L"dr", m_aci.dr);
 	}
-	ScIni::Put(L"edan", L"tgc", ScEdanTgcStr(m_edan, L",").c_str());
-	ScIni::Put(L"edan", L"tgc_mode", m_edan.tgcMode ? L"pou" : L"bump");
-	ScIni::Put(L"edan", L"edan_raster", m_edan.raster ? L"1" : L"0");
-	ScIni::Put(L"edan", L"calib_dir", m_edan_dir.c_str());
-	ScIni::Put(L"edan", L"dir", NULL);                     // прежнее имя ключа — убрать
-	ScIni::Put(L"edan", L"target", m_edan_target_file.c_str());
-	ScIni::PutDefault(L"edan", L"threads", L"4");      // 15.12d: no ini read on the main thread
+	ScIni::Put(L"aci", L"tgc", ScAciTgcStr(m_aci, L",").c_str());
+	ScIni::Put(L"aci", L"tgc_mode", m_aci.tgcMode ? L"pou" : L"bump");
+	ScIni::Put(L"aci", L"reference_raster", m_aci.raster ? L"1" : L"0");
+	ScIni::Put(L"aci", L"calib_dir", m_aci_dir.c_str());
+	ScIni::Put(L"aci", L"dir", NULL);                     // прежнее имя ключа — убрать
+	ScIni::Put(L"aci", L"target", m_aci_target_file.c_str());
+	ScIni::PutDefault(L"aci", L"threads", L"4");      // 15.12d: no ini read on the main thread
+	ScIni::PutDefault(L"aci", L"apodization_in_use", L"");     // 17.12: the key appears empty in the ini; Dmitry fills it in by hand
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
-	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"edan", k, v); };
-	const EdanConsts& c = m_edan.c;
+	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
+	const AciConsts& c = m_aci.c;
 	W(L"gain_min", c.gainMin); W(L"gain_max", c.gainMax); W(L"gain_step", c.gainStep); W(L"gain_default", c.gainDefault); W(L"gain_ref", c.gainRef);
 	W(L"dr_min", c.drMin); W(L"dr_max", c.drMax); W(L"dr_step", c.drStep); W(L"dr_default", c.drDefault);
 	W(L"pivot_gray", c.pivotGray); W(L"tgc_count", c.tgcCount); W(L"tgc_range_db", c.tgcRangeDb);
@@ -13507,28 +13517,28 @@ void CsampleDlg::ScEdanSaveIni()
 
 // Выбор P_cal: точный (датчик, частота, мощность, фокус) -> ближайший по фокусу той же частоты и мощности -> любой того же датчика.
 // Имя: calib_<датчик>_<частота>MHz_P<мощность>_F<фокус>[_N].csv; из нескольких одинаковых — с большим N (последняя калибровка).
-bool CsampleDlg::ScEdanSelectCalib(const wchar_t* why, bool force)
+bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 {
-	EdanAcq a = ScEdanAcq();
-	const std::wstring pn = ScEdanProbeFile(a.probe);
-	wchar_t kb[200]; swprintf_s(kb, L"%s|%s|%ld|%ld", pn.c_str(), ScEdanFreqStr(a.freqMHz).c_str(), a.power, a.focus);
-	if (!force && m_edan_calib_key == kb) return false;
-	m_edan_calib_key = kb;
+	AciAcq a = ScAciAcq();
+	const std::wstring pn = ScAciProbeFile(a.probe);
+	wchar_t kb[200]; swprintf_s(kb, L"%s|%s|%ld|%ld", pn.c_str(), ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus);
+	if (!force && m_aci_calib_key == kb) return false;
+	m_aci_calib_key = kb;
 	std::wstring chosen, note;
 	const std::wstring over = EdIniStr(m_sc_ini.c_str(), L"calib", L"");
 	if (!over.empty())
 	{
-		// 15.12: P_cal only from calib_dir - a folder in ini [edan] calib is ignored
+		// 15.12: P_cal only from calib_dir - a folder in ini [aci] calib is ignored
 		const std::wstring fn = EdFileName(over);
-		chosen = m_edan_dir + L"\\" + fn;
-		note = fn == over ? L"set in ini [edan] calib" : L"set in ini [edan] calib (folder ignored: profiles only from calib_dir)";
+		chosen = m_aci_dir + L"\\" + fn;
+		note = fn == over ? L"set in ini [aci] calib" : L"set in ini [aci] calib (folder ignored: profiles only from calib_dir)";
 	}
 	else
 	{
 		struct C { std::wstring path, probe; double f = 0; long p = 0, foc = 0; int suf = 1; };
 		std::vector<C> all;
 		WIN32_FIND_DATAW fd;
-		HANDLE h = FindFirstFileW((m_edan_dir + L"\\calib_*.csv").c_str(), &fd);
+		HANDLE h = FindFirstFileW((m_aci_dir + L"\\calib_*.csv").c_str(), &fd);
 		if (h != INVALID_HANDLE_VALUE)
 		{
 			do
@@ -13538,7 +13548,7 @@ bool CsampleDlg::ScEdanSelectCalib(const wchar_t* why, bool force)
 				std::vector<std::wstring> tk;
 				size_t s0 = 0;
 				for (size_t i = 0; i <= stem.size(); i++) if (i == stem.size() || stem[i] == L'_') { tk.push_back(stem.substr(s0, i - s0)); s0 = i + 1; }
-				C c; c.path = m_edan_dir + L"\\" + n;
+				C c; c.path = m_aci_dir + L"\\" + n;
 				if (tk.size() >= 2 && !tk.back().empty() && wcsspn(tk.back().c_str(), L"0123456789") == tk.back().size()) { c.suf = _wtoi(tk.back().c_str()); tk.pop_back(); }
 				if (tk.size() < 4) continue;
 				const std::wstring tf = tk[tk.size() - 1], tp = tk[tk.size() - 2], tfr = tk[tk.size() - 3];
@@ -13568,8 +13578,8 @@ bool CsampleDlg::ScEdanSelectCalib(const wchar_t* why, bool force)
 					if (_wcsicmp(c.probe.c_str(), pn.c_str()) == 0 && better(best, c, std::fabs(c.f - a.freqMHz) * 100 + std::fabs((double)c.p - a.power) * 10 + std::fabs((double)c.foc - a.focus), bs)) best = &c;
 				if (best)
 				{
-					wchar_t b[200]; swprintf_s(b, L"nearest of same probe (%s MHz P%ld F%ld instead of %s MHz P%ld F%ld)", ScEdanFreqStr(best->f).c_str(), best->p, best->foc,
-						ScEdanFreqStr(a.freqMHz).c_str(), a.power, a.focus);
+					wchar_t b[200]; swprintf_s(b, L"nearest of same probe (%s MHz P%ld F%ld instead of %s MHz P%ld F%ld)", ScAciFreqStr(best->f).c_str(), best->p, best->foc,
+						ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus);
 					note = b;
 				}
 				else if (!all.empty())                                       // 4) датчик не совпал ни с одним файлом
@@ -13581,44 +13591,44 @@ bool CsampleDlg::ScEdanSelectCalib(const wchar_t* why, bool force)
 			}
 		}
 		if (best) chosen = best->path;
-		else note = L"no calib_*.csv files in " + m_edan_dir + L" - run Calibration (CIRS)";
+		else note = L"no calib_*.csv files in " + m_aci_dir + L" - run Calibration (CIRS)";
 	}
-	EdanProfile cal, tgt;
+	AciProfile cal, tgt;
 	std::wstring err;
 	bool ok = !chosen.empty() && cal.Load(chosen, &err);
-	if (ok && !tgt.Load(m_edan_target_file, &err)) ok = false;
+	if (ok && !tgt.Load(m_aci_target_file, &err)) ok = false;
 	if (!ok && !err.empty()) note += L"; ERROR: " + err;
-	const bool changed = chosen != m_edan_calib_file || ok != m_edan_profiles_ok;
-	m_edan_calib_file = chosen; m_edan_calib_note = note; m_edan_profiles_ok = ok;
-	m_own.SetEdanProfiles(ok ? cal : EdanProfile(), ok ? tgt : EdanProfile());
-	{ std::lock_guard<std::mutex> g(m_edan_meta_lock); m_lcc_meta_json = ScLccJson(); }
-	ScLog(L"[EDAN] [%s] P_cal profile: probe \"%s\" (file: %s), %s MHz, Power %ld dB, focus %ld mm, depth %ld mm -> %s (%s); T: %s%s", why, a.probe.c_str(), pn.c_str(),
-		ScEdanFreqStr(a.freqMHz).c_str(), a.power, a.focus, a.depth, chosen.empty() ? L"-" : chosen.c_str(), note.c_str(), m_edan_target_file.c_str(), ok ? L"" : L" - Edan chain cannot work");
-	{ std::lock_guard<std::mutex> g(m_edan_meta_lock); m_edan_meta_json = ScEdanJson(); }
+	const bool changed = chosen != m_aci_calib_file || ok != m_aci_profiles_ok;
+	m_aci_calib_file = chosen; m_aci_calib_note = note; m_aci_profiles_ok = ok;
+	m_own.SetAciProfiles(ok ? cal : AciProfile(), ok ? tgt : AciProfile());
+	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_lcc_meta_json = ScLccJson(); }
+	ScLog(L"[ACI] [%s] P_cal profile: probe \"%s\" (file: %s), %s MHz, Power %ld dB, focus %ld mm, depth %ld mm -> %s (%s); T: %s%s", why, a.probe.c_str(), pn.c_str(),
+		ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus, a.depth, chosen.empty() ? L"-" : chosen.c_str(), note.c_str(), m_aci_target_file.c_str(), ok ? L"" : L" - ACI chain cannot work");
+	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); }
 	return changed;
 }
 
-std::string CsampleDlg::ScEdanJson()
+std::string CsampleDlg::ScAciJson()
 {
 	char b[1024];
 	std::string j = "{";
-	sprintf_s(b, "\"enabled\": %s, \"gain\": %g, \"dr\": %g, \"tgc\": [%s], \"tgc_mode\": \"%s\", \"edan_raster\": %d, ",
-		m_edan_on ? "true" : "false", m_edan.gain, m_edan.dr, ScUtf8(ScEdanTgcStr(m_edan, L", ")).c_str(), m_edan.tgcMode ? "pou" : "bump", m_edan.raster ? 1 : 0);
+	sprintf_s(b, "\"enabled\": %s, \"gain\": %g, \"dr\": %g, \"tgc\": [%s], \"tgc_mode\": \"%s\", \"reference_raster\": %d, ",
+		m_aci_on ? "true" : "false", m_aci.gain, m_aci.dr, ScUtf8(ScAciTgcStr(m_aci, L", ")).c_str(), m_aci.tgcMode ? "pou" : "bump", m_aci.raster ? 1 : 0);
 	j += b;
-	const EdanConsts& c = m_edan.c;      // п.7: константы цепочки на момент записи
+	const AciConsts& c = m_aci.c;      // п.7: константы цепочки на момент записи
 	sprintf_s(b, "\"consts\": {\"gain_min\": %g, \"gain_max\": %g, \"gain_step\": %g, \"gain_default\": %g, \"gain_ref\": %g, \"dr_min\": %g, \"dr_max\": %g, \"dr_step\": %g, \"dr_default\": %g, "
 		"\"pivot_gray\": %.10g, \"tgc_count\": %d, \"tgc_range_db\": %.10g, \"tgc_sigma_frac\": %.10g, \"tgc_bump_sigma_frac\": %.10g, \"line_pitch_mm\": %.10g, \"sample_pitch_mm\": %.10g, "
 		"\"aa_fwhm_frac\": %.10g, \"level_floor\": %.10g}, ",
 		c.gainMin, c.gainMax, c.gainStep, c.gainDefault, c.gainRef, c.drMin, c.drMax, c.drStep, c.drDefault, c.pivotGray, c.tgcCount, c.tgcRangeDb,
 		c.tgcSigmaFrac, c.tgcBumpSigmaFrac, c.linePitchMm, c.samplePitchMm, c.aaFwhmFrac, c.levelFloor);
 	j += b;
-	j += "\"calib_file\": " + ScJsonStr(m_edan_calib_file) + ", \"calib_match\": " + ScJsonStr(m_edan_calib_note) + ", \"target_file\": " + ScJsonStr(m_edan_target_file);
+	j += "\"calib_file\": " + ScJsonStr(m_aci_calib_file) + ", \"calib_match\": " + ScJsonStr(m_aci_calib_note) + ", \"target_file\": " + ScJsonStr(m_aci_target_file);
 	sprintf_s(b, ", \"rf_source_point\": %d}", (int)rf_data_source_point_id);
 	j += b;
 	return j;
 }
 
-// 15.12d: time of ScEdanApply on the main thread (no ini writing in it any more): since the last report and since start
+// 15.12d: time of ScAciApply on the main thread (no ini writing in it any more): since the last report and since start
 static long long g_eaN[2] = { 0, 0 }; static double g_eaSum[2] = { 0, 0 }, g_eaMax[2] = { 0, 0 };
 struct ScEaTimer
 {
@@ -13631,28 +13641,28 @@ struct ScEaTimer
 	}
 };
 
-void CsampleDlg::ScEdanApplyStatsLog(const wchar_t* why)
+void CsampleDlg::ScAciApplyStatsLog(const wchar_t* why)
 {
 	const ScIni::Stats s = ScIni::GetStats();
-	ScLog(L"[INI] [%s] ScEdanApply: %lld calls, mean %.3f ms, max %.3f ms since the last report; since start %lld calls, mean %.3f ms, max %.3f ms; "
+	ScLog(L"[INI] [%s] ScAciApply: %lld calls, mean %.3f ms, max %.3f ms since the last report; since start %lld calls, mean %.3f ms, max %.3f ms; "
 		L"ini: Put %lld, queued %lld, flushes %lld, keys written %lld, unchanged %lld, last flush %.1f ms, max %.1f ms (worker thread)", why,
 		g_eaN[0], g_eaN[0] ? g_eaSum[0] / g_eaN[0] : 0.0, g_eaMax[0], g_eaN[1], g_eaN[1] ? g_eaSum[1] / g_eaN[1] : 0.0, g_eaMax[1],
 		s.puts, s.queued, s.flushes, s.keysWritten, s.keysSame, s.lastFlushMs, s.maxFlushMs);
 	g_eaN[0] = 0; g_eaSum[0] = 0; g_eaMax[0] = 0;
 }
 
-void CsampleDlg::ScEdanApply(const wchar_t* why, const wchar_t* msg, bool error, bool beep)
+void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, bool beep)
 {
-	ScWdScope wd_(L"ScEdanApply (Edan params, title; ini deferred)");
+	ScWdScope wd_(L"ScAciApply (ACI params, title; ini deferred)");
 	ScEaTimer et_;
-	m_edan.lcc.k = m_edan.lcc.c.KFor(m_edan.dr, m_edan.lcc.detailDr);     // 15.12b: k = DR / Detail DR
-	m_own.SetEdanParams(m_edan);
-	m_own.SetEdan(m_edan_on);
-	m_edan_page.SetValues(m_edan, m_edan_on);
-	ScEdanSaveIni();
-	{ std::lock_guard<std::mutex> g(m_edan_meta_lock); m_edan_meta_json = ScEdanJson(); m_lcc_meta_json = ScLccJson(); m_edan_fa_meta_json = ScEdanFaJson(); }	// 15.12c: edan_fa after_gray depends on DR
-	ScLog(L"[EDAN] [%s] Edan chain %s: G %g, DR %g, TGC %s (%s), raster %s; %s; P_cal %s (%s)%s%s", why, m_edan_on ? L"ON" : L"off",
-		m_edan.gain, m_edan.dr, ScEdanTgcStr(m_edan, L",").c_str(), m_edan.tgcMode ? L"pou" : L"bump", m_edan.raster ? L"Edan" : L"full", ScLccStr(m_edan.lcc).c_str(), EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str(),
+	m_aci.lcc.k = m_aci.lcc.c.KFor(m_aci.dr, m_aci.lcc.detailDr);     // 15.12b: k = DR / Detail DR
+	m_own.SetAciParams(m_aci);
+	m_own.SetAci(m_aci_on);
+	m_aci_page.SetValues(m_aci, m_aci_on);
+	ScAciSaveIni();
+	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); m_lcc_meta_json = ScLccJson(); m_aci_fa_meta_json = ScAciFaJson(); }	// 15.12c: aci_fa after_gray depends on DR
+	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s; %s; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
+		m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", m_aci.raster ? L"reference" : L"full", ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(),
 		msg ? L"; message: " : L"", msg ? msg : L"");
 	if (msg)
 	{
@@ -13660,48 +13670,48 @@ void CsampleDlg::ScEdanApply(const wchar_t* why, const wchar_t* msg, bool error,
 		m_sc_title_hold = GetTickCount64() + 5000;
 		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 5000, &CsampleDlg::ScTitleTimerProc);
 		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(msg);
-		m_edan_page.SetStatus(msg);
+		m_aci_page.SetStatus(msg);
 		if (beep || error) MessageBeep(error ? MB_ICONHAND : MB_OK);
 	}
 }
 
-void CsampleDlg::ScEdanSetOn(bool on, const wchar_t* why)
+void CsampleDlg::ScAciSetOn(bool on, const wchar_t* why)
 {
 	CString s;
 	if (on)
 	{
 		if (rf_data_source_point_id != 4)
 		{
-			m_edan_on = false;
-			s.Format(L"Edan chain: needs Hilbert I+Q source (RF source now: point %d; RF Data tab: \"Hilbert transform output (I+Q)\")", (int)rf_data_source_point_id);
-			ScEdanApply(why, s, true);
+			m_aci_on = false;
+			s.Format(L"ACI chain: needs Hilbert I+Q source (RF source now: point %d; RF Data tab: \"Hilbert transform output (I+Q)\")", (int)rf_data_source_point_id);
+			ScAciApply(why, s, true);
 			return;
 		}
-		if (!m_edan_profiles_ok)
+		if (!m_aci_profiles_ok)
 		{
-			ScEdanSelectCalib(why, true);
-			if (!m_edan_profiles_ok)
+			ScAciSelectCalib(why, true);
+			if (!m_aci_profiles_ok)
 			{
-				m_edan_on = false;
-				s.Format(L"Edan chain not enabled: no P_cal / T profile - %s", m_edan_calib_note.c_str());
-				ScEdanApply(why, s, true);
+				m_aci_on = false;
+				s.Format(L"ACI chain not enabled: no P_cal / T profile - %s", m_aci_calib_note.c_str());
+				ScAciApply(why, s, true);
 				return;
 			}
 		}
 		std::wstring extra;
-		if (!m_own_on) { m_own_on = true; ScOwnApply(L"Edan chain"); extra = L"; ScInterp output (F4) turned on"; }
-		m_edan_on = true;
-		s.Format(L"%s: Edan chain ON - G %g, DR %g; P_cal %s (%s)%s", why, m_edan.gain, m_edan.dr, EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str(), extra.c_str());
-		ScEdanApply(why, s);
+		if (!m_own_on) { m_own_on = true; ScOwnApply(L"ACI chain"); extra = L"; ScInterp output (F4) turned on"; }
+		m_aci_on = true;
+		s.Format(L"%s: ACI chain ON - G %g, DR %g; P_cal %s (%s)%s", why, m_aci.gain, m_aci.dr, EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), extra.c_str());
+		ScAciApply(why, s);
 		ScRfWinEnsure(why);     // 16.12: full-frame RF window (own message if it changes)
 		return;
 	}
 	else
 	{
-		m_edan_on = false;
-		s.Format(L"%s: Edan chain off - ScInterp output back to Usgfw2 lines", why);
+		m_aci_on = false;
+		s.Format(L"%s: ACI chain off - ScInterp output back to Usgfw2 lines", why);
 	}
-	ScEdanApply(why, s);
+	ScAciApply(why, s);
 }
 
 // 16.12 (TASK_artus_studio_rfwin_ui3.md, item 1): while the ACI chain (F2) is on, the RF window (IUsgWindowRF) is the full frame.
@@ -13724,7 +13734,7 @@ bool CsampleDlg::ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth)
 
 void CsampleDlg::ScRfWinEnsure(const wchar_t* why)
 {
-	if (!m_edan_on || !m_pUsgWindowRF || !data_view || IsFreeze()) return;
+	if (!m_aci_on || !m_pUsgWindowRF || !data_view || IsFreeze()) return;
 	ScRfWin cur, full; long depth = 0;
 	if (!ScRfWinRead(cur, full, depth)) return;
 	const bool first = m_rfwin_first;
@@ -13743,18 +13753,18 @@ void CsampleDlg::ScRfWinEnsure(const wchar_t* why)
 		s.Format(L"RF window set to full frame: lines %ld..%ld, depth %ld..%ld mm (%s; was %s%s)", full.l1, full.l2, full.d1, full.d2, why, cur.Str().c_str(),
 			first ? L", saved in the program ini - ignored while ACI is on" : L"");
 		ScLog(L"[RFWIN] [%s] %s -> %s (LinesRange/DepthsRange, depth %ld mm)", why, cur.Str().c_str(), full.Str().c_str(), depth);
-		ScEdanApply(why, s);
+		ScAciApply(why, s);
 	}
 	else
 	{
 		m_rfwin_refused = full;
 		s.Format(L"RF window: the SDK did not accept the full frame (lines %ld..%ld, depth %ld..%ld mm; hr 0x%08X) - window now %s (%s)", full.l1, full.l2, full.d1, full.d2, (unsigned)hr, got.Str().c_str(), why);
 		ScLog(L"[RFWIN] [%s] %s", why, (const wchar_t*)s);
-		ScEdanApply(why, s, true);
+		ScAciApply(why, s, true);
 	}
 }
 
-std::wstring CsampleDlg::ScRfWinStatus(const EdanStatus& s)
+std::wstring CsampleDlg::ScRfWinStatus(const AciStatus& s)
 {
 	std::wstring t;
 	ScRfWin cur, full; long depth = 0;
@@ -13775,135 +13785,135 @@ LRESULT CsampleDlg::OnScTestDensity(WPARAM w, LPARAM)
 	return 0;
 }
 
-LRESULT CsampleDlg::OnScEdan(WPARAM w, LPARAM l)
+LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 {
-	ScWdScope wd_(L"OnScEdan (Edan tab)");
+	ScWdScope wd_(L"OnScAci (ACI tab)");
 	switch (w)
 	{
-	case 1:     // ползунки, «Растр Edan», режим TGC
+	case 1:     // ползунки, «Растр reference», режим TGC
 	{
-		EdanParams p = m_edan_page.GetValues();
-		const bool rasterCh = p.raster != m_edan.raster, modeCh = p.tgcMode != m_edan.tgcMode;
-		m_edan = p;
+		AciParams p = m_aci_page.GetValues();
+		const bool rasterCh = p.raster != m_aci.raster, modeCh = p.tgcMode != m_aci.tgcMode;
+		m_aci = p;
 		CString s;
-		if (rasterCh) s.Format(L"Edan: %s", p.raster ? L"Edan raster ON (0.151 x 0.0641 mm, smoothing)" : L"Edan raster off - full detail, no smoothing");
-		else if (modeCh) s.Format(L"Edan: TGC mode - %s", p.tgcMode ? L"pou (as Edan, default)" : L"bump (comparison only)");
-		ScEdanApply(L"tab", s.IsEmpty() ? NULL : (LPCWSTR)s);
+		if (rasterCh) s.Format(L"ACI: %s", p.raster ? L"Reference raster ON (0.151 x 0.0641 mm, smoothing)" : L"Reference raster off - full detail, no smoothing");
+		else if (modeCh) s.Format(L"ACI: TGC mode - %s", p.tgcMode ? L"pou (as reference, default)" : L"bump (comparison only)");
+		ScAciApply(L"tab", s.IsEmpty() ? NULL : (LPCWSTR)s);
 		break;
 	}
 	case 2:     // галка вкл/выкл
-		ScEdanSetOn(l != 0, L"checkbox");
+		ScAciSetOn(l != 0, L"checkbox");
 		break;
 	case 3:     // TGC = 0
-		for (double& v : m_edan.tgc) v = 0;
-		{ CString z; z.Format(L"Edan: TGC = 0 (all %d sliders)", m_edan.c.tgcCount); ScEdanApply(L"TGC = 0", z); }
+		for (double& v : m_aci.tgc) v = 0;
+		{ CString z; z.Format(L"ACI: TGC = 0 (all %d sliders)", m_aci.c.tgcCount); ScAciApply(L"TGC = 0", z); }
 		break;
 	case 4:     // калибровка
-		ScEdanCalibStart();
+		ScAciCalibStart();
 		break;
 	case 5:     // 15.12: LCC (lParam 0 - sliders, 1 - LCC on/off checkbox, 2 - iq_bias_fix)
 	{
-		const EdanParams p = m_edan_page.GetValues();
-		m_edan.lcc = p.lcc;
+		const AciParams p = m_aci_page.GetValues();
+		m_aci.lcc = p.lcc;
 		if (l == 1)
 		{
-			m_own.SetBanner(m_edan.lcc.on ? L"LCC ON" : L"LCC OFF", 1000);
+			m_own.SetBanner(m_aci.lcc.on ? L"LCC ON" : L"LCC OFF", 1000);
 			m_lcc_banner_until = GetTickCount64() + 1100;
-			std::wstring m = L"checkbox: " + ScLccStr(m_edan.lcc);
-			if (!m_edan_on) m += L" - takes effect only in the Edan chain (F2), which is off now";
-			ScEdanApply(L"LCC checkbox", m.c_str());
+			std::wstring m = L"checkbox: " + ScLccStr(m_aci.lcc);
+			if (!m_aci_on) m += L" - takes effect only in the ACI chain (F2), which is off now";
+			ScAciApply(L"LCC checkbox", m.c_str());
 		}
-		else if (l == 2) { std::wstring m = std::wstring(L"LCC: iq_bias_fix ") + (m_edan.lcc.iqBias ? L"ON (I, Q + 0.5 before the level)" : L"off"); ScEdanApply(L"iq_bias_fix", m.c_str()); }
-		else if (l == 3) { std::wstring m = std::wstring(L"LCC knee mode: ") + LccKneeModeName(m_edan.lcc.kneeMode) + L" - " + ScLccStr(m_edan.lcc); ScEdanApply(L"knee mode", m.c_str()); }
+		else if (l == 2) { std::wstring m = std::wstring(L"LCC: iq_bias_fix ") + (m_aci.lcc.iqBias ? L"ON (I, Q + 0.5 before the level)" : L"off"); ScAciApply(L"iq_bias_fix", m.c_str()); }
+		else if (l == 3) { std::wstring m = std::wstring(L"LCC knee mode: ") + LccKneeModeName(m_aci.lcc.kneeMode) + L" - " + ScLccStr(m_aci.lcc); ScAciApply(L"knee mode", m.c_str()); }
 		else
 		{
-			m_lcc_det[m_lcc_density > 0 ? m_lcc_density : (long)LINE_DENSITY_HIGH] = m_edan.lcc.detailDr;     // 15.12d A3: remembered for the current density
+			m_lcc_det[m_lcc_density > 0 ? m_lcc_density : (long)LINE_DENSITY_HIGH] = m_aci.lcc.detailDr;     // 15.12d A3: remembered for the current density
 			// slider: new value in the title and on the tab (large digits); no beep on every slider step
-			std::wstring m = L"LCC slider: " + ScLccStr(m_edan.lcc);
-			ScEdanApply(L"LCC slider", m.c_str(), false, false);
+			std::wstring m = L"LCC slider: " + ScLccStr(m_aci.lcc);
+			ScAciApply(L"LCC slider", m.c_str(), false, false);
 		}
 		break;
 	}
-	case 6:     // 15.12b: frame averaging list (lParam = EDAN_FA_*)
-		if (l >= 0 && l < EDAN_FA_MODES) { m_edan_fa.mode = (int)l; ScEdanFaApply(L"Frame averaging list", true); }
+	case 6:     // 15.12b: frame averaging list (lParam = ACI_FA_*)
+		if (l >= 0 && l < ACI_FA_MODES) { m_aci_fa.mode = (int)l; ScAciFaApply(L"Frame averaging list", true); }
 		break;
-	case 8:     // 15.12c: FA position list (lParam = EDAN_FA_BEFORE_LCC / EDAN_FA_AFTER_GRAY)
-		if ((l == EDAN_FA_BEFORE_LCC || l == EDAN_FA_AFTER_GRAY) && l != m_edan_fa.order) { m_edan_fa.order = (int)l; ScEdanFaApply(L"FA position list", true); }
+	case 8:     // 15.12c: FA position list (lParam = ACI_FA_BEFORE_LCC / ACI_FA_AFTER_GRAY)
+		if ((l == ACI_FA_BEFORE_LCC || l == ACI_FA_AFTER_GRAY) && l != m_aci_fa.order) { m_aci_fa.order = (int)l; ScAciFaApply(L"FA position list", true); }
 		break;
 	case 9:     // 15.12d: slider released (TB_ENDTRACK / TB_THUMBPOSITION) - write the changed ini keys now (worker thread)
 		ScIni::FlushSoon();
-		ScEdanApplyStatsLog(L"slider released");
+		ScAciApplyStatsLog(L"slider released");
 		break;
-	case 7:     // 15.12b: Edan tint
+	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
 		m_own.SetTint(m_tint, m_tint_rgb[0], m_tint_rgb[1], m_tint_rgb[2]);
 		ScIni::Put(L"display", L"tint_enabled", m_tint ? L"1" : L"0");
-		{ std::lock_guard<std::mutex> g(m_edan_meta_lock); m_edan_fa_meta_json = ScEdanFaJson(); }
-		wchar_t b[160]; swprintf_s(b, L"Edan tint %s (R %.2f, G %.2f, B %.2f; display only, RF not affected)", m_tint ? L"ON" : L"off", m_tint_rgb[0], m_tint_rgb[1], m_tint_rgb[2]);
-		ScEdanApply(L"tint", b);
+		{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_fa_meta_json = ScAciFaJson(); }
+		wchar_t b[160]; swprintf_s(b, L"Cool tint %s (R %.2f, G %.2f, B %.2f; display only, RF not affected)", m_tint ? L"ON" : L"off", m_tint_rgb[0], m_tint_rgb[1], m_tint_rgb[2]);
+		ScAciApply(L"tint", b);
 		break;
 	}
 	}
 	return 0;
 }
 
-void CsampleDlg::ScEdanCalibStart()
+void CsampleDlg::ScAciCalibStart()
 {
 	CString s;
 	if (rf_data_source_point_id != 4)
 	{
 		s.Format(L"Calibration (CIRS): needs Hilbert I+Q source (now point %d)", (int)rf_data_source_point_id);
-		ScEdanApply(L"calibration", s, true);
+		ScAciApply(L"calibration", s, true);
 		return;
 	}
 	std::wstring why;
-	if (!m_own.StartCalib(20, CDialog::m_hWnd, WM_MESSAGE_SC_EDAN_CALIB, &why))
+	if (!m_own.StartCalib(20, CDialog::m_hWnd, WM_MESSAGE_SC_ACI_CALIB, &why))
 	{
 		s.Format(L"Calibration (CIRS): not started - %s", why.c_str());
-		ScEdanApply(L"calibration", s, true);
+		ScAciApply(L"calibration", s, true);
 		return;
 	}
-	m_edan_calib_acq = ScEdanAcq();
-	m_edan_calib_t0 = GetTickCount64();
-	m_edan_page.SetCalibButton(L"Calibration: recording 20 frames...", false);
-	s.Format(L"Calibration (CIRS): recording 20 frames... hold the probe still on the phantom (%s, %s MHz, P%ld, F%ld mm)", m_edan_calib_acq.probe.c_str(),
-		ScEdanFreqStr(m_edan_calib_acq.freqMHz).c_str(), m_edan_calib_acq.power, m_edan_calib_acq.focus);
-	ScLog(L"[EDAN] %s", (LPCWSTR)s);
+	m_aci_calib_acq = ScAciAcq();
+	m_aci_calib_t0 = GetTickCount64();
+	m_aci_page.SetCalibButton(L"Calibration: recording 20 frames...", false);
+	s.Format(L"Calibration (CIRS): recording 20 frames... hold the probe still on the phantom (%s, %s MHz, P%ld, F%ld mm)", m_aci_calib_acq.probe.c_str(),
+		ScAciFreqStr(m_aci_calib_acq.freqMHz).c_str(), m_aci_calib_acq.power, m_aci_calib_acq.focus);
+	ScLog(L"[ACI] %s", (LPCWSTR)s);
 	SetWindowText(ScStudioTitle(s));
 	m_sc_title_hold = (ULONGLONG)-1;           // держать до конца
 	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(s);
-	m_edan_page.SetStatus((LPCWSTR)s);
+	m_aci_page.SetStatus((LPCWSTR)s);
 	MessageBeep(MB_OK);
 }
 
-LRESULT CsampleDlg::OnScEdanCalib(WPARAM w, LPARAM)
+LRESULT CsampleDlg::OnScAciCalib(WPARAM w, LPARAM)
 {
-	ScWdScope wd_(L"OnScEdanCalib (profile save)");
-	std::vector<double> zq, pq; EdanIqGeom g; int n = 0; std::wstring err;
+	ScWdScope wd_(L"OnScAciCalib (profile save)");
+	std::vector<double> zq, pq; AciIqGeom g; int n = 0; std::wstring err;
 	const bool ok = m_own.TakeCalibResult(zq, pq, g, n, err) && w != 0 && !zq.empty();
-	m_edan_calib_t0 = 0;
-	m_edan_page.SetCalibButton(L"Calibration (CIRS): 20 frames", true);
+	m_aci_calib_t0 = 0;
+	m_aci_page.SetCalibButton(L"Calibration (CIRS): 20 frames", true);
 	m_sc_title_hold = 0;
 	CString s;
 	if (!ok)
 	{
 		s.Format(L"calibration error (CIRS): %s", err.empty() ? L"profile not computed" : err.c_str());
-		ScEdanApply(L"calibration", s, true);
+		ScAciApply(L"calibration", s, true);
 		return 0;
 	}
-	const EdanAcq& a = m_edan_calib_acq;
-	CreateDirectoryW(m_edan_dir.c_str(), NULL);
+	const AciAcq& a = m_aci_calib_acq;
+	CreateDirectoryW(m_aci_dir.c_str(), NULL);
 	wchar_t base[260];
-	swprintf_s(base, L"calib_%s_%sMHz_P%ld_F%ld", ScEdanProbeFile(a.probe).c_str(), ScEdanFreqStr(a.freqMHz).c_str(), a.power, a.focus);
-	std::wstring path = m_edan_dir + L"\\" + base + L".csv";
+	swprintf_s(base, L"calib_%s_%sMHz_P%ld_F%ld", ScAciProbeFile(a.probe).c_str(), ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus);
+	std::wstring path = m_aci_dir + L"\\" + base + L".csv";
 	for (int i = 2; GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && i < 1000; i++)   // существующий файл не перезаписывать
-	{ wchar_t b[32]; swprintf_s(b, L"_%d.csv", i); path = m_edan_dir + L"\\" + base + b; }
+	{ wchar_t b[32]; swprintf_s(b, L"_%d.csv", i); path = m_aci_dir + L"\\" + base + b; }
 	FILE* f = NULL;
 	if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f)
 	{
 		s.Format(L"calibration error (CIRS): cannot create %s", path.c_str());
-		ScEdanApply(L"calibration", s, true);
+		ScAciApply(L"calibration", s, true);
 		return 0;
 	}
 	SYSTEMTIME st; GetLocalTime(&st);
@@ -13911,71 +13921,73 @@ LRESULT CsampleDlg::OnScEdanCalib(WPARAM w, LPARAM)
 	char hb[1024];
 	sprintf_s(hb, "# z_mm,P_dB  ArtUs %s Hilbert |I+jQ| 20lg, lateral median, %d frames, 1 mm smoothing; CIRS 040GSE; %s MHz, Power %ld dB, focus %ld mm, depth %ld mm\r\n"
 		"# date %04d-%02d-%02d %02d:%02d:%02d; ArtUs Studio, button Calibration (CIRS); L=%d R=%d dz=%.5f mm dx=%.4f mm\r\n",
-		pr.c_str(), n, ScUtf8(ScEdanFreqStr(a.freqMHz).c_str()).c_str(), a.power, a.focus, a.depth,
+		pr.c_str(), n, ScUtf8(ScAciFreqStr(a.freqMHz).c_str()).c_str(), a.power, a.focus, a.depth,
 		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, g.samples, g.beams, g.dzMm, g.dxMm);
 	fwrite(hb, 1, strlen(hb), f);
 	for (size_t i = 0; i < zq.size(); i++) { char lb[64]; int k = sprintf_s(lb, "%.2f,%.2f\r\n", zq[i], pq[i]); fwrite(lb, 1, k, f); }
 	const bool wok = ferror(f) == 0;
 	fclose(f);
-	if (!wok) { s.Format(L"calibration error (CIRS): write error %s", path.c_str()); ScEdanApply(L"calibration", s, true); return 0; }
-	ScLog(L"[EDAN] calibration saved: %s (%d frames, %d profile points; P(12-20 mm) see the file selection below)", path.c_str(), n, (int)zq.size());
-	ScEdanSelectCalib(L"calibration", true);    // новый файл — точный и самый свежий
-	s.Format(L"saved: %s, %d frames (CIRS calibration); P_cal now %s (%s)", path.c_str(), n, EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str());
-	ScEdanApply(L"calibration", s);
+	if (!wok) { s.Format(L"calibration error (CIRS): write error %s", path.c_str()); ScAciApply(L"calibration", s, true); return 0; }
+	ScLog(L"[ACI] calibration saved: %s (%d frames, %d profile points; P(12-20 mm) see the file selection below)", path.c_str(), n, (int)zq.size());
+	ScAciSelectCalib(L"calibration", true);    // новый файл — точный и самый свежий
+	s.Format(L"saved: %s, %d frames (CIRS calibration); P_cal now %s (%s)", path.c_str(), n, EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str());
+	ScAciApply(L"calibration", s);
 	return 0;
 }
 
-std::wstring CsampleDlg::ScEdanStatusText(bool forLog)
+std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 {
-	EdanStatus s = m_own.GetEdanStatus(forLog ? 1 : 0);
+	AciStatus s = m_own.GetAciStatus(forLog ? 1 : 0);
 	wchar_t b[1400];
 	const std::wstring src = rf_data_source_point_id == 4 ? L"Hilbert I+Q" : L"NOT Hilbert I+Q (point " + std::to_wstring((int)rf_data_source_point_id) + L") - Hilbert I+Q needed";
 	if (forLog)
 	{
 		// 15.12d A2: I/Q received, FA frames (FA thread, before_lcc), FA dropped (queue full), displayed frames
 		wchar_t fa[300];
-		if (m_edan_fa.mode == EDAN_FA_OFF) swprintf_s(fa, L"FA off");
-		else if (s.faThread) swprintf_s(fa, L"FA %s before LCC at the acquisition rate (FA thread): level %.2f / max %.2f ms, FA %.2f / max %.2f ms per frame", EdanFaModeName(m_edan_fa.mode), s.faLevelMsAvg, s.faLevelMsMax, s.faMsAvg, s.faMsMax);
-		else swprintf_s(fa, L"FA %s %s (display rate): %.2f / max %.2f ms", EdanFaModeName(m_edan_fa.mode), EdanFaOrderName(m_edan_fa.order), s.faMsAvg, s.faMsMax);
-		swprintf_s(b, L"%s; Edan frames %lld, I/Q received %lld (to FA thread %lld), FA frames %lld, FA dropped %lld, Cine not averaged %lld, displayed frames %lld; %s; compute %.2f / max %.2f ms (LCC %.2f / max %.2f ms, box %dx%d); input %dx%d (dz %.5f, dx %.4f mm) -> %dx%d (%.4f x %.4f mm); G %g DR %g; %s; P_cal %s (%s)%s%s",
+		if (m_aci_fa.mode == ACI_FA_OFF) swprintf_s(fa, L"FA off");
+		else if (s.faThread) swprintf_s(fa, L"FA %s before LCC at the acquisition rate (FA thread): level %.2f / max %.2f ms, FA %.2f / max %.2f ms per frame", AciFaModeName(m_aci_fa.mode), s.faLevelMsAvg, s.faLevelMsMax, s.faMsAvg, s.faMsMax);
+		else swprintf_s(fa, L"FA %s %s (display rate): %.2f / max %.2f ms", AciFaModeName(m_aci_fa.mode), AciFaOrderName(m_aci_fa.order), s.faMsAvg, s.faMsMax);
+		swprintf_s(b, L"%s; ACI frames %lld, I/Q received %lld (to FA thread %lld), FA frames %lld, FA dropped %lld, Cine not averaged %lld, displayed frames %lld; %s; compute %.2f / max %.2f ms (LCC %.2f / max %.2f ms, box %dx%d); input %dx%d (dz %.5f, dx %.4f mm) -> %dx%d (%.4f x %.4f mm); G %g DR %g; %s; P_cal %s (%s)%s%s",
 			s.on ? L"ON" : L"off", s.frames, s.iqIn, s.faQueued, s.faThFrames, s.faDropped, s.faCineSkipped, s.displayed, fa, s.msAvg, s.msMax, s.lccMsAvg, s.lccMsMax, s.lccWz, s.lccWx, s.g.samples, s.g.beams, s.g.dzMm, s.g.dxMm, s.nz, s.nx, s.outDz, s.outDx,
-			m_edan.gain, m_edan.dr, ScLccStr(m_edan.lcc).c_str(), EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str(), s.problem.empty() ? L"" : L"; PROBLEM: ", s.problem.c_str());
+			m_aci.gain, m_aci.dr, ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), s.problem.empty() ? L"" : L"; PROBLEM: ", s.problem.c_str());
 		return b;
 	}
 	if (s.g.dzMm > 0 && s.g.dxMm > 0) { m_lcc_geom_dz = s.g.dzMm; m_lcc_geom_dx = s.g.dxMm; }
-	std::wstring t = m_edan_on ? L"Edan chain: ON" : L"Edan chain: off (F2)";
-	if (m_edan_on && !m_own_on) t += L" - ScInterp output is off (F4), no image";
-	t += L"; " + ScLccStr(m_edan.lcc);
-	if (m_edan.lcc.on && s.lccWz > 0) { wchar_t bx[48]; swprintf_s(bx, L", box %dx%d", s.lccWz, s.lccWx); t += bx; }
+	std::wstring t = m_aci_on ? L"ACI chain: ON" : L"ACI chain: off (F2)";
+	if (m_aci_on && !m_own_on) t += L" - ScInterp output is off (F4), no image";
+	t += L"; " + ScLccStr(m_aci.lcc);
+	if (m_aci.lcc.on && s.lccWz > 0) { wchar_t bx[48]; swprintf_s(bx, L", box %dx%d", s.lccWz, s.lccWx); t += bx; }
 	// 15.12b: frame averaging / frozen frame
-	if (m_edan_on && s.fromAvg)
+	if (m_aci_on && s.fromAvg)
 	{
-		wchar_t fb[220]; swprintf_s(fb, L"\nFROZEN: averaged frame (%s, %lld frames) recomputed; recomputed %lld", EdanFaModeTitle(s.avgMode), s.avgFrames, s.recomputed);
+		wchar_t fb[220]; swprintf_s(fb, L"\nFROZEN: averaged frame (%s, %lld frames) recomputed; recomputed %lld", AciFaModeTitle(s.avgMode), s.avgFrames, s.recomputed);
 		t += fb;
 	}
-	else if (m_edan_on && s.single)
+	else if (m_aci_on && s.single)
 	{
 		wchar_t fb[260];
 		if (s.cineFrames > 0) swprintf_s(fb, L"\nFROZEN / Cine: I+Q frames shown one by one, no frame averaging (%lld); recomputed %lld", s.cineFrames, s.recomputed);
-		else swprintf_s(fb, L"\nFROZEN: one frame recomputed from its I+Q, no frame averaging (%s after Run); recomputed %lld", EdanFaModeTitle(m_edan_fa.mode), s.recomputed);
+		else swprintf_s(fb, L"\nFROZEN: one frame recomputed from its I+Q, no frame averaging (%s after Run); recomputed %lld", AciFaModeTitle(m_aci_fa.mode), s.recomputed);
 		t += fb;
 	}
 	else
 	{
-		t += L"\n" + ScEdanFaStr();
-		if (m_edan_fa.mode != EDAN_FA_OFF) t += m_edan_fa.order == EDAN_FA_AFTER_GRAY ? L" (display rate)" : L" (acquisition rate)";     // 15.12d A2
-		if (m_edan_on && m_edan_fa.mode != EDAN_FA_OFF)
+		t += L"\n" + ScAciFaStr();
+		if (m_aci_fa.mode != ACI_FA_OFF) t += m_aci_fa.order == ACI_FA_AFTER_GRAY ? L" (display rate)" : L" (acquisition rate)";     // 15.12d A2
+		if (m_aci_on && m_aci_fa.mode != ACI_FA_OFF)
 		{
 			wchar_t fb[200];
-			if (m_edan_fa.mode == EDAN_FA_ADAPTIVE) swprintf_s(fb, L"; dt %.1f ms, weight %.3f (min %.3f, max %.2f); frames %lld", s.faDtMs, s.faAlpha, s.faKLo, s.faKHi, s.faFrames);
+			if (m_aci_fa.mode == ACI_FA_ADAPTIVE) swprintf_s(fb, L"; dt %.1f ms, weight %.3f (min %.3f, max %.2f); frames %lld", s.faDtMs, s.faAlpha, s.faKLo, s.faKHi, s.faFrames);
 			else swprintf_s(fb, L"; dt %.1f ms, weight %.3f; frames %lld", s.faDtMs, s.faAlpha, s.faFrames);
 			t += fb;
 		}
 	}
 	t += L"\nRF source: " + src;
-	t += L"\nP_cal: " + (m_edan_calib_file.empty() ? std::wstring(L"-") : EdFileName(m_edan_calib_file)) + L" (" + m_edan_calib_note + L")";
-	t += L"\nT: " + EdFileName(m_edan_target_file);
-	if (m_edan_on)
+	t += L"\nP_cal: " + (m_aci_calib_file.empty() ? std::wstring(L"-") : EdFileName(m_aci_calib_file)) + L" (" + m_aci_calib_note + L")";
+	t += L"\nT: " + EdFileName(m_aci_target_file);
+	t += m_aci_apod_in_use.empty() ? std::wstring(L"\napodization in use: unknown (set [aci] apodization_in_use)")      // 17.12
+	                                : L"\napodization in use: " + m_aci_apod_in_use + L" (set by hand in ini [aci])";
+	if (m_aci_on)
 	{
 		swprintf_s(b, L"\nI/Q frame: %d x %d (dz %.4f, dx %.3f mm) -> raster %dx%d; compute %.2f / max %.2f ms (LCC %.2f, FA %.2f)\nI/Q received %lld (to FA %lld), FA frames %lld, FA dropped %lld, displayed frames %lld",
 			s.g.samples, s.g.beams, s.g.dzMm, s.g.dxMm, s.nz, s.nx, s.msAvg, s.msMax, s.lccMsAvg, s.faMsAvg, s.iqIn, s.faQueued, s.faThFrames, s.faDropped, s.displayed);
@@ -13986,29 +13998,29 @@ std::wstring CsampleDlg::ScEdanStatusText(bool forLog)
 	return t;
 }
 
-void CsampleDlg::ScEdanTick()
+void CsampleDlg::ScAciTick()
 {
-	if (!m_edan_page.GetSafeHwnd()) return;
-	ScWdScope wd_(L"ScEdanTick (Edan chain)");
+	if (!m_aci_page.GetSafeHwnd()) return;
+	ScWdScope wd_(L"ScAciTick (ACI chain)");
 	const ULONGLONG now = GetTickCount64();
 	// калибровка: ход сбора и тайм-аут
 	if (m_own.CalibBusy())
 	{
 		const int k = m_own.CalibCollected();
-		if (k < 20 && m_edan_calib_t0 && now - m_edan_calib_t0 > 15000 && m_own.CancelCalib())
+		if (k < 20 && m_aci_calib_t0 && now - m_aci_calib_t0 > 15000 && m_own.CancelCalib())
 		{
-			m_edan_calib_t0 = 0; m_sc_title_hold = 0;
-			m_edan_page.SetCalibButton(L"Calibration (CIRS): 20 frames", true);
+			m_aci_calib_t0 = 0; m_sc_title_hold = 0;
+			m_aci_page.SetCalibButton(L"Calibration (CIRS): 20 frames", true);
 			CString s; s.Format(L"calibration error (CIRS): only %d of 20 Hilbert I+Q frames in 15 s - cancelled (is scanning running? is RF source Hilbert I+Q?)", k);
-			ScEdanApply(L"calibration", s, true);
+			ScAciApply(L"calibration", s, true);
 		}
 		else
 		{
 			wchar_t b[64]; swprintf_s(b, k < 20 ? L"Calibration: collected %d / 20..." : L"Calibration: computing profile...", k);
-			m_edan_page.SetCalibButton(b, false);
+			m_aci_page.SetCalibButton(b, false);
 		}
 	}
-	if (now - m_edan_tick_t < 500) return;
+	if (now - m_aci_tick_t < 500) return;
 	if (m_test_no_device && !m_test_no_device_shown)
 	{	// 16.12: visible notice of the test mode
 		m_test_no_device_shown = true;
@@ -14016,11 +14028,18 @@ void CsampleDlg::ScEdanTick()
 		m_sc_title_hold = GetTickCount64() + 6000;
 		MessageBeep(MB_OK);
 	}
-	const bool slow = (now / 1000) != (m_edan_tick_t / 1000);
-	m_edan_tick_t = now;
+	if (!m_ini_migrate_shown && !m_ini_migrate_note.empty() && GetTickCount64() >= m_sc_title_hold)
+	{	// 17.12: visible notice of the ini migration (old names [edan] ... -> [aci] ...)
+		m_ini_migrate_shown = true;
+		SetWindowText(ScStudioTitle((L"ini: " + m_ini_migrate_note).c_str()));
+		m_sc_title_hold = GetTickCount64() + 8000;
+		MessageBeep(m_ini_migrate_note.find(L"ERROR") != std::wstring::npos ? MB_ICONHAND : MB_OK);
+	}
+	const bool slow = (now / 1000) != (m_aci_tick_t / 1000);
+	m_aci_tick_t = now;
 	// 15.12b: Freeze / Cine -> one frame without averaging (also set directly in FreezeRun); dark interface once all windows exist
 	if (data_view) m_own.SetFrozen(IsFreeze());
-	if (!m_dark_applied && m_dark_ui) { m_dark_applied = true; ScDarkUi::Apply(CDialog::m_hWnd); ScLog(L"[EDAN] dark interface applied (ini [display] dark_ui=1): %s", ScDarkUi::Report().c_str()); }
+	if (!m_dark_applied && m_dark_ui) { m_dark_applied = true; ScDarkUi::Apply(CDialog::m_hWnd); ScLog(L"[ACI] dark interface applied (ini [display] dark_ui=1): %s", ScDarkUi::Report().c_str()); }
 	if (!m_clip_checked && now > m_clip_check_t)
 	{	// 16.12 item 4: one log line per text that does not fit
 		m_clip_checked = true;
@@ -14036,47 +14055,47 @@ void CsampleDlg::ScEdanTick()
 	if (slow && data_view)
 	{
 		// 15.12b: frequency / depth / line density / probe / focus / power changed -> frame averaging anew
-		const EdanAcq a = ScEdanAcq();
+		const AciAcq a = ScAciAcq();
 		LONG dens = 0; if (b_lines_density_ctrl) b_lines_density_ctrl->get_Current(&dens);
 		if (dens > 0 && dens != m_lcc_density) ScLccDensityChanged(dens, L"line density");     // 15.12d A3: Detail DR of this density
 		ScRfWinEnsure(m_rfwin_first ? L"start" : L"scan type / compound / depth / line density / probe changed the window");     // 16.12: full-frame RF window
 		wchar_t k[300]; swprintf_s(k, L"%s|%.3f|%ld|%ld|%ld|%ld", a.probe.c_str(), a.freqMHz, a.power, a.focus, a.depth, (long)dens);
-		if (m_edan_fa_key != k) { if (!m_edan_fa_key.empty()) { m_own.ResetEdanFa(); ScLog(L"[EDAN] frame averaging reset: acquisition changed (%s -> %s)", m_edan_fa_key.c_str(), k); } m_edan_fa_key = k; }
+		if (m_aci_fa_key != k) { if (!m_aci_fa_key.empty()) { m_own.ResetAciFa(); ScLog(L"[ACI] frame averaging reset: acquisition changed (%s -> %s)", m_aci_fa_key.c_str(), k); } m_aci_fa_key = k; }
 	}
 	if (slow && data_view)
 	{
-		if (m_edan_on && rf_data_source_point_id != 4)
+		if (m_aci_on && rf_data_source_point_id != 4)
 		{
-			m_edan_on = false;
-			CString s; s.Format(L"Edan chain off: RF source changed (point %d), Hilbert I+Q needed", (int)rf_data_source_point_id);
-			ScEdanApply(L"RF source", s, true);
+			m_aci_on = false;
+			CString s; s.Format(L"ACI chain off: RF source changed (point %d), Hilbert I+Q needed", (int)rf_data_source_point_id);
+			ScAciApply(L"RF source", s, true);
 		}
-		if (!m_own.CalibBusy() && ScEdanSelectCalib(L"probe / frequency / power / focus change", false) && m_edan_on)
+		if (!m_own.CalibBusy() && ScAciSelectCalib(L"probe / frequency / power / focus change", false) && m_aci_on)
 		{
-			CString s; s.Format(L"Edan: P_cal profile - %s (%s)", EdFileName(m_edan_calib_file).c_str(), m_edan_calib_note.c_str());
-			ScEdanApply(L"profile", s, !m_edan_profiles_ok);
+			CString s; s.Format(L"ACI: P_cal profile - %s (%s)", EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str());
+			ScAciApply(L"profile", s, !m_aci_profiles_ok);
 		}
 	}
-	m_edan_page.SetStatus(ScEdanStatusText(false));
+	m_aci_page.SetStatus(ScAciStatusText(false));
 	// 15.12: device state for RF header.json (SDK getters - main thread), every 3 s; repaint after the F12 banner
 	if (now - m_device_json_t >= 3000)
 	{
 		m_device_json_t = now;
 		const std::string dj = ScDeviceJson(), lj = ScLccJson();
-		std::lock_guard<std::mutex> g(m_edan_meta_lock); m_device_meta_json = dj; m_lcc_meta_json = lj;
+		std::lock_guard<std::mutex> g(m_aci_meta_lock); m_device_meta_json = dj; m_lcc_meta_json = lj;
 	}
 	if (m_lcc_banner_until && now > m_lcc_banner_until) { m_lcc_banner_until = 0; if (m_own.GetSafeHwnd()) m_own.Invalidate(FALSE); }
-	if (m_edan_on && now - m_edan_log_t >= 2000)
+	if (m_aci_on && now - m_aci_log_t >= 2000)
 	{
-		m_edan_log_t = now;
-		ScLog(L"[EDAN] %s", ScEdanStatusText(true).c_str());
+		m_aci_log_t = now;
+		ScLog(L"[ACI] %s", ScAciStatusText(true).c_str());
 	}
 }
 
 
 // =================================================================================================
-// LCC (15.12, C:\rx\TASK_artus_studio_lcc.md): local speckle contrast compression in the Edan chain.
-// Calculation: EdanChain (reference C:\rx\edan_chain\lcc.py) in the ScInterp output thread. Here: ini [lcc], F12 A/B,
+// LCC (15.12, C:\rx\TASK_artus_studio_lcc.md): local speckle contrast compression in the ACI chain.
+// Calculation: AciChain (reference C:\rx\aci_chain\lcc.py) in the ScInterp output thread. Here: ini [lcc], F12 A/B,
 // status, header.json blocks lcc and device. Device state is only read (SDK getters, registry KEY_READ).
 // =================================================================================================
 std::wstring CsampleDlg::ScLccDensKey(long dens)
@@ -14108,14 +14127,14 @@ void CsampleDlg::ScLccDensityChanged(long dens, const wchar_t* why)
 {
 	const long was = m_lcc_density;
 	m_lcc_density = dens;
-	const double v = ScLccDetailFor(dens, m_edan.lcc.c);
-	const double old = m_edan.lcc.detailDr;
-	m_edan.lcc.detailDr = v;
+	const double v = ScLccDetailFor(dens, m_aci.lcc.c);
+	const double old = m_aci.lcc.detailDr;
+	m_aci.lcc.detailDr = v;
 	wchar_t b[260];
 	swprintf_s(b, L"Detail DR %g dB for %s lines", v, ScPlanDensityName(dens).c_str());
-	ScLog(L"[EDAN] [%s] line density %s -> %s: Detail DR %g -> %g dB (%s)", why, was > 0 ? ScPlanDensityName(was).c_str() : L"(not known)", ScPlanDensityName(dens).c_str(), old, v,
+	ScLog(L"[ACI] [%s] line density %s -> %s: Detail DR %g -> %g dB (%s)", why, was > 0 ? ScPlanDensityName(was).c_str() : L"(not known)", ScPlanDensityName(dens).c_str(), old, v,
 		m_lcc_det.count(dens) ? L"value set for this density" : L"default of this density");
-	ScEdanApply(why, b);       // visible message + beep; slider, ini, header.json
+	ScAciApply(why, b);       // visible message + beep; slider, ini, header.json
 }
 
 static double LccIniD(const wchar_t* ini, const wchar_t* key, double def)
@@ -14141,7 +14160,7 @@ std::wstring CsampleDlg::ScLccStr(const LccParams& p)
 std::wstring CsampleDlg::ScLccLoadIni(const wchar_t* why)
 {
 	const wchar_t* f = m_sc_ini.c_str();
-	const LccParams old = m_edan.lcc;
+	const LccParams old = m_aci.lcc;
 	const LccConsts d;
 	LccConsts c;
 	c.kMin = LccIniD(f, L"k_min", d.kMin); c.kMax = LccIniD(f, L"k_max", d.kMax);
@@ -14174,7 +14193,7 @@ std::wstring CsampleDlg::ScLccLoadIni(const wchar_t* why)
 	}
 	if (b_lines_density_ctrl) { LONG d = 0; if (SUCCEEDED(b_lines_density_ctrl->get_Current(&d)) && d > 0) m_lcc_density = d; }
 	p.detailDr = ScLccDetailFor(m_lcc_density, c);
-	p.k = c.KFor(m_edan.dr, p.detailDr);
+	p.k = c.KFor(m_aci.dr, p.detailDr);
 	const double kn = LccIniD(f, L"knee_db", c.kneeDefault);
 	p.kneeDb = kn >= LCC_KNEE_OFF ? LCC_KNEE_OFF : snap(kn, c.kneeMin, c.kneeMax, c.kneeStep);
 	p.windowMm = snap(LccIniD(f, L"window_mm", c.windowDefault), c.windowMin, c.windowMax, c.windowStep);
@@ -14199,8 +14218,8 @@ std::wstring CsampleDlg::ScLccLoadIni(const wchar_t* why)
 		if (!cd.empty()) ch += (ch.empty() ? L"" : L"; ") + cd;
 		res = res.empty() ? ch : res + (ch.empty() ? L"" : L"; " + ch);
 	}
-	m_edan.lcc = p; m_lcc_consts_loaded = true;
-	ScLog(L"[EDAN] [%s] ini [lcc]: %s; ranges Detail DR %g..%g step %g dB, k %g..%g, knee %g..%g step %g (+off), window %g..%g step %g mm%s%s", why, ScLccStr(p).c_str(),
+	m_aci.lcc = p; m_lcc_consts_loaded = true;
+	ScLog(L"[ACI] [%s] ini [lcc]: %s; ranges Detail DR %g..%g step %g dB, k %g..%g, knee %g..%g step %g (+off), window %g..%g step %g mm%s%s", why, ScLccStr(p).c_str(),
 		c.detailMin, c.detailMax, c.detailStep, c.kMin, c.kMax, c.kneeMin, c.kneeMax, c.kneeStep, c.windowMin, c.windowMax, c.windowStep, res.empty() ? L"" : L"; changes: ", res.c_str());
 	return res;
 }
@@ -14210,7 +14229,7 @@ void CsampleDlg::ScLccSaveIni()
 	const wchar_t* f = m_sc_ini.c_str();
 	wchar_t b[64];
 	auto W = [&](const wchar_t* k, double v) { swprintf_s(b, L"%.10g", v); ScIni::Put(L"lcc", k, b); };
-	const LccParams& p = m_edan.lcc;
+	const LccParams& p = m_aci.lcc;
 	ScIni::Put(L"lcc", L"enabled", p.on ? L"1" : L"0");
 	// 15.12d A3: detail_dr = value for High (base of the defaults); detail_dr_<density> for High, Medium, Low and any other density used
 	W(L"detail_dr", ScLccDetailFor(LINE_DENSITY_HIGH, p.c));
@@ -14231,13 +14250,13 @@ void CsampleDlg::ScLccSaveIni()
 
 std::string CsampleDlg::ScLccJson()
 {
-	const LccParams& p = m_edan.lcc;
-	const double gdz = m_lcc_geom_dz, gdx = m_lcc_geom_dx;      // last I/Q geometry (ScEdanStatusText)
+	const LccParams& p = m_aci.lcc;
+	const double gdz = m_lcc_geom_dz, gdx = m_lcc_geom_dx;      // last I/Q geometry (ScAciStatusText)
 	char b[900];
 	std::string bw = "\"unavailable\"";
 	if (gdz > 0 && gdx > 0)
 	{
-		sprintf_s(b, "[%d, %d]", EdanChain::LccBoxWidth(p.windowMm, gdz), EdanChain::LccBoxWidth(p.windowMm, gdx));
+		sprintf_s(b, "[%d, %d]", AciChain::LccBoxWidth(p.windowMm, gdz), AciChain::LccBoxWidth(p.windowMm, gdx));
 		bw = b;
 	}
 	char kn[32]; if (p.kneeDb >= LCC_KNEE_OFF) strcpy_s(kn, "\"off\""); else sprintf_s(kn, "%g", p.kneeDb);
@@ -14246,7 +14265,7 @@ std::string CsampleDlg::ScLccJson()
 		"\"window_mm\": %g, \"iq_bias_fix\": %d, \"box_widths\": %s, "
 		"\"box_widths_note\": \"[wz, wx] for the last I/Q geometry (dz %.5f mm, dx %.4f mm)\", "
 		"\"consts\": {\"k_min\": %g, \"k_max\": %g, \"detail_min\": %g, \"detail_max\": %g, \"detail_step\": %g, \"knee_min\": %g, \"knee_max\": %g, \"knee_step\": %g, \"window_min\": %g, \"window_max\": %g, \"window_step\": %g}}",
-		p.on ? "true" : "false", p.detailDr, p.k, m_edan.dr, kn, km.c_str(), p.windowMm, p.iqBias ? 1 : 0, bw.c_str(), gdz, gdx,
+		p.on ? "true" : "false", p.detailDr, p.k, m_aci.dr, kn, km.c_str(), p.windowMm, p.iqBias ? 1 : 0, bw.c_str(), gdz, gdx,
 		p.c.kMin, p.c.kMax, p.c.detailMin, p.c.detailMax, p.c.detailStep, p.c.kneeMin, p.c.kneeMax, p.c.kneeStep, p.c.windowMin, p.c.windowMax, p.c.windowStep);
 	// 15.12d A3: line density and Detail DR per density
 	std::string s = b;
@@ -14259,135 +14278,135 @@ std::string CsampleDlg::ScLccJson()
 	return s;
 }
 
-// ---------- 15.12b: frame averaging in the Edan chain (ini [edan_fa]), tint and dark interface (ini [display]) ----------
-std::wstring CsampleDlg::ScEdanFaLoadIni(const wchar_t* why)
+// ---------- 15.12b: frame averaging in the ACI chain (ini [aci_fa]), tint and dark interface (ini [display]) ----------
+std::wstring CsampleDlg::ScAciFaLoadIni(const wchar_t* why)
 {
 	const wchar_t* f = m_sc_ini.c_str();
-	const EdanFaParams old = m_edan_fa;
+	const AciFaParams old = m_aci_fa;
 	std::wstring res;
 	wchar_t b[64] = L"";
-	GetPrivateProfileStringW(L"edan_fa", L"mode", L"off", b, 64, f);
-	int m = EdanFaModeFromName(b);
-	if (m < 0) { res = std::wstring(L"ERROR in ini [edan_fa]: mode=") + b + L" (off | trad1 | trad2 | trad3 | adaptive) - off used"; m = EDAN_FA_OFF; }
-	m_edan_fa.mode = m;
+	GetPrivateProfileStringW(L"aci_fa", L"mode", L"off", b, 64, f);
+	int m = AciFaModeFromName(b);
+	if (m < 0) { res = std::wstring(L"ERROR in ini [aci_fa]: mode=") + b + L" (off | trad1 | trad2 | trad3 | adaptive) - off used"; m = ACI_FA_OFF; }
+	m_aci_fa.mode = m;
 	const wchar_t* tk[3] = { L"tau_trad1_ms", L"tau_trad2_ms", L"tau_trad3_ms" };
 	const double td[3] = { 16, 27, 50 };
 	for (int i = 0; i < 3; i++)
 	{
-		GetPrivateProfileStringW(L"edan_fa", tk[i], L"", b, 64, f);
+		GetPrivateProfileStringW(L"aci_fa", tk[i], L"", b, 64, f);
 		const double v = b[0] ? _wtof(b) : td[i];
-		if (!(v >= 1 && v <= 2000)) { res += std::wstring(res.empty() ? L"" : L"; ") + L"ERROR in ini [edan_fa]: " + tk[i] + L" must be 1..2000 ms - " + std::to_wstring((int)td[i]) + L" used"; m_edan_fa.tauMs[i] = td[i]; }
-		else m_edan_fa.tauMs[i] = v;
+		if (!(v >= 1 && v <= 2000)) { res += std::wstring(res.empty() ? L"" : L"; ") + L"ERROR in ini [aci_fa]: " + tk[i] + L" must be 1..2000 ms - " + std::to_wstring((int)td[i]) + L" used"; m_aci_fa.tauMs[i] = td[i]; }
+		else m_aci_fa.tauMs[i] = v;
 	}
-	// 15.12c: position in the chain and own parameters of Adaptive (ini [fa] is not read for the Edan chain)
-	GetPrivateProfileStringW(L"edan_fa", L"order", L"before_lcc", b, 64, f);
-	int o = EdanFaOrderFromName(b);
-	if (o < 0) { res += std::wstring(res.empty() ? L"" : L"; ") + L"ERROR in ini [edan_fa]: order=" + b + L" (before_lcc | after_gray) - before_lcc used"; o = EDAN_FA_BEFORE_LCC; }
-	m_edan_fa.order = o;
+	// 15.12c: position in the chain and own parameters of Adaptive (ini [fa] is not read for the ACI chain)
+	GetPrivateProfileStringW(L"aci_fa", L"order", L"before_lcc", b, 64, f);
+	int o = AciFaOrderFromName(b);
+	if (o < 0) { res += std::wstring(res.empty() ? L"" : L"; ") + L"ERROR in ini [aci_fa]: order=" + b + L" (before_lcc | after_gray) - before_lcc used"; o = ACI_FA_BEFORE_LCC; }
+	m_aci_fa.order = o;
 	struct AdKey { const wchar_t* k; double def, lo, hi; double* dst; const wchar_t* unit; };
-	const AdKey ak[3] = { { L"tau_adaptive_s", 0.20, 0.05, 1.5, &m_edan_fa.tauAdS, L"s" },
-	                      { L"thr_adaptive_db", 2.34, 0.5, 15.0, &m_edan_fa.thrAdDb, L"dB" },
-	                      { L"win_adaptive_mm", 1.00, 0.5, 3.0, &m_edan_fa.winAdMm, L"mm" } };
+	const AdKey ak[3] = { { L"tau_adaptive_s", 0.20, 0.05, 1.5, &m_aci_fa.tauAdS, L"s" },
+	                      { L"thr_adaptive_db", 2.34, 0.5, 15.0, &m_aci_fa.thrAdDb, L"dB" },
+	                      { L"win_adaptive_mm", 1.00, 0.5, 3.0, &m_aci_fa.winAdMm, L"mm" } };
 	for (const AdKey& a : ak)
 	{
-		GetPrivateProfileStringW(L"edan_fa", a.k, L"", b, 64, f);
+		GetPrivateProfileStringW(L"aci_fa", a.k, L"", b, 64, f);
 		const double v = b[0] ? _wtof(b) : a.def;
 		if (!(v >= a.lo && v <= a.hi))
 		{
-			wchar_t e[200]; swprintf_s(e, L"ERROR in ini [edan_fa]: %s must be %g..%g %s - %g used", a.k, a.lo, a.hi, a.unit, a.def);
+			wchar_t e[200]; swprintf_s(e, L"ERROR in ini [aci_fa]: %s must be %g..%g %s - %g used", a.k, a.lo, a.hi, a.unit, a.def);
 			res += std::wstring(res.empty() ? L"" : L"; ") + e; *a.dst = a.def;
 		}
 		else *a.dst = v;
 	}
-	if (res.empty() && m_edan_fa != old && wcscmp(why, L"startup") != 0) res = ScEdanFaParamStr();
-	ScLog(L"[EDAN] [%s] ini [edan_fa]: %s%s%s", why, ScEdanFaParamStr().c_str(), res.empty() ? L"" : L"; ", res.c_str());
+	if (res.empty() && m_aci_fa != old && wcscmp(why, L"startup") != 0) res = ScAciFaParamStr();
+	ScLog(L"[ACI] [%s] ini [aci_fa]: %s%s%s", why, ScAciFaParamStr().c_str(), res.empty() ? L"" : L"; ", res.c_str());
 	return res;
 }
 
-std::wstring CsampleDlg::ScEdanFaParamStr()
+std::wstring CsampleDlg::ScAciFaParamStr()
 {
-	const EdanFaParams& p = m_edan_fa;
+	const AciFaParams& p = m_aci_fa;
 	wchar_t c[300];
 	swprintf_s(c, L"mode %s, order %s, tau trad1/2/3 %g / %g / %g ms, adaptive tau %.2f s, threshold %.2f dB, window %.2f mm",
-		EdanFaModeName(p.mode), EdanFaOrderName(p.order), p.tauMs[0], p.tauMs[1], p.tauMs[2], p.tauAdS, p.thrAdDb, p.winAdMm);
+		AciFaModeName(p.mode), AciFaOrderName(p.order), p.tauMs[0], p.tauMs[1], p.tauMs[2], p.tauAdS, p.thrAdDb, p.winAdMm);
 	return c;
 }
 
-void CsampleDlg::ScEdanFaSaveIni()
+void CsampleDlg::ScAciFaSaveIni()
 {
 	const wchar_t* f = m_sc_ini.c_str();
-	ScIni::Put(L"edan_fa", L"mode", EdanFaModeName(m_edan_fa.mode));
+	ScIni::Put(L"aci_fa", L"mode", AciFaModeName(m_aci_fa.mode));
 	const wchar_t* tk[3] = { L"tau_trad1_ms", L"tau_trad2_ms", L"tau_trad3_ms" };
-	for (int i = 0; i < 3; i++) { wchar_t b[32]; swprintf_s(b, L"%g", m_edan_fa.tauMs[i]); ScIni::Put(L"edan_fa", tk[i], b); }
-	ScIni::Put(L"edan_fa", L"order", EdanFaOrderName(m_edan_fa.order));
+	for (int i = 0; i < 3; i++) { wchar_t b[32]; swprintf_s(b, L"%g", m_aci_fa.tauMs[i]); ScIni::Put(L"aci_fa", tk[i], b); }
+	ScIni::Put(L"aci_fa", L"order", AciFaOrderName(m_aci_fa.order));
 	wchar_t b[32];
-	swprintf_s(b, L"%g", m_edan_fa.tauAdS); ScIni::Put(L"edan_fa", L"tau_adaptive_s", b);
-	swprintf_s(b, L"%g", m_edan_fa.thrAdDb); ScIni::Put(L"edan_fa", L"thr_adaptive_db", b);
-	swprintf_s(b, L"%g", m_edan_fa.winAdMm); ScIni::Put(L"edan_fa", L"win_adaptive_mm", b);
+	swprintf_s(b, L"%g", m_aci_fa.tauAdS); ScIni::Put(L"aci_fa", L"tau_adaptive_s", b);
+	swprintf_s(b, L"%g", m_aci_fa.thrAdDb); ScIni::Put(L"aci_fa", L"thr_adaptive_db", b);
+	swprintf_s(b, L"%g", m_aci_fa.winAdMm); ScIni::Put(L"aci_fa", L"win_adaptive_mm", b);
 }
 
-std::wstring CsampleDlg::ScEdanFaStr()
+std::wstring CsampleDlg::ScAciFaStr()
 {
-	const EdanFaParams& p = m_edan_fa;
+	const AciFaParams& p = m_aci_fa;
 	wchar_t b[260];
-	if (p.mode >= EDAN_FA_TRAD1 && p.mode <= EDAN_FA_TRAD3) swprintf_s(b, L"Frame averaging: %s, %s (tau %g ms)", EdanFaModeTitle(p.mode), EdanFaOrderTitle(p.order), p.tauMs[p.mode - EDAN_FA_TRAD1]);
-	else if (p.mode == EDAN_FA_ADAPTIVE)
+	if (p.mode >= ACI_FA_TRAD1 && p.mode <= ACI_FA_TRAD3) swprintf_s(b, L"Frame averaging: %s, %s (tau %g ms)", AciFaModeTitle(p.mode), AciFaOrderTitle(p.order), p.tauMs[p.mode - ACI_FA_TRAD1]);
+	else if (p.mode == ACI_FA_ADAPTIVE)
 	{
-		if (p.order == EDAN_FA_BEFORE_LCC) swprintf_s(b, L"Frame averaging: Adaptive, Before LCC (tau %.2f s, threshold %.2f dB, window %.2f mm)", p.tauAdS, p.thrAdDb, p.winAdMm);
-		else swprintf_s(b, L"Frame averaging: Adaptive, After gray (tau %.2f s, threshold %.2f dB = %.1f levels at DR %g, window %.2f mm)", p.tauAdS, p.thrAdDb, p.thrAdDb * 256.0 / m_edan.dr, m_edan.dr, p.winAdMm);
+		if (p.order == ACI_FA_BEFORE_LCC) swprintf_s(b, L"Frame averaging: Adaptive, Before LCC (tau %.2f s, threshold %.2f dB, window %.2f mm)", p.tauAdS, p.thrAdDb, p.winAdMm);
+		else swprintf_s(b, L"Frame averaging: Adaptive, After gray (tau %.2f s, threshold %.2f dB = %.1f levels at DR %g, window %.2f mm)", p.tauAdS, p.thrAdDb, p.thrAdDb * 256.0 / m_aci.dr, m_aci.dr, p.winAdMm);
 	}
-	else swprintf_s(b, L"Frame averaging: Off (position %s)", EdanFaOrderTitle(p.order));
+	else swprintf_s(b, L"Frame averaging: Off (position %s)", AciFaOrderTitle(p.order));
 	return b;
 }
 
 // mode -> output thread, tab, ini, header.json block; msg - visible message + banner + beep
-void CsampleDlg::ScEdanFaApply(const wchar_t* why, bool banner)
+void CsampleDlg::ScAciFaApply(const wchar_t* why, bool banner)
 {
-	const bool frozen = m_own.Frozen() && m_edan_on;
-	m_own.SetEdanFa(m_edan_fa);         // the output thread applies it to live frames only (after Run when frozen)
-	m_own.ResetEdanFa();
-	m_edan_page.SetFaMode(m_edan_fa.mode);
-	m_edan_page.SetFaOrder(m_edan_fa.order);
-	ScEdanFaSaveIni();
-	{ std::lock_guard<std::mutex> g(m_edan_meta_lock); m_edan_fa_meta_json = ScEdanFaJson(); }
+	const bool frozen = m_own.Frozen() && m_aci_on;
+	m_own.SetAciFa(m_aci_fa);         // the output thread applies it to live frames only (after Run when frozen)
+	m_own.ResetAciFa();
+	m_aci_page.SetFaMode(m_aci_fa.mode);
+	m_aci_page.SetFaOrder(m_aci_fa.order);
+	ScAciFaSaveIni();
+	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_fa_meta_json = ScAciFaJson(); }
 	if (banner && frozen)
 	{
 		// 15.12c: frozen - the image stays as it is; message + beep
-		std::wstring m = std::wstring(why) + L": FA change applies after Run - " + ScEdanFaStr();
-		ScEdanApply(why, m.c_str());
+		std::wstring m = std::wstring(why) + L": FA change applies after Run - " + ScAciFaStr();
+		ScAciApply(why, m.c_str());
 		return;
 	}
 	if (banner)
 	{
-		std::wstring bt = std::wstring(L"FA: ") + EdanFaModeTitle(m_edan_fa.mode);
+		std::wstring bt = std::wstring(L"FA: ") + AciFaModeTitle(m_aci_fa.mode);
 		m_own.SetBanner(bt, 1000);
 		m_lcc_banner_until = GetTickCount64() + 1100;
-		std::wstring m = std::wstring(why) + L": " + ScEdanFaStr();
-		if (!m_edan_on) m += L" - acts only in the Edan chain (F2), which is off now";
-		ScEdanApply(why, m.c_str());
+		std::wstring m = std::wstring(why) + L": " + ScAciFaStr();
+		if (!m_aci_on) m += L" - acts only in the ACI chain (F2), which is off now";
+		ScAciApply(why, m.c_str());
 	}
 }
 
-std::string CsampleDlg::ScEdanFaJson()
+std::string CsampleDlg::ScAciFaJson()
 {
-	const EdanFaParams& p = m_edan_fa;
-	const std::wstring nw = EdanFaModeName(p.mode); const std::string n(nw.begin(), nw.end());
-	const std::wstring ow = EdanFaOrderName(p.order); const std::string on(ow.begin(), ow.end());
-	const bool bl = p.order == EDAN_FA_BEFORE_LCC;
+	const AciFaParams& p = m_aci_fa;
+	const std::wstring nw = AciFaModeName(p.mode); const std::string n(nw.begin(), nw.end());
+	const std::wstring ow = AciFaOrderName(p.order); const std::string on(ow.begin(), ow.end());
+	const bool bl = p.order == ACI_FA_BEFORE_LCC;
 	const char* grid = bl ? "native" : "raster";
 	const char* where = bl ? "level L = 20*lg(|I+jQ|+0.5), dB, native I+Q grid, before LCC and -P_cal+T" : "float gray of the output raster, after LCC and gray, before 8 bits";
 	char b[1000];
-	if (p.mode >= EDAN_FA_TRAD1 && p.mode <= EDAN_FA_TRAD3)
+	if (p.mode >= ACI_FA_TRAD1 && p.mode <= ACI_FA_TRAD3)
 		sprintf_s(b, "{\"mode\": \"%s\", \"order\": \"%s\", \"grid\": \"%s\", \"tau_ms\": %g, \"rule\": \"y <- y + a*(x - y), a = 1 - exp(-dt/tau), dt = actual interval between I+Q frames; on %s\"}",
-			n.c_str(), on.c_str(), grid, p.tauMs[p.mode - EDAN_FA_TRAD1], where);
-	else if (p.mode == EDAN_FA_ADAPTIVE)
+			n.c_str(), on.c_str(), grid, p.tauMs[p.mode - ACI_FA_TRAD1], where);
+	else if (p.mode == ACI_FA_ADAPTIVE)
 	{
 		if (bl)
 			sprintf_s(b, "{\"mode\": \"adaptive\", \"order\": \"%s\", \"grid\": \"%s\", \"tau_adaptive_s\": %g, \"thr_adaptive_db\": %g, \"win_adaptive_mm\": %g, \"fa_mode\": \"simple\", \"thr_levels\": %g, \"input\": \"x256 = round((L + %g) * %g), 1 level = %g dB\", \"rule\": \"FrameAverager (FrameAvg.cpp) on %s\"}",
 				on.c_str(), grid, p.tauAdS, p.thrAdDb, p.winAdMm, p.thrAdDb * FA_DB_LEVELS, (double)FA_DB_OFFSET, (double)FA_DB_X256, 1.0 / FA_DB_LEVELS, where);
 		else
 			sprintf_s(b, "{\"mode\": \"adaptive\", \"order\": \"%s\", \"grid\": \"%s\", \"tau_adaptive_s\": %g, \"thr_adaptive_db\": %g, \"win_adaptive_mm\": %g, \"fa_mode\": \"simple\", \"thr_levels\": %g, \"dr\": %g, \"rule\": \"FrameAverager (FrameAvg.cpp) on %s, 8.8 input\"}",
-				on.c_str(), grid, p.tauAdS, p.thrAdDb, p.winAdMm, p.thrAdDb * 256.0 / m_edan.dr, m_edan.dr, where);
+				on.c_str(), grid, p.tauAdS, p.thrAdDb, p.winAdMm, p.thrAdDb * 256.0 / m_aci.dr, m_aci.dr, where);
 	}
 	else sprintf_s(b, "{\"mode\": \"off\", \"order\": \"%s\", \"grid\": \"%s\"}", on.c_str(), grid);
 	char v[300];
@@ -14430,9 +14449,9 @@ std::wstring CsampleDlg::ScViewLoadIni()
 	GetPrivateProfileStringW(L"display", L"tint_rgb", L"0.87,0.91,1.00", b, 128, f);
 	double r = 0.87, g = 0.91, bl = 1.0;
 	if (swscanf_s(b, L"%lf,%lf,%lf", &r, &g, &bl) == 3 && r >= 0 && r <= 2 && g >= 0 && g <= 2 && bl >= 0 && bl <= 2) { m_tint_rgb[0] = r; m_tint_rgb[1] = g; m_tint_rgb[2] = bl; }
-	else ScLog(L"[EDAN] ini [display] tint_rgb=%s not understood (3 numbers 0..2) - 0.87,0.91,1.00 used", b);
+	else ScLog(L"[ACI] ini [display] tint_rgb=%s not understood (3 numbers 0..2) - 0.87,0.91,1.00 used", b);
 	m_own.SetTint(m_tint, m_tint_rgb[0], m_tint_rgb[1], m_tint_rgb[2]);
-	if (m_edan_page.GetSafeHwnd()) m_edan_page.SetTint(m_tint);
+	if (m_aci_page.GetSafeHwnd()) m_aci_page.SetTint(m_tint);
 	return res;
 }
 
@@ -14553,10 +14572,10 @@ std::string CsampleDlg::ScDeviceJson()
 			const std::string h = LccSha256(path);
 			return "{\"registry_key\": " + ScJsonStr(keyName) + ", \"file\": " + ScJsonStr(v) + ", \"path\": " + ScJsonStr(path) + ", \"sha256\": " + (h.empty() ? NA : "\"" + h + "\"") + "}";
 		};
-		std::string a = pname.empty() ? "" : one(pname);
-		j += ", \"apodization\": " + (a.empty() ? NA : a);
-		// other variants of the same probe (e.g. "L15-7H40-A5,ver.2"): which one the driver uses is not reported by the SDK
-		std::string alt;
+		// 17.12 (TASK_artus_studio_aci_rename.md, item 7): ALL keys of the probe in one list, none marked as active -
+		// the base key "<probe>" and the variants "<probe>,..." (e.g. "L15-7H40-A5,ver.2"). Which one the driver uses is not
+		// reported by the SDK; it is written by hand in ini [aci] apodization_in_use (16.12 the base key was read as "in use" - wrong).
+		std::string alt = pname.empty() ? "" : one(pname);
 		HKEY h = NULL;
 		if (!pname.empty() && RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\ArtUs\\Parameters\\Probes Data", 0, KEY_READ | KEY_WOW64_64KEY, &h) == ERROR_SUCCESS)
 		{
@@ -14569,7 +14588,9 @@ std::string CsampleDlg::ScDeviceJson()
 			}
 			RegCloseKey(h);
 		}
-		j += ", \"apodization_other_keys\": [" + alt + "]";
+		j += ", \"apodization_keys\": [" + alt + "], \"apodization_keys_note\": \"all registry keys found for this probe (Probes Data\\\\<probe> and <probe>,...); none is marked as active: the SDK does not report which one the driver uses\"";
+		j += ", \"apodization_in_use\": " + (m_aci_apod_in_use.empty() ? std::string("\"unknown\"") : ScJsonStr(m_aci_apod_in_use))
+			+ ", \"apodization_in_use_note\": \"set by hand in ini [aci] apodization_in_use" + (m_aci_apod_in_use.empty() ? " (empty)" : "") + "\"";
 	}
 	SYSTEMTIME st; GetLocalTime(&st);
 	char ts[48]; sprintf_s(ts, "%04d-%02d-%02dT%02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
@@ -14579,11 +14600,11 @@ std::string CsampleDlg::ScDeviceJson()
 
 void CsampleDlg::ScLccToggle(const wchar_t* why)
 {
-	m_edan.lcc.on = !m_edan.lcc.on;
-	const bool on = m_edan.lcc.on;
+	m_aci.lcc.on = !m_aci.lcc.on;
+	const bool on = m_aci.lcc.on;
 	m_own.SetBanner(on ? L"LCC ON" : L"LCC OFF", 1000);
 	m_lcc_banner_until = GetTickCount64() + 1100;
-	std::wstring m = std::wstring(why) + L": " + ScLccStr(m_edan.lcc);
-	if (!m_edan_on) m += L" - takes effect only in the Edan chain (F2), which is off now";
-	ScEdanApply(why, m.c_str());
+	std::wstring m = std::wstring(why) + L": " + ScLccStr(m_aci.lcc);
+	if (!m_aci_on) m += L" - takes effect only in the ACI chain (F2), which is off now";
+	ScAciApply(why, m.c_str());
 }

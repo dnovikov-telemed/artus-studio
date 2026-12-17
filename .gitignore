@@ -46,6 +46,16 @@
 !/edan_chain/**/*.u8
 !/edan_chain/**/*.csv
 !/edan_chain/**/*.md
+!/edan_chain/README_moved.txt
+# --- aci_chain (17.12.2026, copy of edan_chain after the ACI rename): same rules ---
+!/aci_chain/
+/aci_chain/**
+!/aci_chain/**/
+!/aci_chain/**/*.py
+!/aci_chain/**/*.json
+!/aci_chain/**/*.u8
+!/aci_chain/**/*.csv
+!/aci_chain/**/*.md
 __pycache__/
 
 # --- calib: CSV only ---
@@ -82,3 +92,4 @@ __pycache__/
 
 # --- files larger than 5 MB (checked 16.12.2026) ---
 /rfdc_src/build_edan.log
+/rfdc_src/build_aci.log

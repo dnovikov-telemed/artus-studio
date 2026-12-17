@@ -38,8 +38,9 @@
 #include "ScDisplay.h"      // C:\rx 25.11: вывод ScInterp в главном окне
 #include "ScRecorder.h"     // C:\rx 25.11: длинная запись входа (ArtUs Studio, шаг 1)
 #include "ScFaPage.h"       // C:\rx 25.11: вкладка «Frame Averaging» (ArtUs Studio, шаг 2)
-#include "ScEdanPage.h"     // C:\rx 11.12: вкладка «Edan» (Edan-цепочка)
+#include "ScAciPage.h"     // C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
 #include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
+#include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
 
 #include <iostream>
 #include <fstream>
@@ -414,14 +415,14 @@ private:
 	std::vector<std::wstring> m_plan_skip;	// файлы inbox, которые не удалось перенести (не брать снова)
 	int m_plan_beams0 = 0, m_plan_points0 = 0;	// лучей/точек до смены плотности/глубины (п.2.3 TASK_rfdc_own_display.md)
 
-	// C:\rx 25.11 (TASK_rfdc_own_display.md): наш вывод в главном окне + замер производительности
+	// C:\rx 25.11 (TASK_rfdc_own_display.md): вывод ScInterp в главном окне + замер производительности
 	ScOwnDisplay m_own;
 	bool m_own_on = false;			// [display] own / F4
 	bool m_own_tiny = false;		// [display] native=tiny: микшер Usgfw2 выводит в маленький прямоугольник
 	CRect m_tiny_rc;				// где маленькая картинка Usgfw2 (клиентские координаты)
-	void ScOwnApply(const wchar_t* why);		// включить/выключить наш вывод, прямоугольник микшера, карта
+	void ScOwnApply(const wchar_t* why);		// включить/выключить вывод ScInterp, прямоугольник микшера, карта
 	void ScOwnBuildMap(const wchar_t* why);		// карта img_w x img_h «по габариту»
-	void ScOwnSyncKernel();						// ядро нашего вывода = текущее (F6 — билинейное, иначе ядро F7)
+	void ScOwnSyncKernel();						// ядро вывода ScInterp = текущее (F6 — билинейное, иначе ядро F7)
 	void ScApplyMixerRect(const wchar_t* why);	// SetOutputRect: full (img) или tiny
 	std::wstring ScOwnKernelId();
 	std::wstring m_own_map_note;
@@ -473,48 +474,50 @@ private:
 	double m_fa_ms_avg = 0, m_fa_ms_max = 0, m_fa_log_sum = 0, m_fa_log_max = 0; long long m_fa_log_cnt = 0;
 	afx_msg LRESULT OnScFa(WPARAM, LPARAM);
 
-	// Edan-цепочка (11.12, TASK_artus_studio_edan_chain.md): тракт «как Edan» по Hilbert I+Q -> вывод ScInterp
-	CScEdanPage m_edan_page;
-	EdanParams m_edan;
-	bool m_edan_on = false;					// включена (F2 / галка / ini [edan] enabled)
-	std::wstring m_edan_dir;				// папка профилей ([edan] dir, по умолчанию C:\rx\edan_chain)
-	std::wstring m_edan_target_file;		// [edan] target
-	std::wstring m_edan_calib_file;			// выбранный калибровочный профиль (полный путь); пусто — нет
-	std::wstring m_edan_calib_note;			// «точный» / «ближайший …» / причина
-	std::wstring m_edan_calib_key;			// датчик|частота|мощность|фокус, для которого выбран профиль
-	bool m_edan_profiles_ok = false;
-	ULONGLONG m_edan_tick_t = 0, m_edan_log_t = 0, m_edan_calib_t0 = 0;
-	double m_edan_log_sum = 0, m_edan_log_max = 0; long long m_edan_log_cnt = 0;
-	std::mutex m_edan_meta_lock;			// m_edan_meta_json: читается в потоке RF (StopRfWrite)
-	std::string m_edan_meta_json;
-	struct EdanAcq { std::wstring probe; double freqMHz = 0; long power = 0; long focus = 0; long depth = 0; };
-	EdanAcq ScEdanAcq();					// текущие датчик, частота, мощность, фокус, глубина (только чтение)
-	EdanAcq m_edan_calib_acq;				// на начало калибровки (имя файла и заголовок)
-	static std::wstring ScEdanProbeFile(const std::wstring& probe);	// имя датчика для имени файла
-	static std::wstring ScEdanFreqStr(double mhz);
-	std::wstring ScEdanLoadIni(const wchar_t* why);	// п.7: константы тоже; возвращает изменения констант (для сообщения F9)
-	std::wstring ScEdanTgcStr(const EdanParams& p, const wchar_t* sep);
-	std::wstring ScEdanConstsStr();
-	bool m_edan_consts_loaded = false;
-	void ScEdanSaveIni();
-	bool ScEdanSelectCalib(const wchar_t* why, bool force);	// выбрать P_cal по датчику/частоте/мощности/фокусу; true — профиль сменился
-	void ScEdanApplyStatsLog(const wchar_t* why);	// 15.12d: time of ScEdanApply + ini writing statistics -> log
-	void ScEdanApply(const wchar_t* why, const wchar_t* msg, bool error = false, bool beep = true);	// -> вывод ScInterp, вкладка, ini, meta; msg — видимое сообщение + сигнал
-	void ScEdanSetOn(bool on, const wchar_t* why);
+	// ACI-цепочка (11.12, ACI chain task of 11.12): тракт «как reference» по Hilbert I+Q -> вывод ScInterp
+	CScAciPage m_aci_page;
+	AciParams m_aci;
+	bool m_aci_on = false;					// включена (F2 / галка / ini [aci] enabled)
+	std::wstring m_aci_dir;				// папка профилей ([aci] dir, по умолчанию C:\rx\aci_chain)
+	std::wstring m_aci_target_file;		// [aci] target
+	std::wstring m_aci_apod_in_use;		// 17.12: [aci] apodization_in_use (set by hand; empty -> "unknown")
+	std::wstring m_aci_calib_file;			// выбранный калибровочный профиль (полный путь); пусто — нет
+	std::wstring m_aci_calib_note;			// «точный» / «ближайший …» / причина
+	std::wstring m_aci_calib_key;			// датчик|частота|мощность|фокус, для которого выбран профиль
+	bool m_aci_profiles_ok = false;
+	ULONGLONG m_aci_tick_t = 0, m_aci_log_t = 0, m_aci_calib_t0 = 0;
+	double m_aci_log_sum = 0, m_aci_log_max = 0; long long m_aci_log_cnt = 0;
+	std::mutex m_aci_meta_lock;			// m_aci_meta_json: читается в потоке RF (StopRfWrite)
+	std::string m_aci_meta_json;
+	struct AciAcq { std::wstring probe; double freqMHz = 0; long power = 0; long focus = 0; long depth = 0; };
+	AciAcq ScAciAcq();					// текущие датчик, частота, мощность, фокус, глубина (только чтение)
+	AciAcq m_aci_calib_acq;				// на начало калибровки (имя файла и заголовок)
+	static std::wstring ScAciProbeFile(const std::wstring& probe);	// имя датчика для имени файла
+	static std::wstring ScAciFreqStr(double mhz);
+	std::wstring ScAciLoadIni(const wchar_t* why);	// п.7: константы тоже; возвращает изменения констант (для сообщения F9)
+	std::wstring ScAciTgcStr(const AciParams& p, const wchar_t* sep);
+	std::wstring ScAciConstsStr();
+	bool m_aci_consts_loaded = false;
+	void ScAciSaveIni();
+	bool ScAciSelectCalib(const wchar_t* why, bool force);	// выбрать P_cal по датчику/частоте/мощности/фокусу; true — профиль сменился
+	void ScAciApplyStatsLog(const wchar_t* why);	// 15.12d: time of ScAciApply + ini writing statistics -> log
+	void ScAciApply(const wchar_t* why, const wchar_t* msg, bool error = false, bool beep = true);	// -> вывод ScInterp, вкладка, ini, meta; msg — видимое сообщение + сигнал
+	void ScAciSetOn(bool on, const wchar_t* why);
 	// 16.12 (rfwin_ui3, item 1): RF window = full frame while the ACI chain (F2) is on
 	bool ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth);	// false: no IUsgWindowRF
 	void ScRfWinEnsure(const wchar_t* why);					// set the full window if it differs (message + beep + log)
-	std::wstring ScRfWinStatus(const EdanStatus& s);		// Edan tab status: window, I+Q frame size, warning
+	std::wstring ScRfWinStatus(const AciStatus& s);		// ACI tab status: window, I+Q frame size, warning
 	ScRfWin m_rfwin_refused;								// target the SDK did not accept (not retried until the target changes)
 	bool m_rfwin_first = true;
 	bool m_clip_checked = false; ULONGLONG m_clip_check_t = GetTickCount64() + 3000;	// 16.12 item 4: clipped texts -> log once, 3 s after start
+	std::wstring m_ini_migrate_note; bool m_ini_migrate_shown = false;	// 17.12: old ini names renamed at start / F9 (ScAciCompat.h) - title + beep once
 	bool m_test_no_device = false, m_test_no_device_shown = false;	// 16.12: ini [test] no_device=1 (interface snapshots, Usgfw2 not opened)								// first check after start: the window restored from the program ini
-	void ScEdanCalibStart();
-	void ScEdanTick();						// раз в 200 мс: смена датчика/частоты/фокуса -> профиль; состояние на вкладке (0,5 с); [EDAN] в лог (2 с)
-	std::string ScEdanJson();				// блок edan для header.json (UTF-8)
-	std::wstring ScEdanStatusText(bool forLog);
-	afx_msg LRESULT OnScEdan(WPARAM, LPARAM);
-	afx_msg LRESULT OnScEdanCalib(WPARAM, LPARAM);
+	void ScAciCalibStart();
+	void ScAciTick();						// раз в 200 мс: смена датчика/частоты/фокуса -> профиль; состояние на вкладке (0,5 с); [ACI] в лог (2 с)
+	std::string ScAciJson();				// блок aci для header.json (UTF-8)
+	std::wstring ScAciStatusText(bool forLog);
+	afx_msg LRESULT OnScAci(WPARAM, LPARAM);
+	afx_msg LRESULT OnScAciCalib(WPARAM, LPARAM);
 	// LCC (15.12, C:\rx\TASK_artus_studio_lcc.md): ini [lcc], F12 A/B, header.json blocks lcc and device
 	std::wstring ScLccLoadIni(const wchar_t* why);	// returns changes ("ERROR ..." if invalid) for the F9 message
 	void ScLccSaveIni();
@@ -530,25 +533,25 @@ private:
 	std::wstring ScLccStr(const LccParams& p);		// "LCC ON (k 0.68, knee 12 dB, window 1.5 mm, box 67x13)"
 	std::string ScLccJson();						// block lcc for header.json (UTF-8)
 	std::string ScDeviceJson();						// block device for header.json (main thread only: SDK calls)
-	std::string m_device_meta_json;					// under m_edan_meta_lock (read in StopRfWrite)
-	std::string m_lcc_meta_json;					// under m_edan_meta_lock
+	std::string m_device_meta_json;					// under m_aci_meta_lock (read in StopRfWrite)
+	std::string m_lcc_meta_json;					// under m_aci_meta_lock
 	ULONGLONG m_lcc_banner_until = 0;				// repaint the image when the F12 banner expires
 	ULONGLONG m_device_json_t = 0;
 	double m_lcc_geom_dz = 0, m_lcc_geom_dx = 0;	// last I/Q geometry (for box widths in header.json)
 	void ScLccToggle(const wchar_t* why);			// F12: LCC on/off + banner on the image + beep
-	// 15.12b (C:\rx\TASK_artus_studio_fa_lcc2_ui.md): frame averaging in the Edan chain, Freeze recompute, tint, dark interface
-	EdanFaParams m_edan_fa;
-	std::wstring ScEdanFaLoadIni(const wchar_t* why);	// ini [edan_fa]; returns changes / "ERROR ..."
-	void ScEdanFaSaveIni();
-	std::wstring ScEdanFaStr();
-	std::wstring ScEdanFaParamStr();					// 15.12c: all [edan_fa] values in one line (log, F9)
-	void ScEdanFaApply(const wchar_t* why, bool banner);	// banner: large mode name on the image + message + beep
-	std::string ScEdanFaJson();						// block edan_fa for header.json (with "view": tint, dark_ui)
-	std::string m_edan_fa_meta_json;				// under m_edan_meta_lock
+	// 15.12b (C:\rx\TASK_artus_studio_fa_lcc2_ui.md): frame averaging in the ACI chain, Freeze recompute, tint, dark interface
+	AciFaParams m_aci_fa;
+	std::wstring ScAciFaLoadIni(const wchar_t* why);	// ini [aci_fa]; returns changes / "ERROR ..."
+	void ScAciFaSaveIni();
+	std::wstring ScAciFaStr();
+	std::wstring ScAciFaParamStr();					// 15.12c: all [aci_fa] values in one line (log, F9)
+	void ScAciFaApply(const wchar_t* why, bool banner);	// banner: large mode name on the image + message + beep
+	std::string ScAciFaJson();						// block aci_fa for header.json (with "view": tint, dark_ui)
+	std::string m_aci_fa_meta_json;				// under m_aci_meta_lock
 	std::wstring ScViewLoadIni();	// 15.12d: returns palette changes / errors for the F9 message							// ini [display] dark_ui, tint_enabled, tint_rgb
 	bool m_dark_ui = true, m_dark_applied = false, m_tint = false;
 	double m_tint_rgb[3] = { 0.87, 0.91, 1.00 };
-	std::wstring m_edan_fa_key;						// probe|frequency|power|focus|depth|density: change -> averaging anew
+	std::wstring m_aci_fa_key;						// probe|frequency|power|focus|depth|density: change -> averaging anew
 
 public:
 	IUsgDataView* data_view;						// data view from probe

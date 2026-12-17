@@ -1,6 +1,6 @@
 // fa_rate.cpp - check of frame averaging at the acquisition rate (15.12d, C:\rx\TASK_artus_studio_ini_fa_rate_ui.md, A2).
 // The same code as ArtUs Studio: ScOwnDisplay::OnIqFrame (here: the "RF" thread of this program, real time stamps)
-// -> FA thread (EdanChain::LevelL + EdanFa::ProcessL) -> output thread (LCC -> x -> gray -> map -> hidden window).
+// -> FA thread (AciChain::LevelL + AciFa::ProcessL) -> output thread (LCC -> x -> gray -> map -> hidden window).
 // 1) Rate: grids 2075 x 64 (Low: every 6th beam of the 10.12 recording, 0.6 mm) and 2075 x 384 (recording), 150 and 33 frames/s,
 //    modes trad1..3 / adaptive (before_lcc, LCC on): FA frames / I/Q given, FA dropped, FA time per frame (level, FA), displayed.
 // 2) Traditional 1-3, 150 frames/s, step 40 -> 60 dB (synthetic I = const): tau by fit of the averaged L against the real time stamps
@@ -11,7 +11,7 @@
 #include "stdafx.h"
 #include <initguid.h>
 #include "ScDisplay.h"
-#include "EdanChain.h"
+#include "AciChain.h"
 #include "..\fa_order\recio.h"
 #include <cstdio>
 #include <cmath>
@@ -37,9 +37,9 @@ static void Out(const char* fmt, ...)
 
 struct Grid { const char* name; int L, R, pitch; double dz, dx; std::vector<std::vector<int16_t>> fr; };
 
-static EdanIqGeom Geom(const Grid& gr)
+static AciIqGeom Geom(const Grid& gr)
 {
-	EdanIqGeom g; g.beams = gr.R; g.samples = gr.L; g.pitchBytes = gr.pitch * 2; g.dzMm = gr.dz; g.dxMm = gr.dx;
+	AciIqGeom g; g.beams = gr.R; g.samples = gr.L; g.pitchBytes = gr.pitch * 2; g.dzMm = gr.dz; g.dxMm = gr.dx;
 	g.x0Mm = -19.2; g.xStepMm = gr.dx; g.z0Mm = 0;
 	return g;
 }
@@ -58,12 +58,12 @@ static void ShiftX(const std::vector<int16_t>& src, int pitch, int L, int R, int
 struct RunRes { long long given = 0, queued = 0, faFrames = 0, dropped = 0, displayed = 0; double faAvg = 0, faMax = 0, levAvg = 0, levMax = 0, fpsReal = 0, dtMean = 0; };
 
 // feed frames at fps through OnIqFrame (sleep_until on a 1 ms timer)
-static RunRes Run(ScOwnDisplay& d, const std::vector<const std::vector<int16_t>*>& frames, const EdanIqGeom& g, double fps)
+static RunRes Run(ScOwnDisplay& d, const std::vector<const std::vector<int16_t>*>& frames, const AciIqGeom& g, double fps)
 {
 	RunRes r;
-	d.ResetEdanFa();
+	d.ResetAciFa();
 	std::this_thread::sleep_for(std::chrono::milliseconds(150));
-	EdanStatus s0 = d.GetEdanStatus(0);
+	AciStatus s0 = d.GetAciStatus(0);
 	auto t0 = std::chrono::steady_clock::now();
 	const long long stepUs = (long long)std::llround(1e6 / fps);
 	for (size_t k = 0; k < frames.size(); k++)
@@ -73,7 +73,7 @@ static RunRes Run(ScOwnDisplay& d, const std::vector<const std::vector<int16_t>*
 	}
 	const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	std::this_thread::sleep_for(std::chrono::milliseconds(400));
-	EdanStatus s1 = d.GetEdanStatus(0);
+	AciStatus s1 = d.GetAciStatus(0);
 	r.given = (long long)frames.size();
 	r.queued = s1.faQueued - s0.faQueued; r.faFrames = s1.faThFrames - s0.faThFrames; r.dropped = s1.faDropped - s0.faDropped;
 	r.displayed = s1.displayed - s0.displayed;
@@ -103,13 +103,13 @@ int wmain(int argc, wchar_t** argv)
 	}
 	Out("frames: %zu of %s; %zu of %s\n", g384.fr.size(), g384.name, g64.fr.size(), g64.name);
 
-	EdanProfile cal, tgt; std::wstring err;
+	AciProfile cal, tgt; std::wstring err;
 	cal.Load(kRioCal, &err); tgt.Load(kRioTgt, &err);
 	CWnd host;
 	host.CreateEx(0, AfxRegisterWndClass(0), L"fa_rate", WS_POPUP, CRect(0, 0, 1000, 800), NULL, 0);
 	ScOwnDisplay disp;
 	disp.CreateDisplay(&host, CRect(0, 0, 1000, 800));
-	// map as in edanlive (128 lines of 0.3 mm, window 1000 x 800)
+	// map as in acilive (128 lines of 0.3 mm, window 1000 x 800)
 	ScMap nat; nat.width = 1000; nat.height = 800; nat.beams = 128; nat.points = 1040; nat.pitch = 1040;
 	{
 		const double pitchN = 0.3, dzN = 0.0385, Wmm = 128 * pitchN, Hmm = 1039 * dzN;
@@ -122,26 +122,26 @@ int wmain(int argc, wchar_t** argv)
 		nat.BuildKernels();
 	}
 	disp.SetMap(std::make_shared<ScMap>(nat));
-	disp.SetEdanProfiles(cal, tgt);
-	EdanParams p;
+	disp.SetAciProfiles(cal, tgt);
+	AciParams p;
 	p.lcc.on = true; p.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; p.lcc.kneeDb = 13; p.lcc.detailDr = 94; p.lcc.k = p.lcc.c.KFor(p.dr, 94); p.lcc.windowMm = 2.5;
-	disp.SetEdanParams(p);
-	disp.SetEdanThreads(4);
+	disp.SetAciParams(p);
+	disp.SetAciThreads(4);
 	disp.SetMaxFps(60);
 	disp.SetEnabled(true);
-	disp.SetEdan(true);
+	disp.SetAci(true);
 
 	// ---- 1) rate ----
 	Out("\n1) FA at the acquisition rate (order before_lcc, LCC on, 4 threads, output max 60 frames/s)\n");
 	Out("| grid | rate set, fr/s | rate real, fr/s | mode | I/Q given | to FA thread | FA frames | FA / given, %% | FA dropped | displayed | level L ms avg / max | FA ms avg / max | result |\n");
 	Out("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-	const int modes[4] = { EDAN_FA_TRAD1, EDAN_FA_TRAD2, EDAN_FA_TRAD3, EDAN_FA_ADAPTIVE };
+	const int modes[4] = { ACI_FA_TRAD1, ACI_FA_TRAD2, ACI_FA_TRAD3, ACI_FA_ADAPTIVE };
 	for (Grid* gr : { &g64, &g384 })
 		for (double fps : { 150.0, 33.0 })
 			for (int m : modes)
 			{
-				EdanFaParams fap; fap.mode = m; fap.order = EDAN_FA_BEFORE_LCC;
-				disp.SetEdanFa(fap);
+				AciFaParams fap; fap.mode = m; fap.order = ACI_FA_BEFORE_LCC;
+				disp.SetAciFa(fap);
 				const int n = fps > 100 ? 450 : 100;      // 3 s
 				std::vector<const std::vector<int16_t>*> seq;
 				for (int k = 0; k < n; k++) seq.push_back(&gr->fr[k % gr->fr.size()]);
@@ -150,19 +150,19 @@ int wmain(int argc, wchar_t** argv)
 				const bool ok = pct >= 99.0 && r.dropped == 0;
 				const bool must = !(gr == &g384 && fps > 100);      // 384 lines at 150 fr/s does not exist on the device (High: about 33 fr/s): stress only
 				if (!ok && must) g_fails++;
-				Out("| %s | %.0f | %.1f | %S | %lld | %lld | %lld | %.1f | %lld | %lld | %.2f / %.2f | %.2f / %.2f | %s |\n", gr == &g64 ? "2075x64" : "2075x384", fps, r.fpsReal, EdanFaModeName(m),
+				Out("| %s | %.0f | %.1f | %S | %lld | %lld | %lld | %.1f | %lld | %lld | %.2f / %.2f | %.2f / %.2f | %s |\n", gr == &g64 ? "2075x64" : "2075x384", fps, r.fpsReal, AciFaModeName(m),
 					r.given, r.queued, r.faFrames, pct, r.dropped, r.displayed, r.levAvg, r.levMax, r.faAvg, r.faMax, ok ? "OK" : (must ? "FAILED" : "stress only (not a device mode)"));
 			}
 	// after_gray at 150 fr/s for comparison: FA works on displayed frames only
 	{
-		EdanFaParams fap; fap.mode = EDAN_FA_TRAD2; fap.order = EDAN_FA_AFTER_GRAY;
-		disp.SetEdanFa(fap);
+		AciFaParams fap; fap.mode = ACI_FA_TRAD2; fap.order = ACI_FA_AFTER_GRAY;
+		disp.SetAciFa(fap);
 		std::vector<const std::vector<int16_t>*> seq;
 		for (int k = 0; k < 450; k++) seq.push_back(&g64.fr[k % g64.fr.size()]);
-		EdanStatus a0 = disp.GetEdanStatus(0);
+		AciStatus a0 = disp.GetAciStatus(0);
 		const RunRes r = Run(disp, seq, Geom(g64), 150);
-		EdanStatus a1 = disp.GetEdanStatus(0);
-		Out("for comparison, after_gray trad2, 2075x64, %.1f fr/s: I/Q given %lld, FA thread frames %lld (off for after_gray), Edan frames computed (= averaged, display rate) %lld, displayed %lld\n",
+		AciStatus a1 = disp.GetAciStatus(0);
+		Out("for comparison, after_gray trad2, 2075x64, %.1f fr/s: I/Q given %lld, FA thread frames %lld (off for after_gray), ACI frames computed (= averaged, display rate) %lld, displayed %lld\n",
 			r.fpsReal, r.given, r.faFrames, a1.frames - a0.frames, r.displayed);
 	}
 
@@ -173,12 +173,12 @@ int wmain(int argc, wchar_t** argv)
 		auto mk = [&](int16_t a) { std::vector<int16_t> f((size_t)g64.pitch * 64, 0); for (int c = 0; c < 64; c++) for (int l = 0; l < 2075; l++) f[(size_t)c * g64.pitch + 2 + 2 * l] = a; return f; };
 		const std::vector<int16_t> fa = mk(100), fb = mk(1000);
 		const double A = 20 * std::log10(100.0 + 0.5), B = 20 * std::log10(1000.0 + 0.5);
-		for (int m = EDAN_FA_TRAD1; m <= EDAN_FA_TRAD3; m++)
+		for (int m = ACI_FA_TRAD1; m <= ACI_FA_TRAD3; m++)
 		{
-			EdanFaParams fap; fap.mode = m; fap.order = EDAN_FA_BEFORE_LCC;
-			disp.SetEdanFa(fap);
+			AciFaParams fap; fap.mode = m; fap.order = ACI_FA_BEFORE_LCC;
+			disp.SetAciFa(fap);
 			std::mutex tl; std::vector<std::pair<long long, double>> tv;
-			disp.SetFaTap([&](const std::vector<float>&, const std::vector<float>& avg, const EdanIqGeom& g, long long t)
+			disp.SetFaTap([&](const std::vector<float>&, const std::vector<float>& avg, const AciIqGeom& g, long long t)
 			{
 				std::lock_guard<std::mutex> l(tl); tv.push_back({ t, avg[(size_t)1000 * g.beams + 32] });
 			});
@@ -203,18 +203,18 @@ int wmain(int argc, wchar_t** argv)
 					cross = (tv[i - 1].first - tv[s - 1].first) / 1000.0 + dt * (lt - l0) / (l1 - l0);
 				}
 			}
-			const double tauSet = fap.tauMs[m - EDAN_FA_TRAD1], tauFit = sumLn > 0 ? sumDt / sumLn : 0;
+			const double tauSet = fap.tauMs[m - ACI_FA_TRAD1], tauFit = sumLn > 0 ? sumDt / sumLn : 0;
 			const double d1 = 100 * (tauFit - tauSet) / tauSet, d2 = 100 * (cross - tauSet) / tauSet;
 			const bool ok = cnt > 2 && std::fabs(d1) <= 5 && std::fabs(d2) <= 5 && r.dropped == 0;
 			if (!ok) g_fails++;
-			Out("| %S | %g | %d | %.2f | %.2f | %+.2f | %.2f | %+.2f | %s |\n", EdanFaModeName(m), tauSet, cnt, dtN ? dtSum / dtN : 0, tauFit, d1, cross, d2, ok ? "OK" : "FAILED");
+			Out("| %S | %g | %d | %.2f | %.2f | %+.2f | %.2f | %+.2f | %s |\n", AciFaModeName(m), tauSet, cnt, dtN ? dtSum / dtN : 0, tauFit, d1, cross, d2, ok ? "OK" : "FAILED");
 		}
 	}
 
 	// ---- 3) Adaptive: every FA frame -> EFA2 dump for fa_offline --float ----
 	Out("\n3) Adaptive (before_lcc): every frame of the FA thread -> EFA2 dump -> fa_offline --float (see fa_rate_offline.txt)\n");
 	{
-		EdanFaParams fap; fap.mode = EDAN_FA_ADAPTIVE; fap.order = EDAN_FA_BEFORE_LCC;
+		AciFaParams fap; fap.mode = ACI_FA_ADAPTIVE; fap.order = ACI_FA_BEFORE_LCC;
 		const FaParams ap = fap.AdParams(0);
 		struct Case { const char* name; const wchar_t* file; Grid* gr; double fps; int n; };
 		const Case cs[2] = { { "2075x64, 150 fr/s, 300 frames (150 still, then 1 beam = 0.6 mm per 3 frames)", L"adaptive_64_150", &g64, 150, 300 },
@@ -231,12 +231,12 @@ int wmain(int argc, wchar_t** argv)
 			}
 			std::vector<const std::vector<int16_t>*> seq;
 			for (auto& f : own) seq.push_back(&f);
-			disp.SetEdanFa(EdanFaParams());          // off: FA anew
+			disp.SetAciFa(AciFaParams());          // off: FA anew
 			std::this_thread::sleep_for(std::chrono::milliseconds(100));
-			disp.SetEdanFa(fap);
+			disp.SetAciFa(fap);
 			std::mutex tl; std::vector<long long> ts; std::vector<std::vector<float>> ins, outs;
 			ins.reserve(c.n); outs.reserve(c.n);
-			disp.SetFaTap([&](const std::vector<float>& inL, const std::vector<float>& avg, const EdanIqGeom&, long long t)
+			disp.SetFaTap([&](const std::vector<float>& inL, const std::vector<float>& avg, const AciIqGeom&, long long t)
 			{
 				std::lock_guard<std::mutex> l(tl); ts.push_back(t); ins.push_back(inL); outs.push_back(avg);
 			});

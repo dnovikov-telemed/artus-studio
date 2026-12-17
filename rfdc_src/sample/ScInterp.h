@@ -9,9 +9,9 @@
 //
 // Режимы (клавиши в окне программы):
 //   F5 — родной скан-конвертер (ничего не трогаем)
-//   F6 — наша билинейная (должна совпасть с родной до ±1 уровня — это проверка геометрии)
+//   F6 — билинейная ScInterp (должна совпасть с родной до ±1 уровня — это проверка геометрии)
 //   F7 — Ланцош-3 поперёк строк, линейная вдоль строки
-//   F8 — сохранить следующий кадр (input, родной interim, наш interim, геометрию) в папку дампов
+//   F8 — сохранить следующий кадр (input, родной interim, interim ScInterp, геометрию) в папку дампов
 //
 // Ограничения первой версии: только линейный датчик без наклона лучей (номер строки зависит только от x
 // пикселя, глубина — только от y). Геометрия строится в UI-потоке через IUsgImageProperties::PixelsToUnits,
@@ -39,7 +39,7 @@
 #define WM_MESSAGE_SC_SERIES  (WM_APP + 22)   // C:\rx: серия F8: wParam 0 — начата, 1 — записана; lParam = MAKELPARAM(номер, кадров)
 #define WM_MESSAGE_SC_PLAN    (WM_APP + 23)   // C:\rx 25.11: режим плана: wParam 1 — «Выполнить план» (выбор файла), 2 — «Продолжить», 3 — «Остановить план», 4 — сообщение закрыто (OK)
 
-// SC_LANCZOS3 = режим F7 «наше ядро»; какое именно ядро — ScKernel (m_kernel), F7 переключает по кругу (25.11.2026)
+// SC_LANCZOS3 = режим F7 «своё ядро» (ядро F7); какое именно ядро — ScKernel (m_kernel), F7 переключает по кругу (25.11.2026)
 enum ScMode { SC_NATIVE = 0, SC_OWN_BILINEAR = 1, SC_LANCZOS3 = 2 };
 
 // C:\rx: ядро интерполяции поперёк лучей (TASK_scinterp_layout_kernels.md, п.1)
@@ -49,12 +49,12 @@ const wchar_t* ScKernelShort(ScKernel k);         // C:\rx 25.11: ScInterp-BL | 
 const char*    ScKernelId(ScKernel k);            // bilinear | catrom | lanczos2 | lanczos3 (имена файлов и ini)
 ScKernel       ScKernelFromId(const wchar_t* s, ScKernel def);
 
-// C:\rx: снимок одного кадра для окна «Сравнение» (штатный interim и наш из ОДНОГО и того же кадра)
+// C:\rx: снимок одного кадра для окна «Сравнение» (штатный interim и interim ScInterp из ОДНОГО и того же кадра)
 struct ScCompareFrame
 {
 	int w = 0, h = 0, stride = 0;   // stride = размер буфера interim / h
 	std::vector<BYTE> native;       // штатный interim, скопирован в InterimBufferCB ДО перезаписи
-	std::vector<BYTE> ours;         // наш interim (тот же кадр); пуст, если не построен
+	std::vector<BYTE> ours;         // interim ScInterp (тот же кадр); пуст, если не построен
 	ScMode oursMode = SC_OWN_BILINEAR;  // каким интерполятором построен ours
 	ScKernel oursKernel = SC_K_BILINEAR;  // C:\rx: каким ядром
 	ScMode liveMode = SC_NATIVE;        // режим, который в этот момент шёл на экран
@@ -98,8 +98,8 @@ struct ScMap                        // соответствие пиксель i
 	int layoutMode = 0;
 	double scalePxPerMm = 0;                // пикселей на мм (для SDK — по центру кадра)
 	double beamPitchMm = 0, dzMm = 0;       // ArtUs Studio шаг 2: шаг лучей и шаг точек по глубине, мм (для окна FA); 0 — неизвестно
-	std::vector<float> lineXmm;             // Edan-цепочка (11.12): x начала каждой строки input, мм (геометрия SDK); пусто — неизвестно
-	double d0Mm = 0;                        // Edan-цепочка: глубина точки 0, мм ([map] d0_m)
+	std::vector<float> lineXmm;             // ACI-цепочка (11.12): x начала каждой строки input, мм (геометрия SDK); пусто — неизвестно
+	double d0Mm = 0;                        // ACI-цепочка: глубина точки 0, мм ([map] d0_m)
 	bool fillOutside = false;               // fit=1: пиксели вне изображения заливать 0
 	std::wstring layoutNote;                // для строки статуса
 	void BuildKernels();
@@ -124,7 +124,7 @@ struct ScDumpFrame
 
 static const int SC_SERIES_LEN = 20;    // кадров в серии F8 (план может задать другое число: RequestSeries)
 
-// C:\rx 25.11 (TASK_rfdc_own_display.md п.1.3): получатель кадров input для нашего вывода в главном окне.
+// C:\rx 25.11 (TASK_rfdc_own_display.md п.1.3): получатель кадров input для вывода ScInterp в главном окне.
 // Вызывается из InInterimBufferCB (поток SDK): только копия под блокировкой, без расчёта.
 struct ScFrameSink
 {
@@ -132,7 +132,7 @@ struct ScFrameSink
 	virtual void OnInputFrame(const BYTE* in, int n, int beams, int points, int pitch, int bits, long callNo, long long tUs) = 0;
 	// ArtUs Studio шаг 2: выход FA для кадра callNo (для серии F8: _fa.bin) и параметры FA строками key=value; false — нет
 	virtual bool GetFaFrame(long callNo, std::vector<BYTE>& out, std::string& meta) { (void)callNo; (void)out; (void)meta; return false; }
-	virtual bool SinkActive() const = 0;    // true — наш вывод включён (тогда замер Render в колбэке не нужен)
+	virtual bool SinkActive() const = 0;    // true — вывод ScInterp включён (тогда замер Render в колбэке не нужен)
 };
 
 // C:\rx 25.11: итог последней записанной серии (для режима плана, TASK_rfdc_plan_mode.md п.4, 6)
@@ -177,7 +177,7 @@ public:
 	long SizeMismatch() const { return m_sizeMismatch.load(); }   // C:\rx: счётчик «несовпадений размера»
 
 	// C:\rx: окно «Сравнение». Колбэк копирует кадр не чаще 1 раза в 33 мс и только когда сравнение включено.
-	// В режиме F5 правая панель строится нашим интерполятором (последний выбранный F6/F7) во временный буфер,
+	// В режиме F5 правая панель строится интерполятором ScInterp (последний выбранный F6/F7) во временный буфер,
 	// на экран прибора это не идёт.
 	void EnableCompare(bool on) { m_cmpOn = on; }
 	bool GetCompareFrame(ScCompareFrame& out, long lastSeq);   // копия под мьютексом; false — нового снимка нет
@@ -285,4 +285,4 @@ bool ScLogLockBusy();          // сторож (BUGS п.3): занят ли за
 // ini: путь к sc_interp.ini (секция [map]: flip_y, dz_points_per_m, d0_m, override_affine, ux_a, ux_b, vy_a, vy_b).
 std::shared_ptr<ScMap> BuildScMap(IUsgImageProperties* ip, IUsgScanLineProperties2* slp,
                                   const ScFormat& fmt, const std::wstring& iniPath, std::wstring* log, int forceFit = -1);
-// forceFit: -1 — [map] fit из ini; 1 — всегда «по габариту» (наш вывод в главном окне, TASK_rfdc_own_display.md п.1.2)
+// forceFit: -1 — [map] fit из ini; 1 — всегда «по габариту» (вывод ScInterp в главном окне, TASK_rfdc_own_display.md п.1.2)

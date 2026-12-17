@@ -52,5 +52,5 @@ static bool RioLoad(const std::wstring& rec, int L, int R, std::vector<std::vect
 }
 
 static const wchar_t* kRioRec = L"C:\\rx\\recordings\\ELEV1\\ArtUs_20261210\\16.30.17_10-12-2026_focus13_L15-7H40-A5-P0_G12_Hilbert.bin";
-static const wchar_t* kRioCal = L"C:\\rx\\edan_chain\\calib_stdapod_20261211\\calib_L15-7H40-A5_10MHz_P0_F13.csv";
-static const wchar_t* kRioTgt = L"C:\\rx\\edan_chain\\target_edan_L12-5HQ_F8-11.csv";
+static const wchar_t* kRioCal = L"C:\\rx\\aci_chain\\calib_stdapod_20261211\\calib_L15-7H40-A5_10MHz_P0_F13.csv";
+static const wchar_t* kRioTgt = L"C:\\rx\\aci_chain\\target_reference_F8-11.csv";

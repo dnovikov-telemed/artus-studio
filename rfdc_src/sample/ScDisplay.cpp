@@ -56,7 +56,7 @@ void ScOwnDisplay::Shutdown()
 		if (m_faThDone.load()) m_faThread.join();
 		else { ScLog(L"ScInterp output: FA thread did not end in 3 s - detached"); m_faThread.detach(); }
 	}
-	m_calibLeft = 0;                            // Edan-калибровка: сбор кадров прекратить; расчёт (≤ 1 с) дождаться
+	m_calibLeft = 0;                            // ACI-калибровка: сбор кадров прекратить; расчёт (≤ 1 с) дождаться
 	if (m_calibThread.joinable()) m_calibThread.join();
 	if (!m_thread.joinable()) return;
 	// BUGS п.3: не ждать бесконечно — до 3 с, иначе запись в лог и отсоединить поток
@@ -103,8 +103,8 @@ void ScOwnDisplay::OnInputFrame(const BYTE* in, int n, int beams, int points, in
 	bool flags = false;
 	{
 		std::lock_guard<std::mutex> g(m_faLock);
-		// Edan-цепочка: при ней FA не работает (строки Usgfw2 не показываются)
-		const bool canFa = !m_edanOn.load() && m_faParams.on && bits == 8 && beams > 0 && points > 1 && pitch >= points && (long long)n >= (long long)beams * pitch;
+		// ACI-цепочка: при ней FA не работает (строки Usgfw2 не показываются)
+		const bool canFa = !m_aciOn.load() && m_faParams.on && bits == 8 && beams > 0 && points > 1 && pitch >= points && (long long)n >= (long long)beams * pitch;
 		if (canFa)
 		{
 			if (m_recTap && m_recTap->WantsFaSync()) { m_fa.Reset(); m_recTap->SetStartCall(callNo); }   // запись входа: FA с этого кадра заново
@@ -123,7 +123,7 @@ void ScOwnDisplay::OnInputFrame(const BYTE* in, int n, int beams, int points, in
 			m_fa.Reset();                   // при следующем включении — заново с текущего кадра
 			m_faOutCall = -1;
 		}
-		if (m_edanOn.load()) return;        // Edan-цепочка: показывается растр Edan из I/Q, строки Usgfw2 не копируются
+		if (m_aciOn.load()) return;        // ACI-цепочка: показывается растр reference из I/Q, строки Usgfw2 не копируются
 		std::unique_lock<std::mutex> g2(m_inLock, std::try_to_lock);   // BUGS п.3: колбэк не ждёт — поток вывода занят, кадр пропускается для показа (FA уже обновлён)
 		if (!g2.owns_lock()) return;
 		m_in.assign(src, src + n);          // копия (вход или выход FA); ёмкость буфера переиспользуется
@@ -226,15 +226,15 @@ void ScOwnDisplay::ThreadProc()
 	std::vector<BYTE> work, rb;
 	std::vector<DWORD> o32;                    // карта движения (F3) — буфер этого потока
 	PalBmi bmiT = m_bmi;                       // своя копия BITMAPINFO (палитра) — не делится с главным потоком
-	// Edan-цепочка: расчёт в этом потоке (не в колбэке сбора)
+	// ACI-цепочка: расчёт в этом потоке (не в колбэке сбора)
 	long long lastIqSeq = 0;
 	std::vector<BYTE> iqWork;
-	EdanIqGeom iqGeom;
-	EdanChain chain;
+	AciIqGeom iqGeom;
+	AciChain chain;
 	int chainVer = -1;
-	std::vector<uint8_t> edanRM;               // [nz][nx]
-	EdanFa edanFa;                             // 15.12b frame averaging after_gray (state lives in this thread)
-	EdanIqGeom faGeom;                         // geometry of the averaged frames: depth / line density change -> reset at once
+	std::vector<uint8_t> aciRM;               // [nz][nx]
+	AciFa aciFa;                             // 15.12b frame averaging after_gray (state lives in this thread)
+	AciIqGeom faGeom;                         // geometry of the averaged frames: depth / line density change -> reset at once
 	long long cineN = 0;                       // 15.12c: I/Q frames shown while frozen (Cine)
 	bool wasFrozen = false;
 	long long iqT = 0;
@@ -243,33 +243,33 @@ void ScOwnDisplay::ThreadProc()
 	// 15.12d A2: averaged L from the FA thread (before_lcc); the last one taken = stored L for Freeze
 	long long lastAvgSeq = 0;
 	std::vector<float> avgHeld;
-	EdanIqGeom avgGeom; long long avgT = 0; FaPub avgPub;
+	AciIqGeom avgGeom; long long avgT = 0; FaPub avgPub;
 	bool haveAvg = false, lastLiveFromAvg = false;
-	std::shared_ptr<ScMap> edanMap, edanMapNat;
-	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; EdanIqGeom emG;
+	std::shared_ptr<ScMap> aciMap, aciMapNat;
+	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; AciIqGeom emG;
 	std::wstring emNote;
 	while (!m_stop.load())
 	{
 		std::shared_ptr<ScMap> map;
 		int beams, points, pitch, bits;
 		std::vector<BYTE> flags; int flagsP = 0;
-		bool edan = false, redrawOnly = false, takeAvg = false, takeIq = false, faThMode = false;
+		bool aci = false, redrawOnly = false, takeAvg = false, takeIq = false, faThMode = false;
 		{
 			std::unique_lock<std::mutex> lk(m_inLock);
-			// 15.12d A2: FA thread on (Edan, FA mode on, before_lcc): live frames = averaged L from the FA thread;
+			// 15.12d A2: FA thread on (ACI, FA mode on, before_lcc): live frames = averaged L from the FA thread;
 			// I+Q frames are taken only while frozen (Cine). Otherwise as before: every new I+Q frame.
 			auto newIq = [&] { return m_iqSeq != lastIqSeq && (!m_faThOn.load() || m_frozen.load()); };
 			auto newAvg = [&] { return m_faThOn.load() && m_avgSeq.load() != lastAvgSeq; };
 			// 15.12b: frozen (no new I/Q for 0.3 s or SetFrozen) + changed values -> recompute the last frame
-			auto wantRedraw = [&] { return m_edanOn.load() && (haveIq || haveAvg) && m_redraw.load() && (m_frozen.load() || DispNowUs() - m_iqLastUs.load() > 300000); };
-			m_cv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || (m_on.load() && (m_edanOn.load() ? (newAvg() || newIq() || wantRedraw()) : m_seq != lastSeq)); });
+			auto wantRedraw = [&] { return m_aciOn.load() && (haveIq || haveAvg) && m_redraw.load() && (m_frozen.load() || DispNowUs() - m_iqLastUs.load() > 300000); };
+			m_cv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || (m_on.load() && (m_aciOn.load() ? (newAvg() || newIq() || wantRedraw()) : m_seq != lastSeq)); });
 			if (m_stop.load()) break;
-			edan = m_edanOn.load();
+			aci = m_aciOn.load();
 			faThMode = m_faThOn.load();
-			takeAvg = edan && newAvg();
-			takeIq = edan && !takeAvg && newIq();
-			redrawOnly = edan && !takeAvg && !takeIq && wantRedraw();
-			if (!m_on.load() || (edan ? !(takeAvg || takeIq || redrawOnly) : m_seq == lastSeq)) continue;
+			takeAvg = aci && newAvg();
+			takeIq = aci && !takeAvg && newIq();
+			redrawOnly = aci && !takeAvg && !takeIq && wantRedraw();
+			if (!m_on.load() || (aci ? !(takeAvg || takeIq || redrawOnly) : m_seq == lastSeq)) continue;
 			// не чаще max_fps: ждём остаток интервала, затем берём самый свежий кадр
 			auto minDt = microseconds(1000000 / (std::max)(1, m_maxFps.load()));
 			auto now = steady_clock::now();
@@ -280,7 +280,7 @@ void ScOwnDisplay::ThreadProc()
 				continue;
 			}
 			map = m_map;
-			if (edan)
+			if (aci)
 			{
 				m_redraw = false;
 				if (takeAvg) lastAvgSeq = m_avgSeq.load();
@@ -304,9 +304,9 @@ void ScOwnDisplay::ThreadProc()
 		}
 		lastDraw = steady_clock::now();
 		std::wstring why;
-		if (edan)
+		if (aci)
 		{
-			// Edan-цепочка: I/Q -> 8 бит на растре Edan ([nx][nz], луч-major) -> вывод ScInterp с картой растра Edan
+			// ACI-цепочка: I/Q -> 8 бит на растре reference ([nx][nz], луч-major) -> вывод ScInterp с картой растра reference
 			if (takeAvg)
 			{
 				std::lock_guard<std::mutex> a(m_avgLock);
@@ -325,101 +325,101 @@ void ScOwnDisplay::ThreadProc()
 			// (nothing averaged anew); after Cine frames or without FA before_lcc - the last I/Q frame alone
 			const bool fromAvg = redrawOnly && cineN == 0 && lastLiveFromAvg && haveAvg && avgHeld.size() == (size_t)avgGeom.samples * avgGeom.beams;
 			const bool useL = takeAvg || fromAvg;
-			const EdanIqGeom curG = useL ? avgGeom : iqGeom;
-			EdanParams p; int thr; EdanFaParams fap;
+			const AciIqGeom curG = useL ? avgGeom : iqGeom;
+			AciParams p; int thr; AciFaParams fap;
 			{
-				std::lock_guard<std::mutex> g(m_edanLock);
-				p = m_edanP; thr = m_edanThreads; fap = m_edanFaP;
-				if (chainVer != m_edanProfVer) { chain.SetProfiles(m_edanCal, m_edanTgt); chainVer = m_edanProfVer; }
+				std::lock_guard<std::mutex> g(m_aciLock);
+				p = m_aciP; thr = m_aciThreads; fap = m_aciFaP;
+				if (chainVer != m_aciProfVer) { chain.SetProfiles(m_aciCal, m_aciTgt); chainVer = m_aciProfVer; }
 			}
 			chain.SetThreads(thr);
-			EdanInput in;
+			AciInput in;
 			in.L = curG.samples; in.R = curG.beams; in.dzMm = curG.dzMm; in.dxMm = curG.dxMm; in.z0Mm = curG.z0Mm;
 			if (useL) in.Lsrc = avgHeld.data();
 			else { in.I = (const int16_t*)iqWork.data() + 2; in.Q = (const int16_t*)iqWork.data() + 3; in.beamStride = iqGeom.pitchBytes / 2; in.sampleStride = 2; }
 			int nz = 0, nx = 0;
 			bool eok = false;
 			const bool single = redrawOnly || lateFrame;
-			if (!useL && (iqWork.size() < (size_t)iqGeom.pitchBytes * iqGeom.beams || iqGeom.beams < 2)) why = L"Edan: I/Q frame shorter than declared";
-			else if (useL && (avgHeld.size() != (size_t)curG.samples * curG.beams || curG.beams < 2)) why = L"Edan: averaged frame has a wrong size";
+			if (!useL && (iqWork.size() < (size_t)iqGeom.pitchBytes * iqGeom.beams || iqGeom.beams < 2)) why = L"ACI: I/Q frame shorter than declared";
+			else if (useL && (avgHeld.size() != (size_t)curG.samples * curG.beams || curG.beams < 2)) why = L"ACI: averaged frame has a wrong size";
 			else
 			{
 				if (takeAvg)
 				{
 					// 15.12d A2: averaged L from the FA thread -> LCC -> x -> gray (no averaging here)
-					eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, nullptr, avgT);
+					eok = chain.Render(in, p, aciRM, nz, nx, &work, &why, nullptr, avgT);
 					lastLiveFromAvg = true;
 				}
 				else if (!single)
 				{
 					// live I+Q frame without the FA thread: FA after_gray here (mode / order / reset applied only to live frames)
-					if (fap != edanFa.Params()) edanFa.SetParams(fap);
-					if ((!frozen && m_faReset.exchange(false)) || iqGeom != faGeom) { edanFa.Reset(); faGeom = iqGeom; }
-					eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, &edanFa, iqT);
+					if (fap != aciFa.Params()) aciFa.SetParams(fap);
+					if ((!frozen && m_faReset.exchange(false)) || iqGeom != faGeom) { aciFa.Reset(); faGeom = iqGeom; }
+					eok = chain.Render(in, p, aciRM, nz, nx, &work, &why, &aciFa, iqT);
 					lastLiveFromAvg = false;
 				}
-				else eok = chain.Render(in, p, edanRM, nz, nx, &work, &why, nullptr, iqT);
-				std::lock_guard<std::mutex> g(m_edanLock);
-				m_edanSt.single = single && !fromAvg;
-				m_edanSt.fromAvg = fromAvg;
-				m_edanSt.cineFrames = cineN;
-				if (fromAvg) { m_edanSt.avgMode = avgPub.mode; m_edanSt.avgFrames = avgPub.frames; }
-				if (redrawOnly && eok) m_edanSt.recomputed++;
+				else eok = chain.Render(in, p, aciRM, nz, nx, &work, &why, nullptr, iqT);
+				std::lock_guard<std::mutex> g(m_aciLock);
+				m_aciSt.single = single && !fromAvg;
+				m_aciSt.fromAvg = fromAvg;
+				m_aciSt.cineFrames = cineN;
+				if (fromAvg) { m_aciSt.avgMode = avgPub.mode; m_aciSt.avgFrames = avgPub.frames; }
+				if (redrawOnly && eok) m_aciSt.recomputed++;
 				if (eok)
 				{
-					m_shot.rm = edanRM; m_shot.nz = nz; m_shot.nx = nx; m_shot.p = p; m_shot.fromAvg = fromAvg; m_shot.redraw = redrawOnly; m_shot.seq++;
+					m_shot.rm = aciRM; m_shot.nz = nz; m_shot.nx = nx; m_shot.p = p; m_shot.fromAvg = fromAvg; m_shot.redraw = redrawOnly; m_shot.seq++;
 					if (fromAvg) { m_shot.avgL = avgHeld; m_shot.L = in.L; m_shot.R = in.R; }     // only on recompute while frozen (rare)
 				}
 			}
 			if (eok)
 			{
 				const double dzO = chain.OutDzMm(), dxO = chain.OutDxMm();
-				if (!map || !map->Valid()) { why = L"Edan: ScInterp output map not built yet"; eok = false; }
-				else if (!edanMap || edanMapNat != map || emNz != nz || emNx != nx || emDz != dzO || emDx != dxO || emG != curG)
+				if (!map || !map->Valid()) { why = L"ACI: ScInterp output map not built yet"; eok = false; }
+				else if (!aciMap || aciMapNat != map || emNz != nz || emNx != nx || emDz != dzO || emDx != dxO || emG != curG)
 				{
-					edanMap = BuildEdanMap(*map, nz, nx, dzO, dxO, curG, &emNote);
-					edanMapNat = map; emNz = nz; emNx = nx; emDz = dzO; emDx = dxO; emG = curG;
-					ScLog(L"Edan: raster map %dx%d (step %.4f mm in depth, %.4f mm across beams) onto output %dx%d: %s", nz, nx, dzO, dxO, map->width, map->height, emNote.c_str());
+					aciMap = BuildAciMap(*map, nz, nx, dzO, dxO, curG, &emNote);
+					aciMapNat = map; emNz = nz; emNx = nx; emDz = dzO; emDx = dxO; emG = curG;
+					ScLog(L"ACI: raster map %dx%d (step %.4f mm in depth, %.4f mm across beams) onto output %dx%d: %s", nz, nx, dzO, dxO, map->width, map->height, emNote.c_str());
 				}
-				if (eok && edanMap)
+				if (eok && aciMap)
 				{
-					map = edanMap;
+					map = aciMap;
 					beams = nx; points = nz; pitch = nz; bits = 8;
 				}
-				else if (eok) { why = L"Edan: raster map not built - " + emNote; eok = false; }
+				else if (eok) { why = L"ACI: raster map not built - " + emNote; eok = false; }
 			}
 			{
-				std::lock_guard<std::mutex> g(m_edanLock);
+				std::lock_guard<std::mutex> g(m_aciLock);
 				if (eok)
 				{
 					const double ms = chain.LastMs();
-					m_edanSt.frames++;
-					for (int s = 0; s < 2; s++) { m_edanSum[s] += ms; m_edanCnt[s]++; if (ms > m_edanMax[s]) m_edanMax[s] = ms; }
+					m_aciSt.frames++;
+					for (int s = 0; s < 2; s++) { m_aciSum[s] += ms; m_aciCnt[s]++; if (ms > m_aciMax[s]) m_aciMax[s] = ms; }
 					const double lm = chain.LastLccMs();
 					for (int s = 0; s < 2; s++) { m_lccSum[s] += lm; if (lm > m_lccMax[s]) m_lccMax[s] = lm; }
-					m_edanSt.lccWz = chain.LccWz(); m_edanSt.lccWx = chain.LccWx();
+					m_aciSt.lccWz = chain.LccWz(); m_aciSt.lccWx = chain.LccWx();
 					const double fm = chain.LastFaMs();
 					for (int s = 0; s < 2; s++) { m_efaSum[s] += fm; if (fm > m_efaMax[s]) m_efaMax[s] = fm; }
 					if (takeAvg)
 					{
 						// 15.12d: state of the FA thread for the frame shown
-						m_edanSt.faMode = avgPub.mode; m_edanSt.faOrder = EDAN_FA_BEFORE_LCC; m_edanSt.faFrames = avgPub.frames;
-						m_edanSt.faDtMs = avgPub.dtMs; m_edanSt.faAlpha = avgPub.alpha; m_edanSt.faKLo = avgPub.kLo; m_edanSt.faKHi = avgPub.kHi;
+						m_aciSt.faMode = avgPub.mode; m_aciSt.faOrder = ACI_FA_BEFORE_LCC; m_aciSt.faFrames = avgPub.frames;
+						m_aciSt.faDtMs = avgPub.dtMs; m_aciSt.faAlpha = avgPub.alpha; m_aciSt.faKLo = avgPub.kLo; m_aciSt.faKHi = avgPub.kHi;
 					}
 					else if (!fromAvg)
 					{
-						m_edanSt.faMode = m_edanSt.single ? 0 : edanFa.Params().mode;
-						m_edanSt.faOrder = edanFa.Params().order;
-						m_edanSt.faFrames = m_edanSt.single ? 0 : edanFa.Frames();
-						m_edanSt.faDtMs = edanFa.LastDtMs(); m_edanSt.faAlpha = edanFa.LastAlpha();
-						if (edanFa.Params().mode == EDAN_FA_ADAPTIVE) { const FaStats as = edanFa.AdStats(); m_edanSt.faKLo = as.kLo; m_edanSt.faKHi = as.kHi; }
-						else m_edanSt.faKLo = m_edanSt.faKHi = edanFa.LastAlpha();
+						m_aciSt.faMode = m_aciSt.single ? 0 : aciFa.Params().mode;
+						m_aciSt.faOrder = aciFa.Params().order;
+						m_aciSt.faFrames = m_aciSt.single ? 0 : aciFa.Frames();
+						m_aciSt.faDtMs = aciFa.LastDtMs(); m_aciSt.faAlpha = aciFa.LastAlpha();
+						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; }
+						else m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha();
 					}
-					m_edanSt.nz = nz; m_edanSt.nx = nx; m_edanSt.outDz = chain.OutDzMm(); m_edanSt.outDx = chain.OutDxMm(); m_edanSt.g = curG;
-					m_edanSt.mapNote = emNote;
-					m_edanSt.problem.clear();
+					m_aciSt.nz = nz; m_aciSt.nx = nx; m_aciSt.outDz = chain.OutDzMm(); m_aciSt.outDx = chain.OutDxMm(); m_aciSt.g = curG;
+					m_aciSt.mapNote = emNote;
+					m_aciSt.problem.clear();
 				}
-				else m_edanSt.problem = why;
+				else m_aciSt.problem = why;
 			}
 			if (!eok)
 			{
@@ -589,34 +589,34 @@ std::wstring ScOwnDisplay::ProbeLocks()
 }
 
 // =================================================================================================
-// Edan-цепочка (11.12): приём I/Q, параметры, карта растра Edan, калибровка
+// ACI-цепочка (11.12): приём I/Q, параметры, карта растра reference, калибровка
 // =================================================================================================
 static unsigned long long EdNowTick() { return GetTickCount64(); }
 
-void ScOwnDisplay::SetEdan(bool on)
+void ScOwnDisplay::SetAci(bool on)
 {
-	if (on != m_edanOn.load()) m_faReset = true;     // 15.12b: Edan chain on/off -> averaging anew
-	if (on && !m_edanOn.load())
+	if (on != m_aciOn.load()) m_faReset = true;     // 15.12b: ACI chain on/off -> averaging anew
+	if (on && !m_aciOn.load())
 	{
-		std::lock_guard<std::mutex> g(m_edanLock);
-		m_edanSt = EdanStatus();
-		for (int s = 0; s < 2; s++) { m_edanSum[s] = 0; m_edanMax[s] = 0; m_edanCnt[s] = 0; }
+		std::lock_guard<std::mutex> g(m_aciLock);
+		m_aciSt = AciStatus();
+		for (int s = 0; s < 2; s++) { m_aciSum[s] = 0; m_aciMax[s] = 0; m_aciCnt[s] = 0; }
 	}
-	m_edanOn = on;
+	m_aciOn = on;
 	UpdateFaThOn();
 	m_cv.notify_all();
 }
 
 // 15.12d A2: frame averaging before_lcc on every I+Q frame (acquisition rate), in its own thread.
-// L = 20 lg(|I+jQ| + floor) (EdanChain::LevelL, the same code as Render) -> EdanFa::ProcessL -> m_avgL for the output thread.
+// L = 20 lg(|I+jQ| + floor) (AciChain::LevelL, the same code as Render) -> AciFa::ProcessL -> m_avgL for the output thread.
 // dt = actual interval between I+Q frames (arrival time in OnIqFrame). Frozen: frames later than 200 ms after Freeze (Cine)
 // are not averaged; reset (Run after Freeze, acquisition change) is taken only when not frozen.
 void ScOwnDisplay::FaThreadProc()
 {
 	using namespace std::chrono;
-	EdanChain lev;
-	EdanFa fa;
-	EdanIqGeom faGeom;
+	AciChain lev;
+	AciFa fa;
+	AciIqGeom faGeom;
 	std::vector<float> x, keep;
 	while (!m_stop.load())
 	{
@@ -630,19 +630,19 @@ void ScOwnDisplay::FaThreadProc()
 			m_fq.pop_front();
 		}
 		auto recycle = [&] { std::lock_guard<std::mutex> q(m_fqLock); if (m_fqFree.size() < 4) m_fqFree.push_back(std::move(it.buf)); };
-		EdanParams p; EdanFaParams fap; int thr;
+		AciParams p; AciFaParams fap; int thr;
 		{
-			std::lock_guard<std::mutex> g(m_edanLock);
-			p = m_edanP; fap = m_edanFaP; thr = m_edanThreads;
+			std::lock_guard<std::mutex> g(m_aciLock);
+			p = m_aciP; fap = m_aciFaP; thr = m_aciThreads;
 		}
-		if (!m_faThOn.load() || fap.mode == EDAN_FA_OFF || fap.order != EDAN_FA_BEFORE_LCC) { fa.Reset(); recycle(); continue; }
+		if (!m_faThOn.load() || fap.mode == ACI_FA_OFF || fap.order != ACI_FA_BEFORE_LCC) { fa.Reset(); recycle(); continue; }
 		const bool frozen = m_frozen.load();
 		if (frozen && it.tUs > m_frozenAtUs.load() + 200000) { m_faCineSkip++; recycle(); continue; }
 		if (it.buf.size() < (size_t)it.g.pitchBytes * it.g.beams || it.g.beams < 2 || it.g.samples < 2) { recycle(); continue; }
 		if (fap != fa.Params()) fa.SetParams(fap);
 		if ((!frozen && m_faResetTh.exchange(false)) || it.g != faGeom) { fa.Reset(); faGeom = it.g; }
 		const long long t0 = DispNowUs();
-		EdanInput in;
+		AciInput in;
 		in.I = (const int16_t*)it.buf.data() + 2; in.Q = (const int16_t*)it.buf.data() + 3;
 		in.beamStride = it.g.pitchBytes / 2; in.sampleStride = 2;
 		in.L = it.g.samples; in.R = it.g.beams; in.dzMm = it.g.dzMm; in.dxMm = it.g.dxMm; in.z0Mm = it.g.z0Mm;
@@ -660,7 +660,7 @@ void ScOwnDisplay::FaThreadProc()
 			m_avgL.swap(x);
 			m_avgGeom = it.g; m_avgT = it.tUs; m_avgFresh = true;
 			m_avgPub.mode = fa.Params().mode; m_avgPub.frames = fa.Frames(); m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
-			if (fa.Params().mode == EDAN_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
+			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
 			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
 			for (int s = 0; s < 2; s++)
 			{
@@ -680,8 +680,8 @@ void ScOwnDisplay::UpdateFaThOn()
 {
 	bool on;
 	{
-		std::lock_guard<std::mutex> g(m_edanLock);
-		on = m_edanOn.load() && m_edanFaP.mode != EDAN_FA_OFF && m_edanFaP.order == EDAN_FA_BEFORE_LCC;
+		std::lock_guard<std::mutex> g(m_aciLock);
+		on = m_aciOn.load() && m_aciFaP.mode != ACI_FA_OFF && m_aciFaP.order == ACI_FA_BEFORE_LCC;
 	}
 	if (on != m_faThOn.exchange(on))
 	{
@@ -695,29 +695,29 @@ void ScOwnDisplay::UpdateFaThOn()
 	m_cv.notify_all();
 }
 
-void ScOwnDisplay::SetEdanParams(const EdanParams& p)
+void ScOwnDisplay::SetAciParams(const AciParams& p)
 {
 	{
-		std::lock_guard<std::mutex> g(m_edanLock);
-		if (m_edanP == p) return;
-		m_edanP = p;
+		std::lock_guard<std::mutex> g(m_aciLock);
+		if (m_aciP == p) return;
+		m_aciP = p;
 	}
 	m_redraw = true;            // 15.12b: frozen frame is recomputed with the new values
 	m_cv.notify_all();
 }
 
-void ScOwnDisplay::SetEdanFa(const EdanFaParams& p)
+void ScOwnDisplay::SetAciFa(const AciFaParams& p)
 {
 	{
-		std::lock_guard<std::mutex> g(m_edanLock);
-		m_edanFaP = p;
+		std::lock_guard<std::mutex> g(m_aciLock);
+		m_aciFaP = p;
 	}
 	UpdateFaThOn();
 }
 
-bool ScOwnDisplay::GetEdanShot(EdanShot& s)
+bool ScOwnDisplay::GetAciShot(AciShot& s)
 {
-	std::lock_guard<std::mutex> g(m_edanLock);
+	std::lock_guard<std::mutex> g(m_aciLock);
 	s = m_shot;
 	return s.seq > 0;
 }
@@ -748,20 +748,20 @@ void ScOwnDisplay::SetTint(bool on, double r, double g, double b)
 	m_cv.notify_all();
 }
 
-void ScOwnDisplay::SetEdanProfiles(const EdanProfile& calib, const EdanProfile& target)
+void ScOwnDisplay::SetAciProfiles(const AciProfile& calib, const AciProfile& target)
 {
-	std::lock_guard<std::mutex> g(m_edanLock);
-	m_edanCal = calib; m_edanTgt = target;
-	m_edanProfVer++;
+	std::lock_guard<std::mutex> g(m_aciLock);
+	m_aciCal = calib; m_aciTgt = target;
+	m_aciProfVer++;
 }
 
-void ScOwnDisplay::SetEdanThreads(int n)
+void ScOwnDisplay::SetAciThreads(int n)
 {
-	std::lock_guard<std::mutex> g(m_edanLock);
-	m_edanThreads = (std::max)(1, (std::min)(n, 8));
+	std::lock_guard<std::mutex> g(m_aciLock);
+	m_aciThreads = (std::max)(1, (std::min)(n, 8));
 }
 
-void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g)
+void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 {
 	if (!buf || g.beams < 2 || g.samples < 2 || g.pitchBytes < 4 * (g.samples + 1) || (g.pitchBytes & 1)) return;
 	const size_t need = (size_t)g.pitchBytes * g.beams;
@@ -789,21 +789,21 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g)
 				{
 					m_calibThread = std::thread([this]()
 					{
-						std::vector<std::vector<BYTE>> fr; EdanIqGeom cg; HWND nh; UINT nm;
+						std::vector<std::vector<BYTE>> fr; AciIqGeom cg; HWND nh; UINT nm;
 						double floorDb;
 						{ std::lock_guard<std::mutex> q(m_calibLock); fr.swap(m_calibFrames); cg = m_calibGeom; nh = m_calibNotify; nm = m_calibMsg; floorDb = m_calibFloor; }
 						std::vector<std::vector<float>> prof(fr.size());
 						for (size_t i = 0; i < fr.size(); i++)
 						{
-							EdanInput in;
+							AciInput in;
 							in.I = (const int16_t*)fr[i].data() + 2; in.Q = (const int16_t*)fr[i].data() + 3;
 							in.beamStride = cg.pitchBytes / 2; in.sampleStride = 2; in.L = cg.samples; in.R = cg.beams;
 							in.dzMm = cg.dzMm; in.dxMm = cg.dxMm; in.z0Mm = cg.z0Mm;
-							EdanChain::CalibFrameProfile(in, prof[i], floorDb);
+							AciChain::CalibFrameProfile(in, prof[i], floorDb);
 							std::vector<BYTE>().swap(fr[i]);
 						}
 						std::vector<double> zq, pq;
-						const bool ok = EdanChain::CalibFinish(prof, cg.dzMm, cg.z0Mm, zq, pq);
+						const bool ok = AciChain::CalibFinish(prof, cg.dzMm, cg.z0Mm, zq, pq);
 						{
 							std::lock_guard<std::mutex> q(m_calibLock);
 							m_calibOk = ok; m_calibErr = ok ? L"" : L"profile not computed";
@@ -816,7 +816,7 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g)
 			}
 		}
 	}
-	if (!(m_on.load() && m_edanOn.load())) return;
+	if (!(m_on.load() && m_aciOn.load())) return;
 	const long long tNow = DispNowUs();     // 15.12b: arrival time = acquisition interval for frame averaging
 	if (m_faThOn.load())
 	{
@@ -846,18 +846,18 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g)
 	m_cv.notify_one();
 }
 
-EdanStatus ScOwnDisplay::GetEdanStatus(int slot)
+AciStatus ScOwnDisplay::GetAciStatus(int slot)
 {
-	std::lock_guard<std::mutex> g(m_edanLock);
+	std::lock_guard<std::mutex> g(m_aciLock);
 	slot &= 1;
-	EdanStatus s = m_edanSt;
-	s.on = m_edanOn.load();
+	AciStatus s = m_aciSt;
+	s.on = m_aciOn.load();
 	s.iqIn = m_iqIn.load();
-	s.msAvg = m_edanCnt[slot] ? m_edanSum[slot] / m_edanCnt[slot] : 0;
-	s.msMax = m_edanMax[slot];
-	s.lccMsAvg = m_edanCnt[slot] ? m_lccSum[slot] / m_edanCnt[slot] : 0;
+	s.msAvg = m_aciCnt[slot] ? m_aciSum[slot] / m_aciCnt[slot] : 0;
+	s.msMax = m_aciMax[slot];
+	s.lccMsAvg = m_aciCnt[slot] ? m_lccSum[slot] / m_aciCnt[slot] : 0;
 	s.lccMsMax = m_lccMax[slot];
-	s.faMsAvg = m_edanCnt[slot] ? m_efaSum[slot] / m_edanCnt[slot] : 0;
+	s.faMsAvg = m_aciCnt[slot] ? m_efaSum[slot] / m_aciCnt[slot] : 0;
 	s.faMsMax = m_efaMax[slot];
 	m_efaSum[slot] = 0; m_efaMax[slot] = 0;
 	// 15.12d A2: FA in its own thread
@@ -873,7 +873,7 @@ EdanStatus ScOwnDisplay::GetEdanStatus(int slot)
 		m_fathSum[slot] = 0; m_fathMax[slot] = 0; m_levSum[slot] = 0; m_levMax[slot] = 0; m_fathCnt[slot] = 0;
 	}
 	{ std::lock_guard<std::mutex> c(m_cntLock); s.displayed = m_cnt.drawn; }
-	m_edanSum[slot] = 0; m_edanMax[slot] = 0; m_edanCnt[slot] = 0; m_lccSum[slot] = 0; m_lccMax[slot] = 0;
+	m_aciSum[slot] = 0; m_aciMax[slot] = 0; m_aciCnt[slot] = 0; m_lccSum[slot] = 0; m_lccMax[slot] = 0;
 	const unsigned long long last = m_iqLastTick.load();
 	if (s.on && (last == 0 || EdNowTick() - last > 1500))
 		s.problem = L"no Hilbert I+Q frames (check: RF source is Hilbert I+Q, B mode, scanning is running)";
@@ -885,7 +885,7 @@ bool ScOwnDisplay::StartCalib(int n, HWND notify, UINT msg, std::wstring* why)
 	if (CalibBusy()) { if (why) *why = L"calibration already running"; return false; }
 	if (m_calibThread.joinable()) m_calibThread.join();          // прошлый расчёт завершён (CalibBusy == false)
 	double floorDb;
-	{ std::lock_guard<std::mutex> e(m_edanLock); floorDb = m_edanP.c.levelFloor; }
+	{ std::lock_guard<std::mutex> e(m_aciLock); floorDb = m_aciP.c.levelFloor; }
 	m_calibFloor = floorDb;
 	std::lock_guard<std::mutex> g(m_calibLock);
 	m_calibFrames.clear(); m_calibFrames.reserve(n);
@@ -912,17 +912,17 @@ int ScOwnDisplay::CalibCollected()
 	return (int)m_calibFrames.size();
 }
 
-bool ScOwnDisplay::TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, EdanIqGeom& g, int& frames, std::wstring& err)
+bool ScOwnDisplay::TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, AciIqGeom& g, int& frames, std::wstring& err)
 {
 	std::lock_guard<std::mutex> l(m_calibLock);
 	zq = m_calibZ; pq = m_calibP; g = m_calibGeom; frames = m_calibN; err = m_calibErr;
 	return m_calibOk;
 }
 
-// Карта растра Edan на окно вывода: столбец x -> x мм (по карте Usgfw2) -> луч RF -> луч растра Edan; ряд y -> глубина мм -> точка растра.
+// Карта растра reference на окно вывода: столбец x -> x мм (по карте Usgfw2) -> луч RF -> луч растра reference; ряд y -> глубина мм -> точка растра.
 // Координаты лучей RF (UsgBeamVector) и строк Usgfw2 (GetCoordinates4) сравниваются; если их поля не совпадают
 // (центр > 1 мм или ширина > 5 %) — растр растягивается на поле строк Usgfw2 по долям ширины (и это пишется в лог).
-std::shared_ptr<ScMap> ScOwnDisplay::BuildEdanMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const EdanIqGeom& g, std::wstring* note)
+std::shared_ptr<ScMap> ScOwnDisplay::BuildAciMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const AciIqGeom& g, std::wstring* note)
 {
 	if (!nat.Valid() || nz < 2 || nx < 2 || g.beams < 2 || g.dzMm <= 0 || g.dxMm <= 0 || outDz <= 0 || outDx <= 0 || nat.dzMm <= 0)
 	{ if (note) *note = L"no geometry"; return nullptr; }

@@ -1,9 +1,9 @@
 // ScIniStore.h - deferred writing of sc_interp.ini (15.12d, C:\rx\TASK_artus_studio_ini_fa_rate_ui.md, A1).
-// Before: every step of a slider on the Edan tab called ScEdanSaveIni -> about 60 WritePrivateProfileString calls, each of them
+// Before: every step of a slider on the ACI tab called ScAciSaveIni -> about 60 WritePrivateProfileString calls, each of them
 // re-reads and rewrites the whole sc_interp.ini on the main thread (hang reports hang_20261215-*.txt: 3.5 - 6.5 s).
 // Now the main thread only records "key -> value" in memory (Put / PutDefault, microseconds); a worker thread writes:
 //   - only keys whose value differs from the file (the worker reads the key first; equal value -> nothing written);
-//   - PutDefault (constants such as [edan] gain_min): written only if the key is missing in the file;
+//   - PutDefault (constants such as [aci] gain_min): written only if the key is missing in the file;
 //   - when: FlushSoon() (slider released: TB_ENDTRACK / TB_THUMBPOSITION; Freeze), or 1 s after the last Put;
 //     FlushSync() waits for the worker (program exit, F9 before re-reading the ini).
 // Each flush writes one line to sc_interp.log: "[INI] written: <keys>".

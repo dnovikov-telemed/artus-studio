@@ -1,6 +1,6 @@
 // dark_chain.cpp - 15.12d part B check: chain output bitwise equal with the dark interface off / on / removed again.
-// Live path as in ArtUs Studio (ScOwnDisplay output thread, Edan chain, LCC ON, FA off so that the result does not depend on frame timing):
-// 30 I/Q frames (the 20 frames of a recording in a loop) -> Freeze -> EdanShot raster (rm) + RenderFrame screen buffer + pixels of the display window (PrintWindow).
+// Live path as in ArtUs Studio (ScOwnDisplay output thread, ACI chain, LCC ON, FA off so that the result does not depend on frame timing):
+// 30 I/Q frames (the 20 frames of a recording in a loop) -> Freeze -> AciShot raster (rm) + RenderFrame screen buffer + pixels of the display window (PrintWindow).
 // The host window also holds a button, a trackbar, a check box and a static text so that ScDarkUi::Apply has controls and containers to change.
 #include "stdafx.h"
 #include <initguid.h>
@@ -10,7 +10,7 @@
 #include <thread>
 #include <chrono>
 #include "ScDisplay.h"
-#include "EdanChain.h"
+#include "AciChain.h"
 #include "ScDarkUi.h"
 #include "ScInterp.h"
 
@@ -29,7 +29,7 @@ int wmain(int argc, wchar_t** argv)
 	INITCOMMONCONTROLSEX ic{ sizeof(ic), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_UPDOWN_CLASS }; InitCommonControlsEx(&ic);
 	std::wstring out = argc > 1 ? argv[1] : L".";
 	ScLogInit(out + L"\\dark_chain_sc_interp.log");
-	const std::wstring dir = L"C:\\rx\\edan_chain";
+	const std::wstring dir = L"C:\\rx\\aci_chain";
 	const std::wstring rec = L"C:\\rx\\recordings\\ELEV1\\ArtUs_20261210\\16.30.17_10-12-2026_focus13_L15-7H40-A5-P0_G12_Hilbert.bin";
 	auto rd = ReadAll(rec);
 	const int L = 2075, R = 384, pitchBytes = 4 * (L + 1) + 16;
@@ -52,7 +52,7 @@ int wmain(int argc, wchar_t** argv)
 	}
 	wprintf(L"I/Q frames read: %zu (%d x %d)\n", frames.size(), L, R);
 	if (frames.size() < 20) return 2;
-	EdanIqGeom g; g.beams = R; g.samples = L; g.pitchBytes = pitchBytes; g.dzMm = 25e-9 * 1540.0 / 2.0 * 1000.0;
+	AciIqGeom g; g.beams = R; g.samples = L; g.pitchBytes = pitchBytes; g.dzMm = 25e-9 * 1540.0 / 2.0 * 1000.0;
 	g.x0Mm = -19.2; g.xStepMm = 0.1; g.dxMm = 0.1; g.z0Mm = 0;
 
 	ScMap nat; nat.width = 1000; nat.height = 800; nat.beams = 128; nat.points = 1040; nat.pitch = 1040;
@@ -65,8 +65,8 @@ int wmain(int argc, wchar_t** argv)
 	nat.beamPitchMm = pitchN; nat.dzMm = dzN; nat.layoutMode = 1; nat.scalePxPerMm = s; nat.fillOutside = true;
 	nat.BuildKernels();
 	auto natP = std::make_shared<ScMap>(nat);
-	EdanProfile cal, tgt; std::wstring err;
-	cal.Load(dir + L"\\calib_stdapod_20261211\\calib_L15-7H40-A5_10MHz_P0_F13.csv", &err); tgt.Load(dir + L"\\target_edan_L12-5HQ_F8-11.csv", &err);
+	AciProfile cal, tgt; std::wstring err;
+	cal.Load(dir + L"\\calib_stdapod_20261211\\calib_L15-7H40-A5_10MHz_P0_F13.csv", &err); tgt.Load(dir + L"\\target_reference_F8-11.csv", &err);
 
 	CWnd host;
 	host.CreateEx(0, AfxRegisterWndClass(0), L"dark_chain", WS_POPUP | WS_VISIBLE, CRect(0, 0, 1300, 800), NULL, 0);
@@ -82,18 +82,18 @@ int wmain(int argc, wchar_t** argv)
 	::CreateWindowExW(0, L"Static", L"knee mode:", WS_CHILD | WS_VISIBLE | WS_DISABLED, 130, 205, 100, 20, panel.m_hWnd, (HMENU)9, NULL, NULL);
 	{
 		HWND tab = ::CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 5, 260, 280, 200, panel.m_hWnd, (HMENU)10, NULL, NULL);
-		const wchar_t* names[] = { L"B Controls", L"Frame Averaging", L"Edan", L"RF Controls", L"CD RF Controls", L"PW RF Controls" };
+		const wchar_t* names[] = { L"B Controls", L"Frame Averaging", L"ACI", L"RF Controls", L"CD RF Controls", L"PW RF Controls" };
 		for (int i = 0; i < 6; i++) { TCITEMW it{}; it.mask = TCIF_TEXT; it.pszText = (LPWSTR)names[i]; ::SendMessageW(tab, TCM_INSERTITEMW, i, (LPARAM)&it); }
 	}
 
 	ScOwnDisplay disp;
 	disp.CreateDisplay(&host, CRect(0, 0, 1000, 800));
 	disp.SetMap(natP);
-	disp.SetEdanProfiles(cal, tgt);
-	EdanParams p; p.lcc.on = true; p.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; p.lcc.kneeDb = 14; p.lcc.detailDr = 86; p.lcc.k = p.lcc.c.KFor(p.dr, p.lcc.detailDr); p.lcc.windowMm = 2.5;
-	disp.SetEdanParams(p);
-	EdanFaParams fap; fap.mode = EDAN_FA_OFF; disp.SetEdanFa(fap);
-	disp.SetEdanThreads(4); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetEdan(true);
+	disp.SetAciProfiles(cal, tgt);
+	AciParams p; p.lcc.on = true; p.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; p.lcc.kneeDb = 14; p.lcc.detailDr = 86; p.lcc.k = p.lcc.c.KFor(p.dr, p.lcc.detailDr); p.lcc.windowMm = 2.5;
+	disp.SetAciParams(p);
+	AciFaParams fap; fap.mode = ACI_FA_OFF; disp.SetAciFa(fap);
+	disp.SetAciThreads(4); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
 
 	struct Res { unsigned long long rm = 0, scr = 0, win = 0; int nz = 0, nx = 0; size_t n = 0; };
 	auto pump = [](int ms) { auto t = std::chrono::steady_clock::now(); MSG m; while (std::chrono::steady_clock::now() - t < std::chrono::milliseconds(ms)) { while (::PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { ::TranslateMessage(&m); ::DispatchMessageW(&m); } Sleep(5); } };
@@ -112,12 +112,12 @@ int wmain(int argc, wchar_t** argv)
 		pump(300);
 		disp.SetFrozen(true);
 		pump(400);
-		ScOwnDisplay::EdanShot sh; disp.GetEdanShot(sh);
+		ScOwnDisplay::AciShot sh; disp.GetAciShot(sh);
 		r.rm = Fnv(sh.rm.data(), sh.rm.size()); r.nz = sh.nz; r.nx = sh.nx; r.n = sh.rm.size();
 		// screen buffer as the output thread makes it (same static functions)
 		std::wstring note, why;
-		EdanChain ch; ch.SetProfiles(cal, tgt);
-		auto em = ScOwnDisplay::BuildEdanMap(nat, sh.nz, sh.nx, 40.0 / 624.0, 0.151, g, &note);
+		AciChain ch; ch.SetProfiles(cal, tgt);
+		auto em = ScOwnDisplay::BuildAciMap(nat, sh.nz, sh.nx, 40.0 / 624.0, 0.151, g, &note);
 		std::vector<uint8_t> tr; std::vector<BYTE> scr;
 		// RenderFrame of the raster transposed [nx][nz] (the same operation in all three runs)
 		tr.resize(sh.rm.size()); for (int z = 0; z < sh.nz; z++) for (int x = 0; x < sh.nx; x++) tr[(size_t)x * sh.nz + z] = sh.rm[(size_t)z * sh.nx + x];

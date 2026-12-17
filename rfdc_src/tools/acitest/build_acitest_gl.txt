@@ -1,0 +1,33 @@
+acitest.cpp
+C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xutility(5121): warning C4244: '=': conversion from 'wchar_t' to 'char', possible loss of data
+C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xutility(5121): note: the template instantiation context (the oldest one first) is
+acitest.cpp(210): note: see reference to function template instantiation or specialization 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string<std::_String_iterator<std::_String_val<std::_Simple_types<_Elem>>>,0>(_Iter,_Iter,const _Alloc &)' being compiled
+        with
+        [
+            _Elem=wchar_t,
+            _Iter=std::_String_iterator<std::_String_val<std::_Simple_types<wchar_t>>>,
+            _Alloc=std::allocator<char>
+        ]
+acitest.cpp(210): note: see the first reference to 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string' in 'wmain'
+C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xstring(862): note: see reference to function template instantiation or specialization 'void std::basic_string<char,std::char_traits<char>,std::allocator<char>>::_Construct_from_iter<wchar_t*,wchar_t*,_Size_type>(_Iter,const _Sent,_Size)' being compiled
+        with
+        [
+            _Size_type=unsigned __int64,
+            _Iter=wchar_t *,
+            _Sent=wchar_t *,
+            _Size=unsigned __int64
+        ]
+C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xstring(1018): note: see reference to function template instantiation or specialization '_OutIt *std::_Copy_n_unchecked4<wchar_t*,_Size,char*>(_InIt,_SizeTy,_OutIt)' being compiled
+        with
+        [
+            _OutIt=char *,
+            _Size=unsigned __int64,
+            _InIt=wchar_t *,
+            _SizeTy=unsigned __int64
+        ]
+AciChain.cpp
+acitest.obj : error LNK2001: unresolved external symbol "public: void __cdecl FrameAverager::ProcessF(float const *,int,int,int,struct FaGeom const &,__int64,unsigned char *)" (?ProcessF@FrameAverager@@QEAAXPEBMHHHAEBUFaGeom@@_JPEAE@Z)
+acitest.obj : error LNK2001: unresolved external symbol "public: void __cdecl FrameAverager::Process(unsigned char const *,int,int,int,struct FaGeom const &,__int64,unsigned char *)" (?Process@FrameAverager@@QEAAXPEBEHHHAEBUFaGeom@@_JPEAE@Z)
+acitest.obj : error LNK2001: unresolved external symbol "public: void __cdecl FrameAverager::SetParams(struct FaParams const &)" (?SetParams@FrameAverager@@QEAAXAEBUFaParams@@@Z)
+AciChain.obj : error LNK2001: unresolved external symbol "public: void __cdecl FrameAverager::ProcessX16(unsigned short const *,int,int,int,struct FaGeom const &,__int64,unsigned char *)" (?ProcessX16@FrameAverager@@QEAAXPEBGHHHAEBUFaGeom@@_JPEAE@Z)
+acitest_gl.exe : fatal error LNK1120: 4 unresolved externals

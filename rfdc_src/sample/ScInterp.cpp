@@ -452,7 +452,7 @@ bool ScInterpCallback::CompareSourceOk(int src)
 	return src <= m_bestSrc.load();
 }
 
-// снимок для «Сравнения»: buf — штатный кадр (копируется); oursRendered — наш кадр, если уже построен
+// снимок для «Сравнения»: buf — штатный кадр (копируется); oursRendered — кадр ScInterp, если уже построен
 void ScInterpCallback::CompareCapture(PBYTE buf, LONG n, int src, ScMode liveMode, const BYTE* oursRendered)
 {
 	std::shared_ptr<ScMap> map;
@@ -503,7 +503,7 @@ STDMETHODIMP ScInterpCallback::InInterimBufferCB(PBYTE pIn, int nIn, PBYTE pInte
 
 	// C:\rx: время Render на кадр (TASK_scinterp_layout_kernels.md п.4). InterimBufferCB (замена кадра) на этом приборе
 	// не вызывается, поэтому в режимах F6/F7 считаем тот же кадр в свой буфер — только для замера; экран не трогаем.
-	// C:\rx 25.11 (TASK_rfdc_own_display.md п.1.3): наш вывод — только копия input под блокировкой (расчёт в потоке вывода)
+	// C:\rx 25.11 (TASK_rfdc_own_display.md п.1.3): вывод ScInterp — только копия input под блокировкой (расчёт в потоке вывода)
 	ScFrameSink* sink = m_sink.load();
 	if (sink && pIn && nIn > 0)
 	{
@@ -523,7 +523,7 @@ STDMETHODIMP ScInterpCallback::InInterimBufferCB(PBYTE pIn, int nIn, PBYTE pInte
 	}
 	{
 		ScMode md = m_mode.load();
-		if (md != SC_NATIVE && pIn && nIn > 0 && pInterim && nInterim > 0 && !(sink && sink->SinkActive()))   // при нашем выводе Render меряет поток вывода
+		if (md != SC_NATIVE && pIn && nIn > 0 && pInterim && nInterim > 0 && !(sink && sink->SinkActive()))   // при выводе ScInterp Render меряет поток вывода
 		{
 			std::shared_ptr<ScMap> map; int bits;
 			{ std::lock_guard<std::mutex> g(m_lock); map = m_map; bits = m_fmt.bits; }
@@ -668,7 +668,7 @@ STDMETHODIMP ScInterpCallback::InterimBufferCB(PBYTE pBuffer, LONG n, LONG_PTR, 
 	else if (mode != SC_NATIVE)
 		m_sizeMismatch++;
 
-	if (cmp)   // C:\rx: левая панель — штатный interim до перезаписи, правая — тот же кадр нашим интерполятором
+	if (cmp)   // C:\rx: левая панель — штатный interim до перезаписи, правая — тот же кадр интерполятором ScInterp
 		CompareCapture(native.data(), n, SC_SRC_INTERIM, mode, rendered ? pBuffer : nullptr);
 
 	return S_OK;
@@ -940,7 +940,7 @@ std::shared_ptr<ScMap> BuildScMap(IUsgImageProperties* ip, IUsgScanLinePropertie
 		double dz = IniDouble(ini, L"map", L"dz_m", 0);
 		if (dz <= 0) dz = fmt.pointTime * 1e-9 * 1540.0 / 2.0;   // ПРЕДПОЛОЖЕНИЕ: PointTime в нс; проверить по дампу
 		double d0 = IniDouble(ini, L"map", L"d0_m", 0);
-		// Edan-цепочка (11.12): координаты строк и d0 — для карты растра Edan (ScDisplay BuildEdanMap)
+		// ACI-цепочка (11.12): координаты строк и d0 — для карты растра reference (ScDisplay BuildAciMap)
 		m->lineXmm.resize(nl);
 		for (int i = 0; i < nl; i++) m->lineXmm[i] = lx[i] * 1000.0f;
 		m->d0Mm = d0 * 1000.0;

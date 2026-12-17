@@ -1,0 +1,116 @@
+{
+ "source": "test_frame0_I/Q.i16 (as test_vectors.json)",
+ "calib": "calib_stdapod_20261211/calib_L15-7H40-A5_10MHz_P0_F13.csv",
+ "target": "target_reference_F8-11.csv",
+ "chain": "level_db -> [bias: I,Q +0.5 before level_db] -> LCC -> to_x -> resample (reference raster) -> gray, G46 DR60 TGC 0 pou",
+ "outputs": [
+  {
+   "file": "test_out_lcc_k0.68_knee12_w1.5_bias0.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "k": 0.68,
+   "knee_db": 12.0,
+   "window_mm": 1.5,
+   "bias": 0,
+   "box_widths": [
+    67,
+    13
+   ]
+  },
+  {
+   "file": "test_out_lcc_k0.50_knee99_w1.0_bias0.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "k": 0.5,
+   "knee_db": 99.0,
+   "window_mm": 1.0,
+   "bias": 0,
+   "box_widths": [
+    45,
+    9
+   ]
+  },
+  {
+   "file": "test_out_lcc_k0.80_knee6_w2.5_bias0.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "k": 0.8,
+   "knee_db": 6.0,
+   "window_mm": 2.5,
+   "bias": 0,
+   "box_widths": [
+    111,
+    21
+   ]
+  },
+  {
+   "file": "test_out_lcc_k0.68_knee12_w1.5_bias1.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shape": [
+    623,
+    254
+   ],
+   "k": 0.68,
+   "knee_db": 12.0,
+   "window_mm": 1.5,
+   "bias": 1,
+   "box_widths": [
+    67,
+    13
+   ]
+  }
+ ]
+}

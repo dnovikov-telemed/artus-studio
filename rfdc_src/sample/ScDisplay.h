@@ -1,4 +1,4 @@
-﻿// ScDisplay.h — наш вывод B-изображения в главном окне RFDC-mod (C:\rx, TASK_rfdc_own_display.md, 25.11.2026).
+﻿// ScDisplay.h — вывод ScInterp B-изображения в главном окне RFDC-mod (C:\rx, TASK_rfdc_own_display.md, 25.11.2026).
 // InterimBufferCB на этом приборе не вызывается, поэтому картинку Usgfw2 подменить нельзя — рисуем сами.
 // Устройство:
 //   - дочернее окно на месте картинки Usgfw2 (img_x, img_y, img_w x img_h), прозрачное для мыши (HTTRANSPARENT);
@@ -15,33 +15,33 @@
 #include <functional>
 #include "ScInterp.h"
 #include "FrameAvg.h"   // ArtUs Studio шаг 2: адаптивное усреднение кадров
-#include "EdanChain.h"  // Edan-цепочка (11.12): тракт «как Edan» поверх Hilbert I+Q
+#include "AciChain.h"  // ACI-цепочка (11.12): тракт «как reference» поверх Hilbert I+Q
 class ScInputRecorder;
 
-// Edan-цепочка: геометрия кадра Hilbert I+Q из буфера RF (луч j — по смещению pitchBytes·j; I — int16[2+2i], Q — int16[3+2i])
-struct EdanIqGeom
+// ACI-цепочка: геометрия кадра Hilbert I+Q из буфера RF (луч j — по смещению pitchBytes·j; I — int16[2+2i], Q — int16[3+2i])
+struct AciIqGeom
 {
 	int beams = 0, samples = 0, pitchBytes = 0;
 	double dzMm = 0, dxMm = 0;          // шаг по глубине (c·Ts/2) и по лучам (|x_last − x_first|/(beams−1))
 	double x0Mm = 0, xStepMm = 0;       // x первого луча и шаг со знаком (по UsgBeamVector)
 	double z0Mm = 0;                    // глубина первой точки
-	bool operator==(const EdanIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm; }
-	bool operator!=(const EdanIqGeom& o) const { return !(*this == o); }
+	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm; }
+	bool operator!=(const AciIqGeom& o) const { return !(*this == o); }
 };
-struct EdanStatus
+struct AciStatus
 {
 	bool on = false;
-	long long frames = 0;               // кадров Edan рассчитано (с включения)
+	long long frames = 0;               // кадров ACI рассчитано (с включения)
 	long long iqIn = 0;                 // кадров I/Q получено
 	double msAvg = 0, msMax = 0;        // расчёт кадра (с прошлого вызова для slot)
 	double lccMsAvg = 0, lccMsMax = 0;  // LCC part of the frame (15.12)
 	int lccWz = 0, lccWx = 0;           // LCC box widths in the last frame (0 — LCC off)
-	// 15.12b frame averaging in the Edan chain
-	int faMode = 0;                     // EDAN_FA_* of the last frame
+	// 15.12b frame averaging in the ACI chain
+	int faMode = 0;                     // ACI_FA_* of the last frame
 	double faMsAvg = 0, faMsMax = 0;    // frame averaging part
 	long long faFrames = 0;             // frames averaged since the last reset
 	double faDtMs = 0, faAlpha = 0;     // last interval between acquisition frames and weight of the new frame (adaptive: kmin)
-	int faOrder = 0;                    // 15.12c: EDAN_FA_BEFORE_LCC / EDAN_FA_AFTER_GRAY of the last frame
+	int faOrder = 0;                    // 15.12c: ACI_FA_BEFORE_LCC / ACI_FA_AFTER_GRAY of the last frame
 	double faKLo = 0, faKHi = 0;        // 15.12c adaptive: min / max weight of the new frame
 	bool fromAvg = false;               // 15.12c: frozen frame recomputed from the stored averaged L (before_lcc)
 	int avgMode = 0; long long avgFrames = 0;   // mode and frames of that averaged L
@@ -49,7 +49,7 @@ struct EdanStatus
 	bool single = false;                // last frame shown without frame averaging: frozen / Cine / recomputed frame
 	long long recomputed = 0;           // frozen frame recomputed after a change (counter)
 	// 15.12d A2: before_lcc - frame averaging in its own thread on every I+Q frame (acquisition rate)
-	bool faThread = false;              // FA runs in the FA thread now (Edan on, FA mode on, order before_lcc)
+	bool faThread = false;              // FA runs in the FA thread now (ACI on, FA mode on, order before_lcc)
 	long long faQueued = 0;             // I+Q frames given to the FA thread (received while it was on)
 	long long faThFrames = 0;           // I+Q frames averaged by the FA thread (since start)
 	long long faDropped = 0;            // frames thrown away because the FA queue (3 frames) was full
@@ -58,7 +58,7 @@ struct EdanStatus
 	long long displayed = 0;            // frames drawn by the output thread (since start)
 	int nz = 0, nx = 0;
 	double outDz = 0, outDx = 0;
-	EdanIqGeom g;
+	AciIqGeom g;
 	std::wstring problem, mapNote;
 };
 
@@ -93,35 +93,35 @@ public:
 	std::wstring ProbeLocks();   // сторож (BUGS п.3): заняты ли замки вывода сейчас
 	bool SinkActive() const override { return m_on.load(); }
 
-	// --- Edan-цепочка (11.12). Кадр I/Q — из ProcessSample (поток RF), расчёт — в потоке вывода ---
-	void SetEdan(bool on);                                   // вкл: вывод показывает растр Edan вместо 8-битных строк Usgfw2 (FA не работает)
-	bool EdanOn() const { return m_edanOn.load(); }
-	void SetEdanParams(const EdanParams& p);
-	void SetEdanProfiles(const EdanProfile& calib, const EdanProfile& target);
-	void SetEdanThreads(int n);
-	bool WantsIq() const { return (m_on.load() && m_edanOn.load()) || m_calibLeft.load() > 0; }
-	void OnIqFrame(const BYTE* buf, size_t len, const EdanIqGeom& g);   // поток RF: только копия под try_lock
-	EdanStatus GetEdanStatus(int slot);                      // slot 0 — вкладка/лог, 1 — резерв
+	// --- ACI-цепочка (11.12). Кадр I/Q — из ProcessSample (поток RF), расчёт — в потоке вывода ---
+	void SetAci(bool on);                                   // вкл: вывод показывает растр reference вместо 8-битных строк Usgfw2 (FA не работает)
+	bool AciOn() const { return m_aciOn.load(); }
+	void SetAciParams(const AciParams& p);
+	void SetAciProfiles(const AciProfile& calib, const AciProfile& target);
+	void SetAciThreads(int n);
+	bool WantsIq() const { return (m_on.load() && m_aciOn.load()) || m_calibLeft.load() > 0; }
+	void OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g);   // поток RF: только копия под try_lock
+	AciStatus GetAciStatus(int slot);                      // slot 0 — вкладка/лог, 1 — резерв
 	// 15.12d tests (tools\fa_rate): called in the FA thread for every averaged frame: L given to FA, averaged L, geometry, time, us
-	void SetFaTap(std::function<void(const std::vector<float>& inL, const std::vector<float>& avgL, const EdanIqGeom& g, long long tUs)> f) { m_faTap = f; }
+	void SetFaTap(std::function<void(const std::vector<float>& inL, const std::vector<float>& avgL, const AciIqGeom& g, long long tUs)> f) { m_faTap = f; }
 	void SetBanner(const std::wstring& text, int ms);       // 15.12: large text on the image for ms (e.g. "LCC ON" after F12)
 	// 15.12b
-	void SetEdanFa(const EdanFaParams& p);                  // frame averaging in the Edan chain
-	void ResetEdanFa() { m_faReset = true; m_faResetTh = true; }                // frequency / depth / density / probe / focus / power changed
+	void SetAciFa(const AciFaParams& p);                  // frame averaging in the ACI chain
+	void ResetAciFa() { m_faReset = true; m_faResetTh = true; }                // frequency / depth / density / probe / focus / power changed
 	void SetFrozen(bool frozen);                             // Freeze / Cine: one frame without averaging; changes recompute the last I/Q frame
 	bool Frozen() const { return m_frozen.load(); }
-	// 15.12c (tests, tools\edanlive): last Edan raster [nz][nx] with its parameters; for a frame recomputed while frozen
+	// 15.12c (tests, tools\acilive): last Reference raster [nz][nx] with its parameters; for a frame recomputed while frozen
 	// from the stored averaged L also that L [L][R]. seq - counter of such frames (0 - none yet).
-	struct EdanShot { std::vector<uint8_t> rm; int nz = 0, nx = 0; EdanParams p; bool fromAvg = false, redraw = false; std::vector<float> avgL; int L = 0, R = 0; long long seq = 0; };
-	bool GetEdanShot(EdanShot& s);
+	struct AciShot { std::vector<uint8_t> rm; int nz = 0, nx = 0; AciParams p; bool fromAvg = false, redraw = false; std::vector<float> avgL; int L = 0, R = 0; long long seq = 0; };
+	bool GetAciShot(AciShot& s);
 	void SetTint(bool on, double r, double g, double b);    // output palette: gray * (r, g, b)
 	// калибровка: n кадров подряд -> в отдельном потоке профиль; по готовности PostMessage(notify, msg, ok, 0)
 	bool StartCalib(int n, HWND notify, UINT msg, std::wstring* why);
 	bool CalibBusy() const { return m_calibLeft.load() > 0 || m_calibWorking.load(); }
 	bool CancelCalib();                                      // только на этапе сбора кадров (true — отменено)
 	int CalibCollected();                                    // сколько кадров уже собрано
-	bool TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, EdanIqGeom& g, int& frames, std::wstring& err);
-	static std::shared_ptr<ScMap> BuildEdanMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const EdanIqGeom& g, std::wstring* note);
+	bool TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, AciIqGeom& g, int& frames, std::wstring& err);
+	static std::shared_ptr<ScMap> BuildAciMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const AciIqGeom& g, std::wstring* note);
 
 	// --- счётчики (накопительные) ---
 	struct Counters
@@ -136,7 +136,7 @@ public:
 	long long TakeRenderMaxUs(int slot);    // максимум RenderK с прошлого вызова для slot (0 — строка статуса, 1 — measure)
 	std::wstring LastProblem();             // почему кадр не нарисован (пусто — всё в порядке)
 
-	// офлайн-проверка и поток: расчёт кадра нашим путём (буфер stride = (w+3)&~3)
+	// офлайн-проверка и поток: расчёт кадра путём ScInterp (буфер stride = (w+3)&~3)
 	static bool RenderFrame(const std::vector<BYTE>& in, const ScMap& m, std::vector<BYTE>& out, ScKernel k, std::wstring* why);
 
 protected:
@@ -148,7 +148,7 @@ protected:
 private:
 	void ThreadProc();
 	void FaThreadProc();                    // 15.12d A2
-	void UpdateFaThOn();                    // 15.12d A2: m_faThOn = Edan on && FA mode on && before_lcc
+	void UpdateFaThOn();                    // 15.12d A2: m_faThOn = ACI on && FA mode on && before_lcc
 	void Blit(HDC dc);                      // m_out -> окно (главный поток, под m_outLock)
 	struct PalBmi { BITMAPINFOHEADER h; RGBQUAD pal[256]; };
 	static void BlitBuf(HDC dc, const BYTE* d8, const DWORD* d32, int w, int h, PalBmi& bmi);   // без замков
@@ -193,22 +193,22 @@ private:
 	bool m_out32On = false;
 	BITMAPINFOHEADER m_bmi32{};
 
-	// Edan-цепочка
-	std::atomic<bool> m_edanOn{ false };
+	// ACI-цепочка
+	std::atomic<bool> m_aciOn{ false };
 	std::vector<BYTE> m_iq;                 // под m_inLock: последний кадр I/Q (строки RF подряд, как в буфере)
-	EdanIqGeom m_iqGeom;                    // под m_inLock
+	AciIqGeom m_iqGeom;                    // под m_inLock
 	long long m_iqSeq = 0;                  // под m_inLock
 	std::atomic<long long> m_iqIn{ 0 };     // кадров I/Q получено
 	std::atomic<unsigned long long> m_iqLastTick{ 0 };   // GetTickCount64 последнего кадра I/Q
-	std::mutex m_edanLock;                  // m_edanP, m_edanCal/Tgt, m_edanProfVer, m_edanThreads, m_edanSt*
-	EdanParams m_edanP;
-	EdanProfile m_edanCal, m_edanTgt;
-	int m_edanProfVer = 0, m_edanThreads = 4;
-	EdanStatus m_edanSt;
-	double m_edanSum[2] = { 0, 0 }, m_edanMax[2] = { 0, 0 }; long long m_edanCnt[2] = { 0, 0 };
+	std::mutex m_aciLock;                  // m_aciP, m_aciCal/Tgt, m_aciProfVer, m_aciThreads, m_aciSt*
+	AciParams m_aciP;
+	AciProfile m_aciCal, m_aciTgt;
+	int m_aciProfVer = 0, m_aciThreads = 4;
+	AciStatus m_aciSt;
+	double m_aciSum[2] = { 0, 0 }, m_aciMax[2] = { 0, 0 }; long long m_aciCnt[2] = { 0, 0 };
 	double m_lccSum[2] = { 0, 0 }, m_lccMax[2] = { 0, 0 };
-	double m_efaSum[2] = { 0, 0 }, m_efaMax[2] = { 0, 0 };     // 15.12b: Edan frame averaging time
-	EdanFaParams m_edanFaP;                 // under m_edanLock
+	double m_efaSum[2] = { 0, 0 }, m_efaMax[2] = { 0, 0 };     // 15.12b: ACI frame averaging time
+	AciFaParams m_aciFaP;                 // under m_aciLock
 	std::atomic<bool> m_faReset{ true }, m_frozen{ false }, m_redraw{ false };
 	long long m_iqT = 0;                    // under m_inLock: arrival time of the last I/Q frame, us (steady clock)
 	std::atomic<long long> m_iqLastUs{ 0 };
@@ -219,7 +219,7 @@ private:
 	std::thread m_faThread;
 	std::atomic<bool> m_faThDone{ false };
 	std::atomic<bool> m_faThOn{ false };
-	struct FaQItem { std::vector<BYTE> buf; EdanIqGeom g; long long tUs = 0; };
+	struct FaQItem { std::vector<BYTE> buf; AciIqGeom g; long long tUs = 0; };
 	std::mutex m_fqLock;                    // m_fq, m_fqFree (held only to move buffers)
 	std::condition_variable m_fqCv;
 	std::deque<FaQItem> m_fq;
@@ -228,13 +228,13 @@ private:
 	std::atomic<bool> m_faResetTh{ true };
 	std::mutex m_avgLock;                   // m_avgL, m_avgGeom, m_avgT, m_avgFresh, m_avgPub, m_fath*
 	std::vector<float> m_avgL;              // last averaged L [L][R]
-	EdanIqGeom m_avgGeom; long long m_avgT = 0; bool m_avgFresh = false;
+	AciIqGeom m_avgGeom; long long m_avgT = 0; bool m_avgFresh = false;
 	std::atomic<long long> m_avgSeq{ 0 };   // changed under m_inLock (output thread wait)
 	struct FaPub { int mode = 0; long long frames = 0; double dtMs = 0, alpha = 0, kLo = 0, kHi = 0; };
 	FaPub m_avgPub;
 	double m_fathSum[2] = { 0, 0 }, m_fathMax[2] = { 0, 0 }, m_levSum[2] = { 0, 0 }, m_levMax[2] = { 0, 0 }; long long m_fathCnt[2] = { 0, 0 };
-	std::function<void(const std::vector<float>&, const std::vector<float>&, const EdanIqGeom&, long long)> m_faTap;
-	EdanShot m_shot;                        // under m_edanLock   // 15.12c: time of Freeze (I/Q frames within 200 ms after it - still live)
+	std::function<void(const std::vector<float>&, const std::vector<float>&, const AciIqGeom&, long long)> m_faTap;
+	AciShot m_shot;                        // under m_aciLock   // 15.12c: time of Freeze (I/Q frames within 200 ms after it - still live)
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };
 	// banner (15.12)
@@ -248,11 +248,11 @@ private:
 	std::atomic<bool> m_calibWorking{ false };
 	std::mutex m_calibLock;                 // m_calib*
 	std::vector<std::vector<BYTE>> m_calibFrames;
-	EdanIqGeom m_calibGeom;
+	AciIqGeom m_calibGeom;
 	HWND m_calibNotify = NULL; UINT m_calibMsg = 0;
 	std::thread m_calibThread;
 	bool m_calibOk = false; std::wstring m_calibErr;
 	std::vector<double> m_calibZ, m_calibP;
 	int m_calibN = 0;
-	double m_calibFloor = 0.5;              // level_floor на начало калибровки (ini [edan])
+	double m_calibFloor = 0.5;              // level_floor на начало калибровки (ini [aci])
 };

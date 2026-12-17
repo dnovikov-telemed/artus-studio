@@ -30,7 +30,7 @@ inline ScRfWin ScRfWinFull(long linesMin, long linesMax, long depthMin, long dep
 	return w;
 }
 
-// I+Q frame against the window and depth: empty = fine, else a warning text (Edan / ACI status line)
+// I+Q frame against the window and depth: empty = fine, else a warning text (ACI status line)
 inline std::wstring ScRfWinFrameWarning(int beams, int samples, double dzMm, double z0Mm, const ScRfWin& full, long curDepth)
 {
 	std::wstring w;

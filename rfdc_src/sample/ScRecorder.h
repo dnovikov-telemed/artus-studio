@@ -44,8 +44,8 @@ struct ScRecMeta                      // описание записи для he
 	// ArtUs Studio шаг 2: FA (для fa_offline.exe)
 	bool faOn = false; double faTau = 0, faThr = 0, faWin = 0, beamPitchMm = 0, dzMm = 0; int faPct = 20; int faMode = 0; double faThrLevels = 10;
 	std::string lccJson, deviceJson;    // 15.12: blocks lcc and device (UTF-8 JSON objects); empty - not written
-	std::string edanFaJson;             // 15.12b: block edan_fa (frame averaging of the Edan chain + view)
-	std::string edanJson;               // Edan-цепочка (11.12): объект {enabled, gain, dr, tgc[8], tgc_mode, edan_raster, calib_file, target_file} (UTF-8); пусто — не писать
+	std::string aciFaJson;             // 15.12b: block aci_fa (frame averaging of the ACI chain + view)
+	std::string aciJson;               // ACI-цепочка (11.12): объект {enabled, gain, dr, tgc[8], tgc_mode, reference_raster, calib_file, target_file} (UTF-8); пусто — не писать
 };
 
 class ScInputRecorder : public ScFrameSink

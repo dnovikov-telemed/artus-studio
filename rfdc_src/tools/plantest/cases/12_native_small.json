@@ -1,7 +1,7 @@
 {
   "plan_id": "PLAN-20261126-PERF",
   "experiment": "EXP-20261126-PERF",
-  "description": "Производительность: штатный вывод против нашего, full/tiny, Low и High, 20 мм",
+  "description": "Производительность: штатный вывод против ScInterp, full/tiny, Low и High, 20 мм",
   "settle_frames": 30,
   "steps": [
     {"op": "operator", "message": "Поставьте датчик на фантом. Не двигайте до конца замера."},

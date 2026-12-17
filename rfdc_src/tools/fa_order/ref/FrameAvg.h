@@ -62,7 +62,7 @@ public:
 	// in/out: beams строк по pitch байт (как input Usgfw2); в out пишутся первые points байт каждой строки, остальное копируется.
 	// tUs — метка времени кадра, мкс (важны только разности). При p.on == false — копия и сброс состояния.
 	void Process(const uint8_t* in, int beams, int points, int pitch, const FaGeom& g, long long tUs, uint8_t* out);
-	// 15.12 (Edan chain, mode adaptive): float gray 0..255 (before rounding to 8 bits). Input in 8.8 fixed point:
+	// 15.12 (ACI chain, mode adaptive): float gray 0..255 (before rounding to 8 bits). Input in 8.8 fixed point:
 	// x256 = round(g*256) (0..65280); for integer g the result is bitwise the same as Process on uint8 input.
 	// in/out: beams rows of pitch elements (in - float, out - bytes).
 	void ProcessF(const float* in, int beams, int points, int pitch, const FaGeom& g, long long tUs, uint8_t* out);

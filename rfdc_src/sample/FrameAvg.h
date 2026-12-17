@@ -26,7 +26,7 @@ struct FaParams
 	double thrLevels = 10;  // простой режим: порог T, уровней яркости (1..40)
 };
 
-// 15.12c (C:\rx\TASK_artus_studio_fa_order.md): input in dB (Edan chain, FA before LCC on the native I+Q grid).
+// 15.12c (C:\rx\TASK_artus_studio_fa_order.md): input in dB (ACI chain, FA before LCC on the native I+Q grid).
 // Level L = 20*lg(|I+jQ| + 0.5) lies in -6.03..+93.33 dB (int16 I, Q). Mapping to the 8.8 input of the algorithm:
 // u = (L + FA_DB_OFFSET) * FA_DB_LEVELS "levels" (0.59..254.9 for that range, no clipping), x256 = round(u * 256).
 // 1 level = 1/2.56 = 0.390625 dB; threshold thr_db -> thrLevels = thr_db * 2.56; quantisation step 1/655.36 dB.
@@ -78,7 +78,7 @@ public:
 	// in/out: beams строк по pitch байт (как input Usgfw2); в out пишутся первые points байт каждой строки, остальное копируется.
 	// tUs — метка времени кадра, мкс (важны только разности). При p.on == false — копия и сброс состояния.
 	void Process(const uint8_t* in, int beams, int points, int pitch, const FaGeom& g, long long tUs, uint8_t* out);
-	// 15.12 (Edan chain, mode adaptive): float gray 0..255 (before rounding to 8 bits). Input in 8.8 fixed point:
+	// 15.12 (ACI chain, mode adaptive): float gray 0..255 (before rounding to 8 bits). Input in 8.8 fixed point:
 	// x256 = round(g*256) (0..65280); for integer g the result is bitwise the same as Process on uint8 input.
 	// in/out: beams rows of pitch elements (in - float, out - bytes).
 	void ProcessF(const float* in, int beams, int points, int pitch, const FaGeom& g, long long tUs, uint8_t* out);

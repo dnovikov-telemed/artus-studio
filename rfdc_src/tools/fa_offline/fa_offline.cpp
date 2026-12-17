@@ -55,16 +55,16 @@ static bool ReadFrame(FILE* f, FrmHdr& h, std::vector<uint8_t>& d)
 	return fread(d.data(), 1, h.nbytes, f) == h.nbytes;
 }
 
-// 15.12b: variant for float gray of the Edan chain (mode adaptive of [edan_fa]).
-// fa_offline.exe --float <frames.efa> [<reference.efo>]: frames from edantest (EdanChain::LastGrayT, beam rows [nx][nz]),
+// 15.12b: variant for float gray of the ACI chain (mode adaptive of [aci_fa]).
+// fa_offline.exe --float <frames.efa> [<reference.efo>]: frames from acitest (AciChain::LastGrayT, beam rows [nx][nz]),
 // FrameAverager::ProcessF (the same code as in ArtUs Studio); output -> <frames>.offline.efo; with a reference - bitwise comparison.
 #pragma pack(push, 1)
 struct EfaHdr { char magic[4]; int32_t frames, nx, nz; double tauS, thr, thrLevels, winMm; int32_t sigmaPct, mode; double dxMm, dzMm; };
 #pragma pack(pop)
 // 15.12c (C:\rx\TASK_artus_studio_fa_order.md): EFA2 - frames of level L (dB, float) on the native I+Q grid, rows = depth samples
-// ([nx = L][nz = R], dxMm = depth step, dzMm = beam step), as EdanFa::ProcessL gives them to FrameAverager:
+// ([nx = L][nz = R], dxMm = depth step, dzMm = beam step), as referenceFa::ProcessL gives them to FrameAverager:
 // x256 = FaDbToX256(L) -> ProcessX16 -> averaged L = FaX256ToDb(S). Output <file>.offline.efo2 (float, per frame), compared bitwise
-// with <reference.efo2> (EdanFa::AvgL of the chain). Per frame also: share of samples with motion, mean / min / max weight k.
+// with <reference.efo2> (AciFa::AvgL of the chain). Per frame also: share of samples with motion, mean / min / max weight k.
 static int FloatModeDb(FILE* f, const EfaHdr& h, const std::wstring& fin, const std::wstring& fref)
 {
 	FaParams p; p.on = true; p.tauS = h.tauS; p.thr = h.thr; p.thrLevels = h.thrLevels; p.winMm = h.winMm; p.sigmaPct = h.sigmaPct; p.mode = h.mode;
