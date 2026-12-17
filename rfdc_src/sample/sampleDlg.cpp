@@ -1989,6 +1989,8 @@ void CsampleDlg::OnClose()
 	if (m_pwrf_controls != NULL)
 		m_pwrf_controls->DestroyWindow();
 
+	if (m_cal.Running()) ScCalAbort(L"program closed");	// 18.12: controls back before the exit
+	if (m_cal.worker.joinable()) m_cal.worker.join();
 	ScWdStop();	// BUGS п.3: сторож — не следить за закрытием
 	ScAciApplyStatsLog(L"exit");
 	if (ScDarkUi::Applied()) ScLog(L"[UI] dark interface at exit: %s", ScDarkUi::Stats().c_str());
@@ -2076,6 +2078,9 @@ BEGIN_MESSAGE_MAP(CsampleDlg, CDialog)
 	ON_MESSAGE(WM_MESSAGE_SC_TEST_DENSITY, &CsampleDlg::OnScTestDensity)	// 15.12d A3: test without the device (tools\ini_ui_test)
 	ON_MESSAGE(WM_MESSAGE_SC_ACI, &CsampleDlg::OnScAci)		// C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
 	ON_MESSAGE(WM_MESSAGE_SC_ACI_CALIB, &CsampleDlg::OnScAciCalib)	// C:\rx 11.12: калибровка ACI рассчитана
+	ON_MESSAGE(WM_MESSAGE_SC_CALTAB, &CsampleDlg::OnScCalTab)		// C:\rx 18.12: Calibration tab buttons
+	ON_MESSAGE(WM_MESSAGE_SC_CALGRAB, &CsampleDlg::OnScCalGrab)	// C:\rx 18.12: raw I+Q frames captured
+	ON_MESSAGE(WM_MESSAGE_SC_CALCALC, &CsampleDlg::OnScCalCalc)	// C:\rx 18.12: calibration step calculated
 
 END_MESSAGE_MAP()
 
@@ -2571,6 +2576,12 @@ void CsampleDlg::ScMetaUpdate(const wchar_t* why, bool forceLog)
 bool CsampleDlg::ScHandleKey(UINT vk)
 {
 	ScWdScope wd_(L"ScHandleKey (F2–F11)");
+	// 18.12: during a calibration pass Esc aborts it; the F keys that change the chain or reload the ini wait for its end
+	if (m_cal.Running())
+	{
+		if (vk == VK_ESCAPE) { ScCalAbort(L"Esc"); return true; }
+		if (vk == VK_F2 || vk == VK_F4 || vk == VK_F9 || vk == VK_F12) { ScCalMsg(L"Calibration pass running - this key waits for its end (Esc aborts the pass)", true); return true; }
+	}
 	if (vk == VK_F11)
 	{
 		if (m_cmp_wnd.GetSafeHwnd() == NULL)
@@ -2670,6 +2681,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 			if (m_dark_ui && !ScDarkUi::Applied()) { ScDarkUi::Apply(CDialog::m_hWnd); m_dark_applied = true; vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface ON"; ScLog(L"[ACI] dark interface applied (F9): %s", ScDarkUi::Report().c_str()); }
 			else if (!m_dark_ui && ScDarkUi::Applied()) { ScDarkUi::Remove(CDialog::m_hWnd); vw += std::wstring(vw.empty() ? L"" : L"; ") + L"dark interface off (system look)"; ScLog(L"[ACI] dark interface removed (F9, dark_ui=0)"); }
 			else if (m_dark_ui && !vw.empty()) ScDarkUi::Redraw(CDialog::m_hWnd);
+			if (!m_cal.Running()) { ScCalLoadIni(); ScCalBuildGrid(L"F9"); ScCalUpdateActive(L"F9"); m_cal_page.SetHeader(ScCalHeaderText()); }	// 18.12: [calib], active.json
 			ScAciSelectCalib(L"F9", true);
 			std::wstring m = std::wstring(L"F9: [aci] reloaded - ACI chain ") + (m_aci_on ? L"ON" : L"off") + L"; " + (ch.empty() ? L"constants unchanged" : L"constants: " + ch)
 				+ L" | [lcc]: " + ScLccStr(m_aci.lcc) + (lc.empty() ? L", unchanged" : L"; changes: " + lc)
@@ -3055,6 +3067,7 @@ void CsampleDlg::PlanTick()
 	RecTick();      // C:\rx 25.11: сценарий длинной записи входа (смена шагов, обратный отсчёт, конец)
 	ScFaTick();     // ArtUs Studio шаг 2: метрики FA
 	ScAciTick();   // ACI-цепочка (11.12): профиль P_cal по датчику/частоте/фокусу, состояние, калибровка
+	ScCalTick();   // 18.12: Calibration tab passes
 	// контроль «кадры идут» и кадр/с — всегда
 	long fr = m_sc ? m_sc->FramesIn() : 0;
 	if (fr != m_plan_last_frames) { m_plan_last_frames = fr; m_plan_last_frames_t = now; }
@@ -4483,6 +4496,7 @@ BOOL CsampleDlg::OnInitDialog()
 		m_main_tab_ctrl.InsertItem(2, &te);
 		m_aci_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
 		m_aci_page.ShowWindow(SW_HIDE);
+		ScCalInit();		// 18.12: Calibration tab (last tab; ini [calib], active.json) - before the profile choice
 		ScAciSelectCalib(L"startup", true);
 		{
 			const bool want = m_aci_on;
@@ -4525,6 +4539,13 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 	// ArtUs Studio шаг 2: вкладка «Frame Averaging» вставлена второй (индекс 1); 11.12: «ACI» — третьей (индекс 2); остальные сдвинуты на 2
 	const bool faTab = (idx == 1);
 	const bool aciTab = m_aci_page.GetSafeHwnd() && (idx == 2);
+	const bool calTab = m_cal_page.GetSafeHwnd() && idx == m_cal_tab_idx;		// 18.12: Calibration - the last tab
+	if (m_cal_page.GetSafeHwnd())
+	{
+		HWND hf = ::GetFocus();
+		if (!calTab && hf && (hf == m_cal_page.GetSafeHwnd() || ::IsChild(m_cal_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
+		m_cal_page.ShowWindow(calTab ? SW_SHOW : SW_HIDE);
+	}
 	if (m_fa_page.GetSafeHwnd())
 	{
 		// BUGS п.3: фокус не должен оставаться в скрытой вкладке
@@ -4538,7 +4559,7 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 		if (!aciTab && hf && (hf == m_aci_page.GetSafeHwnd() || ::IsChild(m_aci_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
 		m_aci_page.ShowWindow(aciTab ? SW_SHOW : SW_HIDE);
 	}
-	if (faTab || aciTab) idx = -1;
+	if (faTab || aciTab || calTab) idx = -1;
 	else if (idx > 1) idx -= m_aci_page.GetSafeHwnd() ? 2 : 1;
 
 	if (idx == 0)
@@ -13521,12 +13542,37 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 {
 	AciAcq a = ScAciAcq();
 	const std::wstring pn = ScAciProbeFile(a.probe);
-	wchar_t kb[200]; swprintf_s(kb, L"%s|%s|%ld|%ld", pn.c_str(), ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus);
+	// 18.12 (TASK_artus_studio_calibration_tab.md, item 6): with an active set (C:\rx\calib\active.json) the density is a key too
+	LONG densNow = 0; if (m_cal_active_ok && b_lines_density_ctrl) b_lines_density_ctrl->get_Current(&densNow);
+	wchar_t kb[240]; swprintf_s(kb, L"%s|%s|%ld|%ld%s", pn.c_str(), ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus, m_cal_active_ok ? (L"|" + ScPlanDensityName(densNow) + L"|" + m_cal_active_dir).c_str() : L"");
 	if (!force && m_aci_calib_key == kb) return false;
 	m_aci_calib_key = kb;
 	std::wstring chosen, note;
 	const std::wstring over = EdIniStr(m_sc_ini.c_str(), L"calib", L"");
-	if (!over.empty())
+	// active set: exact point, or interpolation between focuses (linear) and powers (linear in dB); else the single files below (fallback)
+	bool fromSet = false; AciProfile setCal; std::wstring setNote;
+	m_aci_pick = ScCal::Pick(); m_aci_pick_str.clear();
+	if (over.empty() && m_cal_active_ok)
+	{
+		ScCal::Pick pk; std::wstring err;
+		const bool okp = ScCal::Choose(m_cal_active, (long)std::lround(a.freqMHz * 1e6), ScPlanDensityName(densNow), (double)a.focus, (double)a.power, pk);
+		if (okp && ScCal::Blend(pk, setCal, &err))
+		{
+			std::wstring mm, serialNow;
+			if (probe) { BSTR b = NULL; if (SUCCEEDED(probe->get_SerialNumber(0, &b)) && b) { serialNow = b; SysFreeString(b); } }
+			if (_wcsicmp(m_cal_active.probe.c_str(), a.probe.c_str()) != 0) mm += L"set probe " + m_cal_active.probe + L" != " + a.probe + L"; ";
+			if (m_cal_active.serial != L"unavailable" && !serialNow.empty() && m_cal_active.serial != serialNow) mm += L"set serial " + m_cal_active.serial + L" != " + serialNow + L"; ";
+			const std::wstring apNow = m_aci_apod_in_use.empty() ? L"unknown" : m_aci_apod_in_use;
+			if (m_cal_active.apodInUse != apNow) mm += L"set apodization " + m_cal_active.apodInUse + L" != " + apNow + L"; ";
+			if (!mm.empty()) { mm.resize(mm.size() - 2); pk.mode = L"not exact"; pk.note += (pk.note.empty() ? L"" : L"; ") + std::wstring(L"WARNING: ") + mm; }
+			fromSet = true;
+			m_aci_pick = pk; m_aci_pick_str = ScCal::PickStr(pk);
+			chosen = m_cal_active.dir; note = L"active set: " + m_aci_pick_str;
+		}
+		else setNote = L"active set " + m_cal_active.dir + L": " + (okp ? err : pk.note) + L" -> fallback; ";
+	}
+	if (fromSet) {}
+	else if (!over.empty())
 	{
 		// 15.12: P_cal only from calib_dir - a folder in ini [aci] calib is ignored
 		const std::wstring fn = EdFileName(over);
@@ -13593,9 +13639,19 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 		if (best) chosen = best->path;
 		else note = L"no calib_*.csv files in " + m_aci_dir + L" - run Calibration (CIRS)";
 	}
+	if (!fromSet)
+	{
+		m_aci_pick.mode = over.empty() ? L"fallback" : L"ini";
+		if (!chosen.empty()) m_aci_pick.w.push_back({ chosen, 1.0 });
+		m_aci_pick.note = setNote + (over.empty() ? (m_cal_active_ok ? L"" : L"no active set for this probe; ") : L"") + note;
+		m_aci_pick_str = m_aci_pick.mode + L": " + EdFileName(chosen) + L" (" + m_aci_pick.note + L")";
+		note = setNote + note;
+	}
+	m_aci_calib_mode = m_aci_pick.mode;
 	AciProfile cal, tgt;
 	std::wstring err;
-	bool ok = !chosen.empty() && cal.Load(chosen, &err);
+	bool ok = fromSet || (!chosen.empty() && cal.Load(chosen, &err));
+	if (fromSet) cal = setCal;
 	if (ok && !tgt.Load(m_aci_target_file, &err)) ok = false;
 	if (!ok && !err.empty()) note += L"; ERROR: " + err;
 	const bool changed = chosen != m_aci_calib_file || ok != m_aci_profiles_ok;
@@ -13623,6 +13679,10 @@ std::string CsampleDlg::ScAciJson()
 		c.tgcSigmaFrac, c.tgcBumpSigmaFrac, c.linePitchMm, c.samplePitchMm, c.aaFwhmFrac, c.levelFloor);
 	j += b;
 	j += "\"calib_file\": " + ScJsonStr(m_aci_calib_file) + ", \"calib_match\": " + ScJsonStr(m_aci_calib_note) + ", \"target_file\": " + ScJsonStr(m_aci_target_file);
+	// 18.12: profile choice - mode exact / interpolated / not exact / fallback / ini, files with weights
+	j += ", \"calib_mode\": " + ScJsonStr(m_aci_calib_mode) + ", \"calib_set\": " + ScJsonStr(m_aci_calib_mode == L"fallback" || m_aci_calib_mode == L"ini" ? std::wstring() : m_cal_active_dir) + ", \"calib_weights\": [";
+	for (size_t i = 0; i < m_aci_pick.w.size(); i++) { char wb[48]; sprintf_s(wb, "%.4f", m_aci_pick.w[i].second); j += std::string(i ? ", " : "") + "{\"file\": " + ScJsonStr(m_aci_pick.w[i].first) + ", \"weight\": " + wb + "}"; }
+	j += "], \"calib_note\": " + ScJsonStr(m_aci_pick.note);
 	sprintf_s(b, ", \"rf_source_point\": %d}", (int)rf_data_source_point_id);
 	j += b;
 	return j;

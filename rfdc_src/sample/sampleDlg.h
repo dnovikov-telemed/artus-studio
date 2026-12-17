@@ -38,9 +38,10 @@
 #include "ScDisplay.h"      // C:\rx 25.11: вывод ScInterp в главном окне
 #include "ScRecorder.h"     // C:\rx 25.11: длинная запись входа (ArtUs Studio, шаг 1)
 #include "ScFaPage.h"       // C:\rx 25.11: вкладка «Frame Averaging» (ArtUs Studio, шаг 2)
-#include "ScAciPage.h"     // C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
-#include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
-#include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
+#include "ScAciPage.h"     // C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
+#include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
+#include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
+#include "ScCalibRun.h"      // C:\rx 18.12: Calibration tab (passes, set folder, active.json)
 
 #include <iostream>
 #include <fstream>
@@ -518,6 +519,46 @@ private:
 	std::wstring ScAciStatusText(bool forLog);
 	afx_msg LRESULT OnScAci(WPARAM, LPARAM);
 	afx_msg LRESULT OnScAciCalib(WPARAM, LPARAM);
+	// 18.12 (TASK_artus_studio_calibration_tab.md): Calibration tab - ScCalibRun.cpp
+	CScCalibPage m_cal_page; int m_cal_tab_idx = -1;
+	ScCalRun m_cal;
+	std::vector<FREQUENCY3> m_cal_freqs; std::vector<double> m_cal_focus_mm; std::vector<long> m_cal_powers; std::vector<std::pair<std::wstring, long>> m_cal_dens;
+	bool m_cal_grid_sdk = false; int m_cal_npoints = 0;
+	std::wstring m_cal_root;                // ini [calib] dir (C:\rx\calib)
+	double m_cal_depth_mm = 50, m_cal_qc_corr = 0.99, m_cal_qc_excl = 0.10, m_cal_qc_env = 0.5, m_cal_excl_db = 3;
+	std::vector<std::wstring> m_cal_ini_freq_off, m_cal_ini_focus, m_cal_ini_focus_on, m_cal_ini_power_on, m_cal_ini_dens;
+	std::wstring m_cal_active_dir, m_cal_active_note; ScCal::SetInfo m_cal_active; bool m_cal_active_ok = false;
+	std::wstring m_cal_probe_seen; ULONGLONG m_cal_idle_t = 0;
+	ScCal::Pick m_aci_pick; std::wstring m_aci_pick_str, m_aci_calib_mode;	// profile choice from the active set (or fallback)
+	void ScCalInit();
+	void ScCalLoadIni();
+	void ScCalSaveIni();
+	void ScCalBuildGrid(const wchar_t* why);
+	void ScCalMakePoints(std::vector<ScCalPoint>& pts, std::vector<ScCalAir>& air);
+	void ScCalUpdateCounts();
+	std::wstring ScCalHeaderText();
+	void ScCalUpdateActive(const wchar_t* why);
+	void ScCalMsg(const std::wstring& s, bool error, bool beep = true);
+	void ScCalStart(ScCalKind kind);
+	void ScCalAbort(const wchar_t* why);
+	void ScCalTick();
+	bool ScCalApplyPoint(const FREQUENCY3& f, long dens, double focusMm, int powerTag, long& powerAct, double& focusAct, std::wstring& err);
+	bool ScCalSave(std::wstring& err);
+	std::wstring ScCalRestore();
+	bool ScCalForce(std::wstring& err);
+	bool ScCalRfFull(std::wstring& note);
+	void ScCalPrompt();
+	void ScCalNext();
+	void ScCalFinish(bool aborted, const wchar_t* why);
+	std::wstring ScCalFinishPhantom(bool aborted);
+	std::wstring ScCalWriteAir(bool aborted);
+	void ScCalWriteSummary(const wchar_t* stage, bool aborted);
+	bool ScCalReportPng(std::wstring& note);
+	std::wstring ScCalPointName(const ScCalPoint& p, bool file);
+	std::wstring ScCalProgress();
+	afx_msg LRESULT OnScCalTab(WPARAM, LPARAM);
+	afx_msg LRESULT OnScCalGrab(WPARAM, LPARAM);
+	afx_msg LRESULT OnScCalCalc(WPARAM, LPARAM);
 	// LCC (15.12, C:\rx\TASK_artus_studio_lcc.md): ini [lcc], F12 A/B, header.json blocks lcc and device
 	std::wstring ScLccLoadIni(const wchar_t* why);	// returns changes ("ERROR ..." if invalid) for the F9 message
 	void ScLccSaveIni();

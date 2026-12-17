@@ -99,7 +99,7 @@ public:
 	void SetAciParams(const AciParams& p);
 	void SetAciProfiles(const AciProfile& calib, const AciProfile& target);
 	void SetAciThreads(int n);
-	bool WantsIq() const { return (m_on.load() && m_aciOn.load()) || m_calibLeft.load() > 0; }
+	bool WantsIq() const { return (m_on.load() && m_aciOn.load()) || m_calibLeft.load() > 0 || m_grabLeft.load() > 0; }
 	void OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g);   // поток RF: только копия под try_lock
 	AciStatus GetAciStatus(int slot);                      // slot 0 — вкладка/лог, 1 — резерв
 	// 15.12d tests (tools\fa_rate): called in the FA thread for every averaged frame: L given to FA, averaged L, geometry, time, us
@@ -121,6 +121,12 @@ public:
 	bool CancelCalib();                                      // только на этапе сбора кадров (true — отменено)
 	int CalibCollected();                                    // сколько кадров уже собрано
 	bool TakeCalibResult(std::vector<double>& zq, std::vector<double>& pq, AciIqGeom& g, int& frames, std::wstring& err);
+	// 18.12 (TASK_artus_studio_calibration_tab.md): raw I+Q capture for the Calibration tab - skip frames, then n frames in a row
+	// (copies of the device buffers). When done (or on a geometry change) PostMessage(notify, msg, ok 1/0, id).
+	bool StartGrab(int skip, int n, HWND notify, UINT msg, int id, std::wstring* why);
+	void CancelGrab();
+	int GrabCollected();                                     // frames taken so far (skipped ones not counted)
+	bool TakeGrab(std::vector<std::vector<BYTE>>& frames, AciIqGeom& g, std::wstring& err);
 	static std::shared_ptr<ScMap> BuildAciMap(const ScMap& nat, int nz, int nx, double outDz, double outDx, const AciIqGeom& g, std::wstring* note);
 
 	// --- счётчики (накопительные) ---
@@ -244,6 +250,10 @@ private:
 	bool m_bannerShown = false;            // output thread: banner was drawn on the last frame
 	void DrawBanner(HDC dc, int w, int h); // output thread / WM_PAINT, no other locks held
 	// калибровка
+	std::atomic<int> m_grabLeft{ 0 };        // 18.12 raw capture (StartGrab)
+	std::mutex m_grabLock;
+	int m_grabSkip = 0, m_grabId = 0; HWND m_grabNotify = NULL; UINT m_grabMsg = 0;
+	std::vector<std::vector<BYTE>> m_grabFrames; AciIqGeom m_grabGeom; bool m_grabOk = false; std::wstring m_grabErr;
 	std::atomic<int> m_calibLeft{ 0 };
 	std::atomic<bool> m_calibWorking{ false };
 	std::mutex m_calibLock;                 // m_calib*

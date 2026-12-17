@@ -5,6 +5,8 @@
 #           Detail DR moved on Low and remembered; ini after exit has detail_dr_high / _medium / _low
 #   a4    - knee mode list: flat -> exit -> start: flat; return_bright -> exit -> start: return_bright
 #   shots - main window + tabs ACI, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
+#   calshots - 18.12 (TASK_artus_studio_calibration_tab.md): Calibration tab (the last tab): snapshot; Phantom / Air / Verify in test mode
+#           (error message + beep expected, nothing starts); a grid checkbox off and on (point count changes); Abort with no pass
 # Every start: if sc_interp.log shows acquisition (frames/s > 0) the program is closed at once and this is written to the output.
 # py ini_ui_test.py <step> <out dir> [prefix]
 import ctypes, ctypes.wintypes as W, subprocess, time, os, sys, re, glob, configparser
@@ -294,5 +296,52 @@ elif step == 'shots':
     m = re.findall(r'dark interface applied.*', t) or re.findall(r'\[TEST\].*', t)
     say('log:', m[-1][:900] if m else 'dark interface not applied (dark_ui=0)')
     app.stop()
+elif step == 'calshots':
+    # 18.12: Calibration tab - the last tab; the tab strip is scrolled with WM_HSCROLL (SB_THUMBPOSITION) until the tab is visible
+    prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
+    app = App().start()
+    n = u32.SendMessageW(app.tab, 0x1304, 0, 0)      # TCM_GETITEMCOUNT
+    idx = n - 1
+    ud = u32.FindWindowExW(app.tab, None, 'msctls_updown32', None)
+    for first in range(n):
+        u32.SendMessageW(app.tab, WM_HSCROLL, (first << 16) | 4, ud or 0)    # SB_THUMBPOSITION
+        time.sleep(0.15)
+        cur = app.tab_click(idx)
+        if cur == idx: break
+    say('tabs %d, Calibration tab index %d, selected %d' % (n, idx, cur))
+    page = u32.GetDlgItem(app.tab, 0x5CEE)
+    say('Calibration page window: %s' % ('found' if page else 'NOT FOUND'))
+    def texts():
+        allw = []
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def cb(h, l): allw.append(h); return True
+        u32.EnumChildWindows(page, cb, 0)
+        return [re.sub(r'\s+', ' ', title(h)) for h in allw if title(h)]
+    def shot(name):
+        p = app.shot(os.path.join(OUT, '%s_%s.png' % (prefix, name))); say('snapshot', p)
+    shot('calibration')
+    tx = texts()
+    say('texts on the tab (%d):' % len(tx)); [say('   ', s[:200]) for s in tx]
+    BM_CLICK = 0xF5
+    for bid, name in ((3240, 'Phantom pass'), (3241, 'Air pass'), (3242, 'Verify'), (3243, 'Abort')):
+        b = u32.GetDlgItem(page, bid)
+        en = u32.IsWindowEnabled(b)
+        u32.PostMessageW(b, BM_CLICK, 0, 0); time.sleep(1.2)
+        st = [s for s in texts() if 'not started' in s or 'Abort' in s and 'no pass' in s]
+        say('%s (enabled %d): title "%s"; tab: %s' % (name, en, re.sub(r'\s+', ' ', title(app.h))[:160], st[-1][:160] if st else '-'))
+        if bid == 3240: shot('calibration_phantom_testmode')
+    cnt0 = [s for s in texts() if s.startswith('Phantom pass:')]
+    cb1 = u32.GetDlgItem(page, 3201)
+    u32.PostMessageW(cb1, BM_CLICK, 0, 0); time.sleep(1.0)
+    cnt1 = [s for s in texts() if s.startswith('Phantom pass:')]
+    shot('calibration_grid_8mhz_off')
+    u32.PostMessageW(cb1, BM_CLICK, 0, 0); time.sleep(1.0)
+    cnt2 = [s for s in texts() if s.startswith('Phantom pass:')]
+    say('points: before "%s"' % (cnt0[0][:90] if cnt0 else '-'))
+    say('        8 MHz off "%s"' % (cnt1[0][:90] if cnt1 else '-'))
+    say('        8 MHz on again "%s" -> %s' % (cnt2[0][:90] if cnt2 else '-', 'OK (back)' if cnt0 == cnt2 and cnt0 != cnt1 else 'CHECK'))
+    app.stop()
+    sec = ini_sections().get('calib', {})
+    say('ini [calib] after exit: %s' % dict(sec))
 elif step == 'setdark':
     ini_set('display', 'dark_ui', sys.argv[3]); say('ini [display] dark_ui =', sys.argv[3])

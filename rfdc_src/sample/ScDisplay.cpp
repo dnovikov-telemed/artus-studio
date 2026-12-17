@@ -768,6 +768,27 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 	if (len < need) return;
 	m_iqIn++;
 	m_iqLastTick = EdNowTick();
+	// 18.12: raw capture for the Calibration tab
+	if (m_grabLeft.load() > 0)
+	{
+		std::lock_guard<std::mutex> gl(m_grabLock);
+		if (m_grabLeft.load() > 0)
+		{
+			if (m_grabSkip > 0) { m_grabSkip--; m_grabGeom = g; }
+			else if (!m_grabFrames.empty() && g != m_grabGeom)
+			{
+				m_grabLeft = 0; m_grabFrames.clear(); m_grabOk = false;
+				m_grabErr = L"I/Q frame geometry changed during capture (depth, line density or frequency)";
+				if (m_grabNotify) ::PostMessage(m_grabNotify, m_grabMsg, 0, m_grabId);
+			}
+			else
+			{
+				m_grabGeom = g;
+				m_grabFrames.emplace_back(buf, buf + need);
+				if (--m_grabLeft == 0) { m_grabOk = true; if (m_grabNotify) ::PostMessage(m_grabNotify, m_grabMsg, 1, m_grabId); }
+			}
+		}
+	}
 	// калибровка: n кадров подряд (копии), затем расчёт в отдельном потоке
 	if (m_calibLeft.load() > 0)
 	{
@@ -904,6 +925,37 @@ bool ScOwnDisplay::CancelCalib()
 	m_calibWorking = false;
 	m_calibOk = false; m_calibErr = L"cancelled";
 	return true;
+}
+
+bool ScOwnDisplay::StartGrab(int skip, int n, HWND notify, UINT msg, int id, std::wstring* why)
+{
+	std::lock_guard<std::mutex> g(m_grabLock);
+	if (m_grabLeft.load() > 0) { if (why) *why = L"capture already running"; return false; }
+	m_grabFrames.clear(); m_grabFrames.reserve((size_t)(std::max)(1, n));
+	m_grabSkip = (std::max)(0, skip); m_grabNotify = notify; m_grabMsg = msg; m_grabId = id;
+	m_grabOk = false; m_grabErr.clear(); m_grabGeom = AciIqGeom();
+	m_grabLeft = (std::max)(1, n);
+	return true;
+}
+
+void ScOwnDisplay::CancelGrab()
+{
+	std::lock_guard<std::mutex> g(m_grabLock);
+	m_grabLeft = 0; m_grabFrames.clear(); m_grabOk = false; m_grabErr = L"cancelled";
+}
+
+int ScOwnDisplay::GrabCollected()
+{
+	std::lock_guard<std::mutex> g(m_grabLock);
+	return (int)m_grabFrames.size();
+}
+
+bool ScOwnDisplay::TakeGrab(std::vector<std::vector<BYTE>>& frames, AciIqGeom& g, std::wstring& err)
+{
+	std::lock_guard<std::mutex> l(m_grabLock);
+	frames.swap(m_grabFrames); m_grabFrames.clear(); g = m_grabGeom; err = m_grabErr;
+	const bool ok = m_grabOk && !frames.empty(); m_grabOk = false;
+	return ok;
 }
 
 int ScOwnDisplay::CalibCollected()

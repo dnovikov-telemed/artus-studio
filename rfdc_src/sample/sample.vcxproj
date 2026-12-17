@@ -265,6 +265,9 @@
     <ClCompile Include="ScRecorder.cpp" />
     <ClCompile Include="FrameAvg.cpp" />
     <ClCompile Include="AciChain.cpp" />
+    <ClCompile Include="ScCalibMath.cpp" />
+    <ClCompile Include="ScCalibPage.cpp" />
+    <ClCompile Include="ScCalibRun.cpp" />
     <ClCompile Include="ScAciPage.cpp" />
     <ClCompile Include="ScFaPage.cpp" />
     <ClCompile Include="ScWatchdog.cpp" />
@@ -310,6 +313,9 @@
     <ClInclude Include="FrameAvg.h" />
     <ClInclude Include="AciChain.h" />
     <ClInclude Include="ScAciPage.h" />
+    <ClInclude Include="ScCalibMath.h" />
+    <ClInclude Include="ScCalibPage.h" />
+    <ClInclude Include="ScCalibRun.h" />
     <ClInclude Include="ScFaPage.h" />
     <ClInclude Include="ScWatchdog.h" />
     <ClInclude Include="ScDarkUi.h" />
