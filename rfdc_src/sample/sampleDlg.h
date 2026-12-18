@@ -588,6 +588,18 @@ private:
 	std::wstring ScAciFaParamStr();					// 15.12c: all [aci_fa] values in one line (log, F9)
 	void ScAciFaApply(const wchar_t* why, bool banner);	// banner: large mode name on the image + message + beep
 	std::string ScAciFaJson();						// block aci_fa for header.json (with "view": tint, dark_ui)
+	// 18.12 (C:\rx\TASK_artus_studio_compound.md): rolling spatial compound in the ACI chain, ini [compound], Shift+F3 Corrected / Naive
+	AciCompParams m_comp;
+	std::wstring ScCompLoadIni(const wchar_t* why);	// returns changes / errors (for the F9 message)
+	void ScCompSaveIni();
+	void ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep = true);	// to the display, tab, ini, header.json; message + beep
+	std::wstring ScCompParamStr();
+	std::wstring ScCompStatusLine(const AciCompStatus& s);
+	std::string ScCompJson();						// block compound for header.json
+	std::string m_comp_meta_json;					// under m_aci_meta_lock
+	std::atomic<long long> m_aci_sub_other{ 0 };	// Hilbert I+Q frames with nSubFrameIndex != 0 (not given to the ACI chain)
+	std::atomic<int> m_aci_sub_last{ 0 };
+	ULONGLONG m_comp_log_t = 0;
 	std::string m_aci_fa_meta_json;				// under m_aci_meta_lock
 	std::wstring ScViewLoadIni();	// 15.12d: returns palette changes / errors for the F9 message							// ini [display] dark_ui, tint_enabled, tint_rgb
 	bool m_dark_ui = true, m_dark_applied = false, m_tint = false;

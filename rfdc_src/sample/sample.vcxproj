@@ -266,6 +266,7 @@
     <ClCompile Include="FrameAvg.cpp" />
     <ClCompile Include="AciChain.cpp" />
     <ClCompile Include="ScCalibMath.cpp" />
+    <ClCompile Include="AciCompound.cpp" />
     <ClCompile Include="ScCalibPage.cpp" />
     <ClCompile Include="ScCalibRun.cpp" />
     <ClCompile Include="ScAciPage.cpp" />
@@ -314,6 +315,7 @@
     <ClInclude Include="AciChain.h" />
     <ClInclude Include="ScAciPage.h" />
     <ClInclude Include="ScCalibMath.h" />
+    <ClInclude Include="AciCompound.h" />
     <ClInclude Include="ScCalibPage.h" />
     <ClInclude Include="ScCalibRun.h" />
     <ClInclude Include="ScFaPage.h" />

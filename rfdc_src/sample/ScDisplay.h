@@ -16,6 +16,8 @@
 #include "ScInterp.h"
 #include "FrameAvg.h"   // ArtUs Studio шаг 2: адаптивное усреднение кадров
 #include "AciChain.h"  // ACI-цепочка (11.12): тракт «как reference» поверх Hilbert I+Q
+#include "AciCompound.h"  // 18.12 (TASK_artus_studio_compound.md): rolling spatial compound before L
+#include <memory>
 class ScInputRecorder;
 
 // ACI-цепочка: геометрия кадра Hilbert I+Q из буфера RF (луч j — по смещению pitchBytes·j; I — int16[2+2i], Q — int16[3+2i])
@@ -25,8 +27,30 @@ struct AciIqGeom
 	double dzMm = 0, dxMm = 0;          // шаг по глубине (c·Ts/2) и по лучам (|x_last − x_first|/(beams−1))
 	double x0Mm = 0, xStepMm = 0;       // x первого луча и шаг со знаком (по UsgBeamVector)
 	double z0Mm = 0;                    // глубина первой точки
+	// 18.12 compound: steering angle of the frame (UsgBeamVector[k].rpVector.Direction, rad) - not part of ==, so FA, capture
+	// and the raster map do not see a new geometry on every subframe; angleOk false: beams of different angles (WideView) -> as 0 deg
+	double angleRad = 0; bool angleOk = true;
+	std::shared_ptr<const std::vector<double>> beamX;   // x of every beam, mm (UsgBeamVector StartPoint.x)
 	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm; }
 	bool operator!=(const AciIqGeom& o) const { return !(*this == o); }
+};
+// 18.12: compound state for the status line, header.json and the log
+struct AciCompStatus
+{
+	bool enabled = false;               // ini [compound] enabled
+	bool active = false;                // steered subframes arrive (last within 1.5 s) and compound is on: frames go through the compound
+	int geom = ACI_COMP_CORRECTED;
+	std::vector<double> angles;         // learned set of angles, deg
+	bool levelOn = false, offsetsOn = false;   // applied in the last output
+	std::wstring note;                  // "not calibrated for ... MHz / ... deg"
+	std::wstring lastReset;
+	double freqHz = 0;
+	long long outputs = 0, waiting = 0, noZero = 0, resets = 0;   // FA thread: outputs, subframes before the set was full, set without 0 deg
+	long long steeredIn = 0, ignored = 0;   // steered subframes received; thrown away because compound is off
+	double msAvg = 0, msMax = 0, pMsAvg = 0;   // compound time per output (slot), P part
+	long long msN = 0;
+	std::wstring problem;               // last error of the compound
+	double steerAgoS = -1;              // time since the last steered subframe, s (-1: none yet)
 };
 struct AciStatus
 {
@@ -105,6 +129,12 @@ public:
 	// 15.12d tests (tools\fa_rate): called in the FA thread for every averaged frame: L given to FA, averaged L, geometry, time, us
 	void SetFaTap(std::function<void(const std::vector<float>& inL, const std::vector<float>& avgL, const AciIqGeom& g, long long tUs)> f) { m_faTap = f; }
 	void SetBanner(const std::wstring& text, int ms);       // 15.12: large text on the image for ms (e.g. "LCC ON" after F12)
+	// 18.12 compound (TASK_artus_studio_compound.md): parameters ([compound]) and transmit frequency (Hz, frequency control of the SDK)
+	void SetCompound(const AciCompParams& p);
+	void SetCompoundFreq(double hz);
+	AciCompStatus GetCompStatus(int slot);                 // slot 0 - status line, 1 - log every 5 s (timing since the last call of that slot)
+	long long IqIn() const { return m_iqIn.load(); }
+	long long FaQueued() const { return m_faQueued.load(); }
 	// 15.12b
 	void SetAciFa(const AciFaParams& p);                  // frame averaging in the ACI chain
 	void ResetAciFa() { m_faReset = true; m_faResetTh = true; }                // frequency / depth / density / probe / focus / power changed
@@ -241,6 +271,12 @@ private:
 	double m_fathSum[2] = { 0, 0 }, m_fathMax[2] = { 0, 0 }, m_levSum[2] = { 0, 0 }, m_levMax[2] = { 0, 0 }; long long m_fathCnt[2] = { 0, 0 };
 	std::function<void(const std::vector<float>&, const std::vector<float>&, const AciIqGeom&, long long)> m_faTap;
 	AciShot m_shot;                        // under m_aciLock   // 15.12c: time of Freeze (I/Q frames within 200 ms after it - still live)
+	// 18.12 compound: parameters / frequency under m_aciLock; state of the FA thread under m_avgLock
+	AciCompParams m_compP; double m_compFreq = 0;
+	std::atomic<bool> m_compEnabled{ true }, m_compActive{ false };
+	std::atomic<long long> m_compSteerUs{ 0 }, m_compSteerIn{ 0 }, m_compIgnored{ 0 };
+	AciCompStatus m_compPub;               // under m_avgLock (outputs, set, note ...)
+	double m_compSum[2] = { 0, 0 }, m_compMax[2] = { 0, 0 }, m_compPSum[2] = { 0, 0 }; long long m_compCnt[2] = { 0, 0 };
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };
 	// banner (15.12)

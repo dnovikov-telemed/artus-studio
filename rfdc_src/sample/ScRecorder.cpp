@@ -193,6 +193,7 @@ bool ScInputRecorder::WriteJson(const ScRecMeta& meta, const std::vector<ScRecEv
 	if (!meta.aciJson.empty()) j += "  \"aci\": " + meta.aciJson + ",\n";
 	if (!meta.lccJson.empty()) j += "  \"lcc\": " + meta.lccJson + ",\n";            // 15.12
 	if (!meta.aciFaJson.empty()) j += "  \"aci_fa\": " + meta.aciFaJson + ",\n";   // 15.12b
+	if (!meta.compoundJson.empty()) j += "  \"compound\": " + meta.compoundJson + ",\n";   // 18.12
 	if (!meta.deviceJson.empty()) j += "  \"device\": " + meta.deviceJson + ",\n";   // ACI-цепочка (11.12)
 	j += "  \"write_error\": " + ScJsonStr(s.writeError) + ",\n";
 	j += "  \"stop_reason\": " + ScJsonStr(meta.stopReason) + ",\n";

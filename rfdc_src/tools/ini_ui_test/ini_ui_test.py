@@ -6,6 +6,8 @@
 #   a4    - knee mode list: flat -> exit -> start: flat; return_bright -> exit -> start: return_bright
 #   shots - main window + tabs ACI, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
 #   calshots - 18.12 (TASK_artus_studio_calibration_tab.md): Calibration tab (the last tab): snapshot; Phantom / Air / Verify in test mode
+#   compshots - 18.12 (TASK_artus_studio_compound.md): ACI tab with the Compound row: snapshot, texts; Compound off / on, Geometry Naive / Corrected
+#               (title message and status line after each), ini [compound] after exit
 #           (error message + beep expected, nothing starts); a grid checkbox off and on (point count changes); Abort with no pass
 # Every start: if sc_interp.log shows acquisition (frames/s > 0) the program is closed at once and this is written to the output.
 # py ini_ui_test.py <step> <out dir> [prefix]
@@ -296,6 +298,50 @@ elif step == 'shots':
     m = re.findall(r'dark interface applied.*', t) or re.findall(r'\[TEST\].*', t)
     say('log:', m[-1][:900] if m else 'dark interface not applied (dark_ui=0)')
     app.stop()
+elif step == 'compshots':
+    prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
+    app = App().start()
+    cur = app.tab_click(2)
+    say('ACI tab selected: %s' % ('yes' if cur == 2 else 'NO (%d)' % cur))
+    u32.GetDlgCtrlID.argtypes = [W.HWND]; u32.IsWindowVisible.argtypes = [W.HWND]
+    u32.GetParent.restype = W.HWND; u32.GetParent.argtypes = [W.HWND]
+    def kids():
+        allw = []
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def cb(h, l): allw.append(h); return True
+        u32.EnumChildWindows(app.h, cb, 0)
+        return allw
+    def byid(i):
+        for h in kids():
+            if u32.GetDlgCtrlID(h) == i and u32.IsWindowVisible(h): return h
+        return None
+    def comp_texts():
+        return [re.sub(r'\s+', ' ', title(h)) for h in kids() if u32.IsWindowVisible(h) and ('Compound' in title(h) or 'Geometry' in title(h))]
+    def shot(name):
+        p = app.shot(os.path.join(OUT, '%s_%s.png' % (prefix, name))); say('snapshot', p)
+    shot('aci_compound')
+    chk, cb = byid(3139), byid(3140)
+    say('Compound checkbox (3139): %s, checked %s; Geometry list (3140): %s, selection %s' % ('found' if chk else 'NOT FOUND', u32.SendMessageW(chk, 0xF0, 0, 0) if chk else '-',
+        'found' if cb else 'NOT FOUND', u32.SendMessageW(cb, 0x147, 0, 0) if cb else '-'))
+    say('texts with Compound / Geometry:'); [say('   ', s[:220]) for s in comp_texts()]
+    BM_CLICK, CB_SETCURSEL, WM_COMMAND, CBN_SELCHANGE = 0xF5, 0x14E, 0x111, 1
+    def after(what):
+        time.sleep(1.2)
+        say('%s: title "%s"' % (what, re.sub(r'\s+', ' ', title(app.h))[:200]))
+        say('   status: %s' % ([s[:200] for s in comp_texts() if s.startswith('Compound')][-1:] or '-'))
+    if chk:
+        u32.PostMessageW(chk, BM_CLICK, 0, 0); after('Compound clicked (off)'); shot('aci_compound_off')
+        u32.PostMessageW(chk, BM_CLICK, 0, 0); after('Compound clicked (on)')
+    if cb:
+        par = u32.GetParent(cb)
+        for sel, nm in ((1, 'Naive'), (0, 'Corrected')):
+            u32.SendMessageW(cb, CB_SETCURSEL, sel, 0)
+            u32.PostMessageW(par, WM_COMMAND, (CBN_SELCHANGE << 16) | 3140, cb); after('Geometry -> %s' % nm)
+            if sel == 1: shot('aci_compound_naive')
+    t = log_tail(app.log0)
+    for l in re.findall(r'.*\[COMPOUND\].*', t)[:12]: say('log:', l.strip()[:300])
+    app.stop()
+    say('ini [compound] after exit: %s' % dict(ini_sections().get('compound', {})))
 elif step == 'calshots':
     # 18.12: Calibration tab - the last tab; the tab strip is scrolled with WM_HSCROLL (SB_THUMBPOSITION) until the tab is visible
     prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'

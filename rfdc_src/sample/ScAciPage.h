@@ -5,12 +5,13 @@
 // Изменения уходят главному окну сообщением WM_MESSAGE_SC_ACI (wParam: 1 — параметры, 2 — вкл/выкл (lParam), 3 — TGC = 0, 4 — калибровка,
 // 5 — LCC (lParam: 0 — sliders, 1 — LCC on/off checkbox, 2 — iq_bias_fix, 3 — knee mode)). 15.12: group "Speckle contrast (LCC)", ranges from ini [lcc].
 // 15.12b: Detail DR slider instead of k (k = DR / Detail DR shown small); knee mode list; 6 — frame averaging list (lParam = ACI_FA_*);
-// 7 — "Cool tint" checkbox (lParam 0/1).
+// 7 — "Cool tint" checkbox (lParam 0/1). 18.12: 10 — "Compound" checkbox (lParam 0/1), 11 — geometry list (lParam = ACI_COMP_*).
 #pragma once
 
 #include "stdafx.h"
 #include <string>
 #include "AciChain.h"
+#include "AciCompound.h"
 
 #define WM_MESSAGE_SC_ACI       (WM_APP + 25)
 #define WM_MESSAGE_SC_ACI_CALIB (WM_APP + 26)
@@ -30,6 +31,7 @@ public:
 	void SetFaOrder(int order);                     // 15.12c, without notification (ACI_FA_BEFORE_LCC / AFTER_GRAY)
 	int GetFaOrder() const { return m_faOrder; }
 	void SetTint(bool on);                          // 15.12b, without notification
+	void SetCompound(bool on, int geom);            // 18.12, without notification
 	bool GetTint() const { return m_tint; }
 	static const double kTgcStep;                    // шаг ползунка TGC, дБ
 protected:
@@ -46,6 +48,8 @@ protected:
 	afx_msg void OnFaMode();
 	afx_msg void OnFaOrder();
 	afx_msg void OnCheckTint();
+	afx_msg void OnCheckComp();
+	afx_msg void OnCompGeom();
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
@@ -72,6 +76,8 @@ private:
 	CStatic m_lLcc, m_lDet, m_lDetV, m_lKnee, m_lKneeV, m_lWin, m_lWinV;
 	CComboBox m_cbKnee, m_cbFa, m_cbFaOrd;
 	CButton m_chkTint;
+	CButton m_chkComp; CComboBox m_cbCompGeom; CStatic m_lCompGeom;   // 18.12 compound
+	bool m_comp = true; int m_compGeom = ACI_COMP_CORRECTED;
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;
 	bool m_tint = false;

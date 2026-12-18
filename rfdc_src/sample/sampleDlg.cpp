@@ -2605,6 +2605,18 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 		ScAciSetOn(!m_aci_on, L"F2");
 		return true;
 	}
+	if (vk == VK_F3 && (GetKeyState(VK_SHIFT) & 0x8000))
+	{
+		// 18.12 (TASK_artus_studio_compound.md): Shift+F3 - compound geometry Corrected <-> Naive (A/B); banner + message + beep
+		m_comp.geom = m_comp.geom == ACI_COMP_CORRECTED ? ACI_COMP_NAIVE : ACI_COMP_CORRECTED;
+		m_own.SetBanner(m_comp.geom == ACI_COMP_CORRECTED ? L"COMPOUND CORRECTED" : L"COMPOUND NAIVE", 1000);
+		m_lcc_banner_until = GetTickCount64() + 1100;
+		std::wstring m = std::wstring(L"Shift+F3: compound geometry ") + AciCompGeomTitle(m_comp.geom)
+			+ (m_comp.geom == ACI_COMP_NAIVE ? L" (z = r, no offsets, no level correction - A/B only)" : L" (z = r cos(theta), offsets, level correction)");
+		if (!m_comp.enabled) m += L" - compound is off (ACI tab)";
+		ScCompApply(L"Shift+F3", m.c_str());
+		return true;
+	}
 	if (vk == VK_F2 || vk == VK_F3)
 	{
 		// ArtUs Studio шаг 2: Shift+F2 (было F2) — FA вкл/выкл, F3 — карта движения
@@ -2675,6 +2687,8 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 			const std::wstring lc = ScLccLoadIni(L"F9");			// 15.12: [lcc]
 			const std::wstring fc = ScAciFaLoadIni(L"F9");		// 15.12b: [aci_fa], [display]
 			ScAciFaApply(L"F9", false);
+			const std::wstring cc = ScCompLoadIni(L"F9");		// 18.12: [compound]
+			ScCompApply(L"F9", NULL, false);
 			const bool tintWas = m_tint;
 			std::wstring vw = ScViewLoadIni();
 			// 15.12d part B: dark_ui / palette changed -> apply, remove or repaint at once
@@ -2686,8 +2700,9 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 			std::wstring m = std::wstring(L"F9: [aci] reloaded - ACI chain ") + (m_aci_on ? L"ON" : L"off") + L"; " + (ch.empty() ? L"constants unchanged" : L"constants: " + ch)
 				+ L" | [lcc]: " + ScLccStr(m_aci.lcc) + (lc.empty() ? L", unchanged" : L"; changes: " + lc)
 				+ L" | " + ScAciFaStr() + (fc.empty() ? L"" : L" (" + fc + L")")
+				+ L" | [compound]: " + ScCompParamStr() + (cc.empty() ? L"" : L" (" + cc + L")")
 				+ (!fc.empty() && fc.find(L"ERROR") == std::wstring::npos && m_aci_on && m_own.Frozen() ? L" - FA change applies after Run" : L"") + (tintWas != m_tint ? (m_tint ? L" | tint ON" : L" | tint off") : L"") + (vw.empty() ? L"" : L" | [display]: " + vw);
-			ScAciApply(L"F9", m.c_str(), ch.find(L"ERROR") != std::wstring::npos || lc.find(L"ERROR") != std::wstring::npos || fc.find(L"ERROR") != std::wstring::npos || vw.find(L"ERROR") != std::wstring::npos);
+			ScAciApply(L"F9", m.c_str(), ch.find(L"ERROR") != std::wstring::npos || lc.find(L"ERROR") != std::wstring::npos || fc.find(L"ERROR") != std::wstring::npos || vw.find(L"ERROR") != std::wstring::npos || cc.find(L"ERROR") != std::wstring::npos);
 		}                               // C:\rx 25.11: [kernel] lateral; [map] fit и [kernel] axial_aa — в BuildScMap
 		PostMessage(WM_MESSAGE_SC_REBUILD);
 		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.ReloadIni();
@@ -3704,6 +3719,7 @@ bool CsampleDlg::RecStart(const std::wstring& label, const std::vector<std::pair
 	m.aciJson = ScAciJson();      // ACI-цепочка (11.12)
 	m.lccJson = ScLccJson(); m.deviceJson = ScDeviceJson();     // 15.12: LCC + device state
 	m.aciFaJson = ScAciFaJson();                              // 15.12b: frame averaging of the ACI chain + view (tint)
+	m.compoundJson = ScCompJson();                            // 18.12: compound
 	m_rec_meta = m;
 	m_rec_events.clear();
 	m_rec_step = -1;
@@ -4492,6 +4508,7 @@ BOOL CsampleDlg::OnInitDialog()
 		ScAciLoadIni(L"startup");
 		ScLccLoadIni(L"startup");		// 15.12: [lcc]
 		ScAciFaLoadIni(L"startup");	// 15.12b: [aci_fa]
+		ScCompLoadIni(L"startup");	// 18.12: [compound]
 		TCITEM te; te.mask = TCIF_TEXT; te.pszText = (LPWSTR)L"ACI";
 		m_main_tab_ctrl.InsertItem(2, &te);
 		m_aci_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
@@ -4503,6 +4520,7 @@ BOOL CsampleDlg::OnInitDialog()
 			m_aci_on = false;
 			ScAciApply(L"startup", NULL);
 			ScAciFaApply(L"startup", false);	// 15.12b
+			ScCompApply(L"startup", NULL, false);	// 18.12
 			ScViewLoadIni();
 			if (want) ScAciSetOn(true, L"startup (ini [aci] enabled=1)");
 		}
@@ -9505,10 +9523,10 @@ void CsampleDlg::StopRfWrite()
 			if (!ej.empty() && _wfopen_s(&jf, jn, L"wb") == 0 && jf)
 			{
 				std::string lj, dj;
-				std::string fj;
-				{ std::lock_guard<std::mutex> g(m_aci_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_aci_fa_meta_json; }
+				std::string fj, cj;
+				{ std::lock_guard<std::mutex> g(m_aci_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_aci_fa_meta_json; cj = m_comp_meta_json; }
 				std::string j = "{\n  \"rf_file\": " + ScJsonStr((LPCWSTR)fn3) + ",\n  \"rf_source_point\": " + std::to_string(rf_data_source_point_id) + ",\n  \"aci\": " + ej
-					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"aci_fa\": " + fj) + (dj.empty() ? "" : ",\n  \"device\": " + dj) + "\n}\n";   // 15.12: lcc, device; 15.12b: aci_fa
+					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"aci_fa\": " + fj) + (cj.empty() ? "" : ",\n  \"compound\": " + cj) + (dj.empty() ? "" : ",\n  \"device\": " + dj) + "\n}\n";   // 15.12: lcc, device; 15.12b: aci_fa
 				fwrite(j.data(), 1, j.size(), jf); fclose(jf);
 				ScLog(L"RF-запись: параметры ACI записаны в %s", (LPCWSTR)jn);
 			}
@@ -10964,6 +10982,10 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 		data_view->get_ScanMode(&mode);
 		// ACI-цепочка (11.12): кадр Hilbert I+Q (B, 32 бита на отсчёт) -> вывод ScInterp / калибровка.
 		// Здесь только копия кадра (try_lock, без ожиданий); расчёт — в потоке вывода ScInterp.
+		if (mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && nSubFrameIndex != 0 && m_own.WantsIq())
+		{	// 18.12 compound: frames with another subframe index are not given to the ACI chain - counted for the log
+			m_aci_sub_other++; m_aci_sub_last = nSubFrameIndex;
+		}
 		if (mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && nSubFrameIndex == 0 && m_own.WantsIq())
 		{
 			const RFUSGFRAMEINFOHEADER& fh = pFrameInfo->UsgFrameInfoHeader;
@@ -10979,6 +11001,21 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 				const double xb = pFrameInfo->UsgBeamVector[g.beams - 1].rpVector.StartPoint.x / 1000.0;
 				g.x0Mm = xa; g.xStepMm = (xb - xa) / (g.beams - 1); g.dxMm = fabs(g.xStepMm);
 				if (g.dxMm < 0.01 || g.dxMm > 2.0) { g.xStepMm = 0; g.dxMm = 0.1; }   // координаты лучей неправдоподобны: шаг 0,1 мм, привязка по долям поля
+				// 18.12 compound: steering angle of this subframe = Direction of its beam vectors (value * Num / Den, rad, as the RF recorder);
+				// different angles in one frame (WideView, trapezoid) -> angleOk = false: treated as 0 deg, as before
+				auto bx = std::make_shared<std::vector<double>>(g.beams);
+				double amin = 1e9, amax = -1e9;
+				for (int k = 0; k < g.beams; k++)
+				{
+					const auto& v = pFrameInfo->UsgBeamVector[k].rpVector;
+					const double den = (double)v.Direction.ScaleFactor.Denominator;
+					const double a = den != 0 ? (double)v.Direction.value * (double)v.Direction.ScaleFactor.Numerator / den : 0.0;
+					amin = min(amin, a); amax = max(amax, a);
+					(*bx)[k] = v.StartPoint.x / 1000.0;
+				}
+				g.angleOk = amax - amin <= 1e-6;
+				g.angleRad = g.angleOk ? 0.5 * (amin + amax) : 0.0;
+				g.beamX = bx;
 			}
 			m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
 		}
@@ -13904,6 +13941,22 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 		ScIni::FlushSoon();
 		ScAciApplyStatsLog(L"slider released");
 		break;
+	case 10:    // 18.12: Compound checkbox (lParam 0/1)
+	{
+		m_comp.enabled = l != 0;
+		std::wstring m = std::wstring(L"Compound ") + (m_comp.enabled ? L"ON (rolling, ACI chain, before L): " : L"off - steered subframes ignored, 0 deg only: ") + ScCompParamStr();
+		if (m_comp.enabled && !m_aci_on) m += L" - takes effect in the ACI chain (F2), which is off now";
+		ScCompApply(L"Compound checkbox", m.c_str());
+		break;
+	}
+	case 11:    // 18.12: Geometry list (lParam = ACI_COMP_*)
+		if ((l == ACI_COMP_CORRECTED || l == ACI_COMP_NAIVE) && l != m_comp.geom)
+		{
+			m_comp.geom = (int)l;
+			std::wstring m = std::wstring(L"Compound geometry ") + AciCompGeomTitle(m_comp.geom) + (m_comp.geom == ACI_COMP_NAIVE ? L" (z = r, for A/B)" : L" (z = r cos(theta), offsets, level)");
+			ScCompApply(L"Geometry list", m.c_str());
+		}
+		break;
 	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
@@ -14042,6 +14095,7 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 			t += fb;
 		}
 	}
+	t += L"\n" + ScCompStatusLine(m_own.GetCompStatus(0));      // 18.12
 	t += L"\nRF source: " + src;
 	t += L"\nP_cal: " + (m_aci_calib_file.empty() ? std::wstring(L"-") : EdFileName(m_aci_calib_file)) + L" (" + m_aci_calib_note + L")";
 	t += L"\nT: " + EdFileName(m_aci_target_file);
@@ -14119,6 +14173,7 @@ void CsampleDlg::ScAciTick()
 		LONG dens = 0; if (b_lines_density_ctrl) b_lines_density_ctrl->get_Current(&dens);
 		if (dens > 0 && dens != m_lcc_density) ScLccDensityChanged(dens, L"line density");     // 15.12d A3: Detail DR of this density
 		ScRfWinEnsure(m_rfwin_first ? L"start" : L"scan type / compound / depth / line density / probe changed the window");     // 16.12: full-frame RF window
+		m_own.SetCompoundFreq(a.freqMHz * 1e6);		// 18.12: compound offsets / level correction are valid at one frequency
 		wchar_t k[300]; swprintf_s(k, L"%s|%.3f|%ld|%ld|%ld|%ld", a.probe.c_str(), a.freqMHz, a.power, a.focus, a.depth, (long)dens);
 		if (m_aci_fa_key != k) { if (!m_aci_fa_key.empty()) { m_own.ResetAciFa(); ScLog(L"[ACI] frame averaging reset: acquisition changed (%s -> %s)", m_aci_fa_key.c_str(), k); } m_aci_fa_key = k; }
 	}
@@ -14149,6 +14204,18 @@ void CsampleDlg::ScAciTick()
 	{
 		m_aci_log_t = now;
 		ScLog(L"[ACI] %s", ScAciStatusText(true).c_str());
+	}
+	if (now - m_comp_log_t >= 5000)
+	{	// 18.12: compound every 5 s (when steered subframes have come or other subframe indices are seen): time avg / max, frame balance
+		m_comp_log_t = now;
+		const AciCompStatus c = m_own.GetCompStatus(1);
+		{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
+		if (c.steeredIn > 0 || m_aci_sub_other.load() > 0)
+			ScLog(L"[COMPOUND] %s; compound %.2f / max %.2f ms per output (P of the new subframe %.2f ms), %lld outputs in 5 s; since start: outputs %lld, waiting for the full set %lld, "
+				L"set without 0 deg %lld, buffer resets %lld (last: %s); steered subframes received %lld, ignored (compound off) %lld; I/Q received %lld (to FA thread %lld); "
+				L"frames with nSubFrameIndex != 0 (not used) %lld (last index %d)",
+				ScCompStatusLine(c).c_str(), c.msAvg, c.msMax, c.pMsAvg, c.msN, c.outputs, c.waiting, c.noZero, c.resets, c.lastReset.empty() ? L"-" : c.lastReset.c_str(),
+				c.steeredIn, c.ignored, m_own.IqIn(), m_own.FaQueued(), m_aci_sub_other.load(), m_aci_sub_last.load());
 	}
 }
 
@@ -14445,6 +14512,176 @@ void CsampleDlg::ScAciFaApply(const wchar_t* why, bool banner)
 		if (!m_aci_on) m += L" - acts only in the ACI chain (F2), which is off now";
 		ScAciApply(why, m.c_str());
 	}
+}
+
+// =================================================================================================
+// 18.12 (C:\rx\TASK_artus_studio_compound.md): rolling spatial compound in the ACI chain. Calculation: AciCompound
+// (= C:\rx\aci_chain\compound.py) in the FA thread of ScOwnDisplay, before L. Here: ini [compound], tab, Shift+F3, status, header.json.
+// The program never switches scan type, compound angle or number of subframes (transmit side): Dmitry sets them.
+// =================================================================================================
+static const char* kCompIniBlock =
+	"[compound]\r\n"
+	"; 18.12 (C:\\rx\\TASK_artus_studio_compound.md): rolling spatial compound in the ACI chain, before L\r\n"
+	"enabled=1\r\n"
+	"; corrected (z = r cos(theta), lateral offsets, level correction) | naive (z = r, for A/B comparison)\r\n"
+	"geometry=corrected\r\n"
+	"; lateral displacement d(theta), mm, \"angle_deg:d\" list; valid only at offsets_freq_hz\r\n"
+	"offsets_mm=-10:0.234,10:-0.206\r\n"
+	"offsets_freq_hz=10000000\r\n"
+	"; level correction of steered subframes, dB = level_a0_db + level_a1_db_per_mm * z (valid at offsets_freq_hz, |angle| = 10)\r\n"
+	"level_a0_db=0.417\r\n"
+	"level_a1_db_per_mm=0.05657\r\n"
+	"cycle_timeout_s=0.5\r\n";
+
+std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
+{
+	const wchar_t* f = m_sc_ini.c_str();
+	std::wstring res;
+	auto err = [&](const std::wstring& e) { res += (res.empty() ? L"" : L"; ") + e; };
+	{	// section missing: append it with its comments (task 2.4); the values below then come from it
+		wchar_t sec[256] = L"";
+		if (GetPrivateProfileSectionW(L"compound", sec, 256, f) == 0 && GetFileAttributesW(f) != INVALID_FILE_ATTRIBUTES)
+		{
+			ScIni::FlushSync(3000);
+			FILE* fp = NULL;
+			if (_wfopen_s(&fp, f, L"ab+") == 0 && fp)
+			{
+				fseek(fp, 0, SEEK_END);
+				const long n = ftell(fp);
+				bool nl = true;
+				if (n > 0) { fseek(fp, n - 1, SEEK_SET); const int c = fgetc(fp); nl = c == '\n'; fseek(fp, 0, SEEK_END); }
+				if (!nl) fputs("\r\n", fp);
+				fputs(kCompIniBlock, fp);
+				fclose(fp);
+				ScLog(L"[COMPOUND] [%s] ini: section [compound] was missing - added with the default values and comments", why);
+			}
+			else err(L"ERROR: ini [compound] missing and the ini could not be opened for writing - defaults used");
+		}
+	}
+	const AciCompParams old = m_comp, def;
+	AciCompParams c;
+	wchar_t b[512] = L"";
+	GetPrivateProfileStringW(L"compound", L"enabled", L"1", b, 512, f);
+	if (wcscmp(b, L"0") && wcscmp(b, L"1")) { err(std::wstring(L"ERROR in ini [compound]: enabled=") + b + L" (0 | 1) - 1 used"); c.enabled = true; }
+	else c.enabled = b[0] == L'1';
+	GetPrivateProfileStringW(L"compound", L"geometry", L"corrected", b, 512, f);
+	const int g = AciCompGeomFromName(b);
+	if (g < 0) err(std::wstring(L"ERROR in ini [compound]: geometry=") + b + L" (corrected | naive) - corrected used");
+	c.geom = g < 0 ? ACI_COMP_CORRECTED : g;
+	GetPrivateProfileStringW(L"compound", L"offsets_mm", def.OffsetsText().c_str(), b, 512, f);
+	{
+		std::wstring e;
+		if (!AciCompParams::ParseOffsets(b, c.offsets, &e)) { err(std::wstring(L"ERROR in ini [compound]: offsets_mm=") + b + L": " + e + L" - " + def.OffsetsText() + L" used"); c.offsets = def.offsets; }
+	}
+	struct K { const wchar_t* k; double def, lo, hi; double* dst; };
+	const K ks[4] = { { L"offsets_freq_hz", def.offsetsFreqHz, 1e6, 30e6, &c.offsetsFreqHz },
+	                  { L"level_a0_db", def.a0, -10, 10, &c.a0 },
+	                  { L"level_a1_db_per_mm", def.a1, -1, 1, &c.a1 },
+	                  { L"cycle_timeout_s", def.cycleTimeoutS, 0.05, 5, &c.cycleTimeoutS } };
+	for (const K& k : ks)
+	{
+		GetPrivateProfileStringW(L"compound", k.k, L"", b, 512, f);
+		wchar_t* e = nullptr;
+		const double v = b[0] ? wcstod(b, &e) : k.def;
+		if (b[0] && (!e || *e != 0 || !(v >= k.lo && v <= k.hi)))
+		{
+			wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: %s=%s must be %g..%g - %g used", k.k, b, k.lo, k.hi, k.def);
+			err(m); *k.dst = k.def;
+		}
+		else *k.dst = v;
+	}
+	m_comp = c;
+	if (res.empty() && m_comp != old && wcscmp(why, L"startup") != 0) res = L"changed: " + ScCompParamStr();
+	ScLog(L"[COMPOUND] [%s] ini [compound]: %s%s%s", why, ScCompParamStr().c_str(), res.empty() ? L"" : L"; ", res.c_str());
+	return res;
+}
+
+void CsampleDlg::ScCompSaveIni()
+{
+	ScIni::Put(L"compound", L"enabled", m_comp.enabled ? L"1" : L"0");
+	ScIni::Put(L"compound", L"geometry", AciCompGeomName(m_comp.geom));
+}
+
+std::wstring CsampleDlg::ScCompParamStr()
+{
+	wchar_t b[400];
+	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s", m_comp.enabled ? L"ON" : L"off", AciCompGeomTitle(m_comp.geom),
+		m_comp.OffsetsText().c_str(), m_comp.offsetsFreqHz / 1e6, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS);
+	return b;
+}
+
+void CsampleDlg::ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep)
+{
+	m_own.SetCompound(m_comp);
+	m_aci_page.SetCompound(m_comp.enabled, m_comp.geom);
+	ScCompSaveIni();
+	{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
+	ScLog(L"[COMPOUND] [%s] %s%s%s", why, ScCompParamStr().c_str(), msg ? L"; message: " : L"", msg ? msg : L"");
+	if (msg)
+	{
+		SetWindowText(ScStudioTitle(msg));
+		m_sc_title_hold = GetTickCount64() + 5000;
+		if (beep) MessageBeep(MB_OK);
+	}
+	m_aci_page.SetStatus(ScAciStatusText(false));
+}
+
+// "Compound: 3 angles (-10, 0, +10), Corrected, offsets 10 MHz, level on, 1.4 ms" or a warning
+std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
+{
+	const bool recent = s.steerAgoS >= 0 && s.steerAgoS < 1.5;
+	if (!s.enabled)
+		return recent ? L"Compound subframes ignored (ACI compound off): 0 deg frames only" : L"Compound: off (ACI tab or ini [compound] enabled=0)";
+	if (!s.active)
+		return std::wstring(L"Compound: on, ") + AciCompGeomTitle(m_comp.geom) + L" - no steered subframes (scan type is not Compound, or no frames)";
+	if (!s.problem.empty()) return L"Compound: ERROR - " + s.problem;
+	if (s.angles.empty()) return L"Compound: collecting the set of angles (one full cycle of subframes)...";
+	std::wstring a;
+	bool zero = false;
+	for (size_t i = 0; i < s.angles.size(); i++) { wchar_t b[24]; swprintf_s(b, s.angles[i] == 0 ? L"%s0" : L"%s%+g", i ? L", " : L"", s.angles[i]); a += b; if (s.angles[i] == 0) zero = true; }
+	if (!zero) return L"Compound: no 0 deg subframe in the set (" + a + L") - subframes shown one by one, no compound";
+	wchar_t b[400];
+	if (m_comp.geom == ACI_COMP_NAIVE)
+		swprintf_s(b, L"Compound: %d angles (%s), Naive (z = r, no offsets, no level), %.1f ms", (int)s.angles.size(), a.c_str(), s.msAvg);
+	else if (!s.note.empty())
+		swprintf_s(b, L"Compound: %d angles (%s), Corrected, %s (d = 0, level off), %.1f ms", (int)s.angles.size(), a.c_str(), s.note.c_str(), s.msAvg);
+	else
+		swprintf_s(b, L"Compound: %d angles (%s), Corrected, offsets %g MHz, level %s, %.1f ms", (int)s.angles.size(), a.c_str(), m_comp.offsetsFreqHz / 1e6, s.levelOn ? L"on" : L"off", s.msAvg);
+	return b;
+}
+
+// block compound for header.json: settings, angles of the last set, applied (true / false and the reason)
+std::string CsampleDlg::ScCompJson()
+{
+	const AciCompStatus s = m_own.GetCompStatus(0);
+	char b[512];
+	std::string j = "{";
+	sprintf_s(b, "\"enabled\": %s, \"geometry\": \"%s\", \"angles_deg\": [", m_comp.enabled ? "true" : "false", ScUtf8(AciCompGeomName(m_comp.geom)).c_str());
+	j += b;
+	for (size_t i = 0; i < s.angles.size(); i++) { sprintf_s(b, "%s%g", i ? ", " : "", s.angles[i]); j += b; }
+	j += "], \"offsets_mm\": {";
+	for (size_t i = 0; i < m_comp.offsets.size(); i++) { sprintf_s(b, "%s\"%g\": %g", i ? ", " : "", m_comp.offsets[i].first, m_comp.offsets[i].second); j += b; }
+	sprintf_s(b, "}, \"offsets_freq_hz\": %.0f, \"level_a0_db\": %g, \"level_a1_db_per_mm\": %g, \"cycle_timeout_s\": %g, \"frequency_hz\": %.0f, ",
+		m_comp.offsetsFreqHz, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS, s.freqHz);
+	j += b;
+	bool zero = false; for (double a : s.angles) if (a == 0) zero = true;
+	const bool applied = s.enabled && s.active && m_aci_on && zero && s.outputs > 0 && s.problem.empty();
+	std::wstring why;
+	if (applied) why = m_comp.geom == ACI_COMP_NAIVE ? L"naive geometry (A/B): z = r, no offsets, no level correction"
+		: (s.note.empty() ? L"corrected: offsets and level correction applied" : L"corrected without offsets and level correction: " + s.note);
+	else if (!s.enabled) why = (s.steerAgoS >= 0 && s.steerAgoS < 1.5) ? L"compound off: steered subframes ignored, 0 deg only" : L"compound off";
+	else if (!m_aci_on) why = L"ACI chain off";
+	else if (!s.active) why = L"no steered subframes (scan type is not Compound)";
+	else if (!s.problem.empty()) why = L"error: " + s.problem;
+	else if (s.angles.empty()) why = L"set of angles not complete yet";
+	else if (!zero) why = L"no 0 deg subframe in the set";
+	else why = L"no compound output yet";
+	sprintf_s(b, "\"applied\": %s, \"applied_reason\": ", applied ? "true" : "false");
+	j += b + ScJsonStr(why);
+	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld}",
+		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored);
+	j += b;
+	return j;
 }
 
 std::string CsampleDlg::ScAciFaJson()

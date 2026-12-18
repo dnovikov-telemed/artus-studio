@@ -258,7 +258,7 @@ void ScOwnDisplay::ThreadProc()
 			std::unique_lock<std::mutex> lk(m_inLock);
 			// 15.12d A2: FA thread on (ACI, FA mode on, before_lcc): live frames = averaged L from the FA thread;
 			// I+Q frames are taken only while frozen (Cine). Otherwise as before: every new I+Q frame.
-			auto newIq = [&] { return m_iqSeq != lastIqSeq && (!m_faThOn.load() || m_frozen.load()); };
+			auto newIq = [&] { return m_iqSeq != lastIqSeq && (!m_faThOn.load() || (m_frozen.load() && !m_compActive.load())); };   // 18.12: compound - frames only from the FA thread
 			auto newAvg = [&] { return m_faThOn.load() && m_avgSeq.load() != lastAvgSeq; };
 			// 15.12b: frozen (no new I/Q for 0.3 s or SetFrozen) + changed values -> recompute the last frame
 			auto wantRedraw = [&] { return m_aciOn.load() && (haveIq || haveAvg) && m_redraw.load() && (m_frozen.load() || DispNowUs() - m_iqLastUs.load() > 300000); };
@@ -346,8 +346,16 @@ void ScOwnDisplay::ThreadProc()
 			{
 				if (takeAvg)
 				{
-					// 15.12d A2: averaged L from the FA thread -> LCC -> x -> gray (no averaging here)
-					eok = chain.Render(in, p, aciRM, nz, nx, &work, &why, nullptr, avgT);
+					// 15.12d A2: averaged L from the FA thread -> LCC -> x -> gray (no averaging here).
+					// 18.12: the FA thread runs for the compound only (FA off or after_gray): FA after_gray is applied here
+					AciFa* fag = nullptr;
+					if (fap.mode != ACI_FA_OFF && fap.order == ACI_FA_AFTER_GRAY && !frozen)
+					{
+						if (fap != aciFa.Params()) aciFa.SetParams(fap);
+						if (m_faReset.exchange(false) || curG != faGeom) { aciFa.Reset(); faGeom = curG; }
+						fag = &aciFa;
+					}
+					eok = chain.Render(in, p, aciRM, nz, nx, &work, &why, fag, avgT);
 					lastLiveFromAvg = true;
 				}
 				else if (!single)
@@ -400,7 +408,14 @@ void ScOwnDisplay::ThreadProc()
 					m_aciSt.lccWz = chain.LccWz(); m_aciSt.lccWx = chain.LccWx();
 					const double fm = chain.LastFaMs();
 					for (int s = 0; s < 2; s++) { m_efaSum[s] += fm; if (fm > m_efaMax[s]) m_efaMax[s] = fm; }
-					if (takeAvg)
+					if (takeAvg && avgPub.mode == ACI_FA_OFF && fap.mode != ACI_FA_OFF && fap.order == ACI_FA_AFTER_GRAY)
+					{	// 18.12: compound + FA after_gray (in this thread)
+						m_aciSt.faMode = aciFa.Params().mode; m_aciSt.faOrder = ACI_FA_AFTER_GRAY; m_aciSt.faFrames = aciFa.Frames();
+						m_aciSt.faDtMs = aciFa.LastDtMs(); m_aciSt.faAlpha = aciFa.LastAlpha();
+						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; }
+						else m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha();
+					}
+					else if (takeAvg)
 					{
 						// 15.12d: state of the FA thread for the frame shown
 						m_aciSt.faMode = avgPub.mode; m_aciSt.faOrder = ACI_FA_BEFORE_LCC; m_aciSt.faFrames = avgPub.frames;
@@ -618,6 +633,8 @@ void ScOwnDisplay::FaThreadProc()
 	AciFa fa;
 	AciIqGeom faGeom;
 	std::vector<float> x, keep;
+	AciCompound comp;                       // 18.12: rolling compound (state lives in this thread)
+	bool compWas = false;
 	while (!m_stop.load())
 	{
 		FaQItem it;
@@ -635,31 +652,64 @@ void ScOwnDisplay::FaThreadProc()
 			std::lock_guard<std::mutex> g(m_aciLock);
 			p = m_aciP; fap = m_aciFaP; thr = m_aciThreads;
 		}
-		if (!m_faThOn.load() || fap.mode == ACI_FA_OFF || fap.order != ACI_FA_BEFORE_LCC) { fa.Reset(); recycle(); continue; }
+		// 18.12: the thread also runs for the compound (steered subframes arrive), with FA off or after_gray
+		const bool compAct = m_compActive.load();
+		const bool faOn = fap.mode != ACI_FA_OFF && fap.order == ACI_FA_BEFORE_LCC;
+		if (compAct != compWas) { if (!compAct) comp.Reset(L"compound not active (no steered subframes or compound off)"); compWas = compAct; }
+		if (!m_faThOn.load() || (!faOn && !compAct)) { fa.Reset(); recycle(); continue; }
 		const bool frozen = m_frozen.load();
-		if (frozen && it.tUs > m_frozenAtUs.load() + 200000) { m_faCineSkip++; recycle(); continue; }
+		const bool late = frozen && it.tUs > m_frozenAtUs.load() + 200000;     // Cine: shown (compound), not averaged
+		if (late && !compAct) { m_faCineSkip++; recycle(); continue; }
 		if (it.buf.size() < (size_t)it.g.pitchBytes * it.g.beams || it.g.beams < 2 || it.g.samples < 2) { recycle(); continue; }
-		if (fap != fa.Params()) fa.SetParams(fap);
-		if ((!frozen && m_faResetTh.exchange(false)) || it.g != faGeom) { fa.Reset(); faGeom = it.g; }
+		if (faOn)
+		{
+			if (fap != fa.Params()) fa.SetParams(fap);
+			if ((!frozen && m_faResetTh.exchange(false)) || it.g != faGeom) { fa.Reset(); faGeom = it.g; }
+		}
 		const long long t0 = DispNowUs();
 		AciInput in;
 		in.I = (const int16_t*)it.buf.data() + 2; in.Q = (const int16_t*)it.buf.data() + 3;
 		in.beamStride = it.g.pitchBytes / 2; in.sampleStride = 2;
 		in.L = it.g.samples; in.R = it.g.beams; in.dzMm = it.g.dzMm; in.dxMm = it.g.dxMm; in.z0Mm = it.g.z0Mm;
 		lev.SetThreads(thr);
-		lev.LevelL(in, p, x);
+		bool compUsed = false;
+		if (compAct && it.g.angleOk)
+		{
+			// 18.12 compound (AciCompound = C:\rx\aci_chain\compound.py): L of the compound replaces the L of this subframe
+			AciCompParams cp; double fHz;
+			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; }
+			comp.SetThreads(thr);
+			comp.Configure(cp, fHz, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
+			AciCompSub cs;
+			cs.I = in.I; cs.Q = in.Q; cs.beamStride = in.beamStride; cs.sampleStride = in.sampleStride; cs.S = in.L; cs.B = in.R;
+			cs.dzMm = it.g.dzMm; cs.x0Mm = it.g.x0Mm; cs.xStepMm = it.g.xStepMm != 0 ? it.g.xStepMm : it.g.dxMm; cs.z0Mm = it.g.z0Mm; cs.angleRad = it.g.angleRad;
+			if (it.g.beamX && (int)it.g.beamX->size() == in.R) cs.beamX = it.g.beamX->data();
+			std::wstring cwhy;
+			const int r = comp.Add(cs, it.tUs, x, nullptr, &cwhy);
+			{
+				std::lock_guard<std::mutex> a(m_avgLock);
+				AciCompStatus& c = m_compPub;
+				c.geom = cp.geom; c.angles = comp.AnglesDeg(); c.freqHz = fHz; c.outputs = comp.Outputs(); c.waiting = comp.Waiting(); c.resets = comp.Resets(); c.lastReset = comp.LastReset();
+				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 2; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
+				else if (r == 2) c.noZero++;
+				else if (r < 0) c.problem = cwhy;
+			}
+			if (r == 0 || r < 0) { recycle(); continue; }     // set of angles not complete yet / error: no new frame
+			compUsed = r == 1;                                 // r == 2: no 0 deg subframe in the set - the subframe alone
+		}
+		if (!compUsed) lev.LevelL(in, p, x);
 		const long long t1 = DispNowUs();
 		recycle();
-		const bool tap = (bool)m_faTap;
+		const bool tap = (bool)m_faTap && faOn;
 		if (tap) keep = x;
-		fa.ProcessL(x.data(), in.L, in.R, in.dzMm, in.dxMm, it.tUs);
-		const double levMs = (t1 - t0) / 1000.0, faMs = fa.LastMs();
+		if (faOn && !late) fa.ProcessL(x.data(), in.L, in.R, in.dzMm, in.dxMm, it.tUs);
+		const double levMs = (t1 - t0) / 1000.0, faMs = faOn && !late ? fa.LastMs() : 0.0;
 		if (tap) m_faTap(keep, x, it.g, it.tUs);
 		{
 			std::lock_guard<std::mutex> a(m_avgLock);
 			m_avgL.swap(x);
 			m_avgGeom = it.g; m_avgT = it.tUs; m_avgFresh = true;
-			m_avgPub.mode = fa.Params().mode; m_avgPub.frames = fa.Frames(); m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
+			m_avgPub.mode = faOn ? fa.Params().mode : ACI_FA_OFF; m_avgPub.frames = faOn ? fa.Frames() : 0; m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
 			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
 			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
 			for (int s = 0; s < 2; s++)
@@ -681,7 +731,7 @@ void ScOwnDisplay::UpdateFaThOn()
 	bool on;
 	{
 		std::lock_guard<std::mutex> g(m_aciLock);
-		on = m_aciOn.load() && m_aciFaP.mode != ACI_FA_OFF && m_aciFaP.order == ACI_FA_BEFORE_LCC;
+		on = m_aciOn.load() && ((m_aciFaP.mode != ACI_FA_OFF && m_aciFaP.order == ACI_FA_BEFORE_LCC) || m_compActive.load());   // 18.12: or compound
 	}
 	if (on != m_faThOn.exchange(on))
 	{
@@ -704,6 +754,45 @@ void ScOwnDisplay::SetAciParams(const AciParams& p)
 	}
 	m_redraw = true;            // 15.12b: frozen frame is recomputed with the new values
 	m_cv.notify_all();
+}
+
+// 18.12 compound
+void ScOwnDisplay::SetCompound(const AciCompParams& p)
+{
+	{
+		std::lock_guard<std::mutex> g(m_aciLock);
+		m_compP = p;
+	}
+	m_compEnabled = p.enabled;
+	if (!p.enabled && m_compActive.exchange(false)) UpdateFaThOn();
+	m_cv.notify_all();
+}
+
+void ScOwnDisplay::SetCompoundFreq(double hz)
+{
+	std::lock_guard<std::mutex> g(m_aciLock);
+	m_compFreq = hz;
+}
+
+AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
+{
+	slot &= 1;
+	AciCompStatus s;
+	{
+		std::lock_guard<std::mutex> a(m_avgLock);
+		s = m_compPub;
+		s.msN = m_compCnt[slot];
+		s.msAvg = m_compCnt[slot] ? m_compSum[slot] / m_compCnt[slot] : 0; s.msMax = m_compMax[slot];
+		s.pMsAvg = m_compCnt[slot] ? m_compPSum[slot] / m_compCnt[slot] : 0;
+		m_compSum[slot] = 0; m_compMax[slot] = 0; m_compPSum[slot] = 0; m_compCnt[slot] = 0;
+	}
+	s.enabled = m_compEnabled.load();
+	s.active = m_compActive.load();
+	s.steeredIn = m_compSteerIn.load();
+	s.ignored = m_compIgnored.load();
+	const long long su = m_compSteerUs.load();
+	s.steerAgoS = su > 0 ? (DispNowUs() - su) / 1e6 : -1.0;
+	return s;
 }
 
 void ScOwnDisplay::SetAciFa(const AciFaParams& p)
@@ -836,6 +925,16 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 				}
 			}
 		}
+	}
+	// 18.12 compound: a steered subframe (angle known, not 0). Compound off -> only 0 deg frames are used, steered ones thrown away.
+	// Compound on -> while steered subframes arrive (last within 1.5 s) every I+Q frame goes to the FA thread (compound before L).
+	{
+		const bool steered = g.angleOk && fabs(g.angleRad) > 1e-4;
+		if (steered) { m_compSteerIn++; m_compSteerUs = DispNowUs(); }
+		if (steered && !m_compEnabled.load()) { m_compIgnored++; return; }
+		const long long su = m_compSteerUs.load();
+		const bool act = m_compEnabled.load() && su > 0 && DispNowUs() - su < 1500000;
+		if (act != m_compActive.load()) { m_compActive = act; UpdateFaThOn(); }
 	}
 	if (!(m_on.load() && m_aciOn.load())) return;
 	const long long tNow = DispNowUs();     // 15.12b: arrival time = acquisition interval for frame averaging

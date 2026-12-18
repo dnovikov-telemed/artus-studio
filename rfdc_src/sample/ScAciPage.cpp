@@ -20,6 +20,8 @@ BEGIN_MESSAGE_MAP(CScAciPage, CWnd)
 	ON_CBN_SELCHANGE(3136, &CScAciPage::OnFaMode)
 	ON_CBN_SELCHANGE(3138, &CScAciPage::OnFaOrder)
 	ON_BN_CLICKED(3137, &CScAciPage::OnCheckTint)
+	ON_BN_CLICKED(3139, &CScAciPage::OnCheckComp)
+	ON_CBN_SELCHANGE(3140, &CScAciPage::OnCompGeom)
 END_MESSAGE_MAP()
 
 const double CScAciPage::kTgcStep = 0.5;
@@ -154,6 +156,15 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 		m_cbFaOrd.SetFont(font);
 		m_cbFaOrd.AddString(AciFaOrderTitle(ACI_FA_BEFORE_LCC)); m_cbFaOrd.AddString(AciFaOrderTitle(ACI_FA_AFTER_GRAY));   // index = ACI_FA_*
 		m_cbFaOrd.SetCurSel(m_faOrder); m_cbFa.SetCurSel(m_faMode);
+		y += S(30);
+		// 18.12: rolling spatial compound (before L) | geometry Corrected / Naive (Shift+F3)
+		m_chkComp.Create(L"Compound (rolling)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(M, y, M + lw, y + S(24)), this, 3139);
+		m_chkComp.SetFont(font);
+		mk(m_lCompGeom, L"Geometry (Shift+F3):", M + lw, cw, S(24), font, SS_RIGHT | SS_CENTERIMAGE);
+		m_cbCompGeom.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw + cw + S(8), y, M + W, y + S(100)), this, 3140);
+		m_cbCompGeom.SetFont(font);
+		m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_CORRECTED)); m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_NAIVE));   // index = ACI_COMP_*
+		m_chkComp.SetCheck(m_comp ? BST_CHECKED : BST_UNCHECKED); m_cbCompGeom.SetCurSel(m_compGeom);
 		y += S(30);
 	}
 	mk(m_lConsts, L"", M, W, 2 * lh, font);
@@ -336,6 +347,14 @@ void CScAciPage::SetFaMode(int mode) { m_faMode = mode; if (m_hWnd) m_cbFa.SetCu
 void CScAciPage::OnFaOrder() { const int o = m_cbFaOrd.GetCurSel(); if (o >= 0) { m_faOrder = o; Notify(8, o); } if (GetParent()) GetParent()->SetFocus(); }
 void CScAciPage::SetFaOrder(int order) { m_faOrder = order; if (m_hWnd) m_cbFaOrd.SetCurSel(order); }
 void CScAciPage::SetTint(bool on) { m_tint = on; if (m_hWnd) m_chkTint.SetCheck(on ? BST_CHECKED : BST_UNCHECKED); }
+// 18.12 compound
+void CScAciPage::OnCheckComp() { m_comp = m_chkComp.GetCheck() == BST_CHECKED; Notify(10, m_comp ? 1 : 0); if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::OnCompGeom() { const int g = m_cbCompGeom.GetCurSel(); if (g >= 0) { m_compGeom = g; Notify(11, g); } if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::SetCompound(bool on, int geom)
+{
+	m_comp = on; m_compGeom = geom;
+	if (m_hWnd) { m_chkComp.SetCheck(on ? BST_CHECKED : BST_UNCHECKED); m_cbCompGeom.SetCurSel(geom); }
+}
 
 HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd*, UINT)
 {

@@ -394,5 +394,6 @@ C:\rx\sdk\USGFW2 SDK 4.4.1b60\SDK\include\USGFWSDK\include\usgdatatemp.h(1): war
 ScPlan.cpp
 FrameAvg.cpp
 AciChain.cpp
+AciCompound.cpp
 Generating code
 Finished generating code
