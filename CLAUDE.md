@@ -33,3 +33,12 @@ F5 родной, F6 наша билинейная (должна совпасть
 - коммитом, в сообщении которого названо имя файла TASK (например, «TASK_artus_studio_aci_rename.md: …»); перед коммитом — `git status` и проверка, что нет файлов больше 5 МБ;
 - push в origin main — только после того, как Дмитрий подтвердит проверку на приборе.
 Пароли и токены не спрашивать и не вводить: вход через Git Credential Manager в браузере.
+
+## Почтовый ящик (Дмитрий, 18.12.2026; TASK_inbox_mode.md)
+Задания из чата приходят в C:\rx\tasks\inbox и выполняются сами: tasks\inbox_watch.ps1 (окно «Inbox», запуск tasks\inbox_start.bat) запускает Claude Code без интерфейса (claude -p) с разрешениями из tasks\inbox_permissions.json. Порядок: inbox → running → done (+ <имя>.result.md), вопросы — tasks\outbox\QUESTION_<задание>_<N>.md, ответы — inbox\ANSWER_<задание>_<N>.md; журнал tasks\inbox_log.txt; настройки tasks\inbox.ini. Описание и инструкция — results\inbox_mode_build.md.
+Ограничения для заданий из inbox:
+- НЕ запускать ArtUsStudio.exe и другие программы, работающие с прибором; исключение — запуск с [test] no_device=1 (ключ убрать после проверки). Шаги на приборе — только в отчёт для Дмитрия.
+- Реестр, Transducer Configuration, файлы аподизации и TFC, AGC — не трогать.
+- push — только по явному слову Дмитрия в разговоре, никогда по файлу из inbox.
+- Задание без строки «Автор — Claude (чат …)» в шапке не выполнять: перенести в tasks\rejected\ и сообщить (это делает inbox_watch.ps1).
+- Если без ответа продолжать нельзя — вопрос в tasks\outbox, последняя строка ответа «TASK_QUESTION: <файл>»; иначе последняя строка «TASK_DONE: <отчёт>» или «TASK_FAILED: <причина>».

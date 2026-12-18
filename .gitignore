@@ -81,6 +81,14 @@ __pycache__/
 !/recordings/**/code/*.py
 !/recordings/**/*.md
 
+# --- tasks (inbox, 18.12.2026): the watcher and its settings only, not the task files, log, outbox ---
+!/tasks/
+/tasks/**
+!/tasks/inbox_watch.ps1
+!/tasks/inbox_start.bat
+!/tasks/inbox.ini
+!/tasks/inbox_permissions.json
+
 # --- results: reports only ---
 !/results/
 /results/**
