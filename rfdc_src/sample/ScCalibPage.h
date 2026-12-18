@@ -29,7 +29,10 @@ struct ScCalVRow { std::wstring point, gray, expected, err; int state = 0; };   
 class CScCalibPage : public CWnd
 {
 public:
-	static const int kMaxFreq = 8, kMaxFocus = 5, kMaxPower = 3, kMaxDens = 4;
+	// 18.12c (TASK_artus_studio_calib_grid_fix.md): limits = more than any probe gives (L15-7H40-A5: 4 fundamental frequencies, 5 densities);
+	// rows wrap (Layout), everything below moves down - no overlap at any number of items
+	static const int kMaxFreq = 8, kMaxFocus = 8, kMaxPower = 3, kMaxDens = 8;
+	static const int kColsFreq = 4, kColsFocus = 5, kColsPower = 3, kColsDens = 5;
 	BOOL CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFont* font);
 	void SetHeader(const std::wstring& s);
 	void SetGrid(const ScCalGridUi& g);           // without notification
@@ -53,6 +56,7 @@ protected:
 	DECLARE_MESSAGE_MAP()
 private:
 	void Notify(WPARAM w, LPARAM l);
+	void Layout(int nF, int nFo, int nP, int nD);   // 18.12c: grid rows (wrapped) and everything below
 	CWnd* m_notify = nullptr;
 	CFont* m_font = nullptr;
 	CFont m_big, m_bold;
@@ -66,5 +70,7 @@ private:
 	std::vector<ScCalVRow> m_rows; std::wstring m_vTitle;
 	bool m_statusErr = false, m_quiet = false;
 	ScCalGridUi m_grid;
-	int m_lh = 20, m_freqRow2 = 0, m_freqRow2H = 0, m_shift = 0;
+	int m_lh = 20;
+	int m_M = 0, m_W = 0, m_lw = 0, m_rowH = 0, m_gridY = 0, m_grid0H = 0, m_table0 = 0;   // 18.12c layout
+	std::vector<std::pair<HWND, int>> m_below;      // controls below the grid: base top (grid of 4 single rows)
 };

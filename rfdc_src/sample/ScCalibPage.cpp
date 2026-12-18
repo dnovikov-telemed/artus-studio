@@ -9,7 +9,7 @@ BEGIN_MESSAGE_MAP(CScCalibPage, CWnd)
 	ON_WM_ERASEBKGND()
 	ON_WM_PAINT()
 	ON_CONTROL_RANGE(BN_CLICKED, 3240, 3245, &CScCalibPage::OnButton)
-	ON_CONTROL_RANGE(BN_CLICKED, 3201, 3230, &CScCalibPage::OnChange)
+	ON_CONTROL_RANGE(BN_CLICKED, 3201, 3230, &CScCalibPage::OnChange)   // 18.12c: freq 3201-3208, focus 3209-3216, power 3217-3219, density 3220-3227
 	ON_CONTROL_RANGE(CBN_SELCHANGE, 3231, 3233, &CScCalibPage::OnChange)
 	ON_EN_KILLFOCUS(3234, &CScCalibPage::OnEditChange)
 	ON_EN_KILLFOCUS(3235, &CScCalibPage::OnEditChange)
@@ -55,23 +55,21 @@ BOOL CScCalibPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CF
 	y += lh + S(10);
 	mk(m_lGrid, L"Grid of points (standard SDK values only; choice kept in ini [calib]):", M, W, lh, &m_bold);
 	y += lh + S(2);
-	const int lw = S(84), cw = (W - lw) / 4;
+	// 18.12c: the grid controls are created here and placed by Layout(); below them the layout assumes 4 single rows
+	const int lw = S(84);
+	m_M = M; m_W = W; m_lw = lw; m_rowH = lh + S(4); m_gridY = y; m_grid0H = 4 * m_rowH;
 	mk(m_lF, L"Frequency:", M, lw, lh, font);
-	for (int i = 0; i < kMaxFreq; i++) { if (i == 4) { m_freqRow2 = y + lh + S(2); y = m_freqRow2; } chk(m_cF[i], 3201 + i, M + lw + (i % 4) * cw, cw); }
-	m_freqRow2H = lh + S(2);
-	y += lh + S(4);
+	for (int i = 0; i < kMaxFreq; i++) chk(m_cF[i], 3201 + i, M + lw, S(60));
 	mk(m_lFo, L"Focus:", M, lw, lh, font);
-	const int fw = (W - lw) / kMaxFocus;
-	for (int i = 0; i < kMaxFocus; i++) chk(m_cFo[i], 3211 + i, M + lw + i * fw, fw);
-	y += lh + S(4);
+	for (int i = 0; i < kMaxFocus; i++) chk(m_cFo[i], 3209 + i, M + lw, S(60));
 	mk(m_lP, L"Power:", M, lw, lh, font);
-	const int pw = (W - lw) / 3;
-	for (int i = 0; i < kMaxPower; i++) chk(m_cP[i], 3216 + i, M + lw + i * pw, i == 2 ? W - lw - 2 * pw : pw);
-	y += lh + S(4);
+	for (int i = 0; i < kMaxPower; i++) chk(m_cP[i], 3217 + i, M + lw, S(60));
 	mk(m_lD, L"Density:", M, lw, lh, font);
-	for (int i = 0; i < kMaxDens; i++) chk(m_cD[i], 3221 + i, M + lw + i * cw, cw);
-	y += lh + S(4);
+	for (int i = 0; i < kMaxDens; i++) chk(m_cD[i], 3220 + i, M + lw, S(60));
+	y += m_grid0H;
+	HWND firstBelow = NULL;
 	mk(m_lDepth, L"Depth: 50 mm", M, W, lh, font, SS_LEFT | SS_CENTERIMAGE);
+	firstBelow = m_lDepth.GetSafeHwnd();
 	y += lh + S(4);
 	mk(m_lPos, L"Positions:", M, lw, lh, font, SS_LEFT | SS_CENTERIMAGE);
 	m_cbPos.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + S(48), y + S(140)), this, 3232);
@@ -101,8 +99,51 @@ BOOL CScCalibPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CF
 	mk(m_lActive, L"", M, W, 2 * S(16) + S(2), font);
 	y += 2 * S(16) + S(6);
 	m_tableRc = CRect(M, y, M + W, rc.Height() - M);
+	m_table0 = y;
+	// every control created after the grid (from Depth on) moves with the grid height
+	bool after = false;
+	for (CWnd* w = GetWindow(GW_CHILD); w; w = w->GetWindow(GW_HWNDNEXT))
+	{
+		if (w->GetSafeHwnd() == firstBelow) after = true;
+		if (!after) continue;
+		CRect r; w->GetWindowRect(&r); ScreenToClient(&r);
+		m_below.push_back({ w->GetSafeHwnd(), r.top });
+	}
+	Layout(4, 5, 3, 4);
 	SetRunning(false, false, false);
 	return TRUE;
+}
+
+// 18.12c: each group wraps after its number of columns; the rows below are placed from their base position + (grid height - 4 rows)
+void CScCalibPage::Layout(int nF, int nFo, int nP, int nD)
+{
+	if (!m_hWnd) return;
+	int y = m_gridY;
+	const int span = m_W - m_lw;
+	auto group = [&](CStatic& lab, CButton* b, int nMax, int n, int cols)
+	{
+		lab.SetWindowPos(NULL, m_M, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		const int cw = span / cols;
+		for (int i = 0; i < nMax && i < n; i++)
+		{
+			const int row = i / cols, col = i % cols;
+			const int w = col == cols - 1 ? span - col * cw : cw;
+			b[i].SetWindowPos(NULL, m_M + m_lw + col * cw, y + row * m_rowH, w, m_lh, SWP_NOZORDER | SWP_NOACTIVATE);
+		}
+		y += (std::max)(1, (n + cols - 1) / cols) * m_rowH;
+	};
+	group(m_lF, m_cF, kMaxFreq, nF, kColsFreq);
+	group(m_lFo, m_cFo, kMaxFocus, nFo, kColsFocus);
+	group(m_lP, m_cP, kMaxPower, nP, kColsPower);
+	group(m_lD, m_cD, kMaxDens, nD, kColsDens);
+	const int d = (y - m_gridY) - m_grid0H;
+	for (auto& b : m_below)
+	{
+		CRect r; ::GetWindowRect(b.first, &r); ScreenToClient(&r);
+		if (r.top != b.second + d) ::SetWindowPos(b.first, NULL, r.left, b.second + d, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+	m_tableRc.top = m_table0 + d;
+	Invalidate();
 }
 
 void CScCalibPage::Notify(WPARAM w, LPARAM l) { if (m_notify && m_notify->GetSafeHwnd()) m_notify->PostMessage(WM_MESSAGE_SC_CALTAB, w, l); }
@@ -130,19 +171,7 @@ void CScCalibPage::SetGrid(const ScCalGridUi& g)
 		}
 	};
 	put(m_cF, kMaxFreq, g.freq); put(m_cFo, kMaxFocus, g.focus); put(m_cP, kMaxPower, g.power); put(m_cD, kMaxDens, g.dens);
-	// the second frequency row only for more than 4 frequencies: otherwise the rows below move up
-	const int dy = g.freq.size() > 4 ? 0 : -m_freqRow2H;
-	if (dy != m_shift)
-	{
-		const int d = dy - m_shift; m_shift = dy;
-		for (CWnd* w = GetWindow(GW_CHILD); w; w = w->GetWindow(GW_HWNDNEXT))
-		{
-			CRect r; w->GetWindowRect(&r); ScreenToClient(&r);
-			if (r.top >= m_freqRow2 + m_freqRow2H - 2) w->SetWindowPos(NULL, r.left, r.top + d, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-		}
-		m_tableRc.top += d;
-		Invalidate();
-	}
+	Layout((int)g.freq.size(), (int)g.focus.size(), (int)g.power.size(), (int)g.dens.size());
 	m_lDepth.SetWindowText(g.depthText.c_str());
 	m_cbPos.SetCurSel((std::max)(0, (std::min)(3, g.positions - 1)));
 	const int raws[] = { 0, 1, 2, 5, 10, 20 }; int ri = 3;

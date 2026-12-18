@@ -534,6 +534,10 @@ private:
 	void ScCalLoadIni();
 	void ScCalSaveIni();
 	void ScCalBuildGrid(const wchar_t* why);
+	void ScCalSyncIniVals();                // 18.12c: m_cal_ini_* = grid on the screen
+	void ScKeyHookInstall();                // 18.12c: F keys from every element of the main window
+	void ScKeyHookRemove();
+	bool m_cal_status_expected = false;     // 18.12c: status still says "expected values"
 	void ScCalMakePoints(std::vector<ScCalPoint>& pts, std::vector<ScCalAir>& air);
 	void ScCalUpdateCounts();
 	std::wstring ScCalHeaderText();

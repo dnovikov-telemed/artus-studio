@@ -1960,8 +1960,51 @@ CsampleDlg::CsampleDlg(CWnd* pParent /*=NULL*/)
 }
 
 // actions on dialog closing
+// 18.12c (TASK_artus_studio_calib_grid_fix.md item 6): the F keys of ArtUs Studio work whatever element of the main window has the focus,
+// also a window of another thread (PreTranslateMessage sees only the UI thread's windows). Low-level keyboard hook of this process:
+// key down F2..F9, F11, F12 while the foreground window is the main window (its root) -> WM_MESSAGE_SC_KEY to the main window, the key
+// itself is not passed on (no double action). With Shift: not taken (usual path). Other keys, other windows and other programs untouched.
+// Removed on close.
+static HHOOK g_scKbHook = NULL;
+static HWND g_scKbMain = NULL;
+static LRESULT CALLBACK ScKbHookProc(int code, WPARAM w, LPARAM l)
+{
+	if (code == HC_ACTION && w == WM_KEYDOWN && g_scKbMain)
+	{
+		const KBDLLHOOKSTRUCT* k = (const KBDLLHOOKSTRUCT*)l;
+		const DWORD vk = k->vkCode;
+		if ((vk >= VK_F2 && vk <= VK_F9) || vk == VK_F11 || vk == VK_F12)
+		{
+			HWND fg = ::GetForegroundWindow();
+			// with Shift (Shift+F2 / F3 / F12) the key goes the usual way: ScHandleKey reads the Shift state of the UI thread
+			const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+			if (fg && !shift && ::GetAncestor(fg, GA_ROOT) == g_scKbMain)
+			{
+				::PostMessage(g_scKbMain, WM_MESSAGE_SC_KEY, vk, 1);
+				return 1;
+			}
+		}
+	}
+	return CallNextHookEx(g_scKbHook, code, w, l);
+}
+
+void CsampleDlg::ScKeyHookInstall()
+{
+	if (g_scKbHook) return;
+	g_scKbMain = CDialog::m_hWnd;
+	g_scKbHook = SetWindowsHookExW(WH_KEYBOARD_LL, ScKbHookProc, GetModuleHandleW(NULL), 0);
+	ScLog(L"[KEY] F keys (F2-F9, F11, F12) from every element of the main window: keyboard hook %s (error %lu)%s", g_scKbHook ? L"installed" : L"NOT installed",
+		g_scKbHook ? 0UL : GetLastError(), g_scKbHook ? L"" : L" - keys work through PreTranslateMessage only (UI thread windows)");
+}
+
+void CsampleDlg::ScKeyHookRemove()
+{
+	if (g_scKbHook) { UnhookWindowsHookEx(g_scKbHook); g_scKbHook = NULL; g_scKbMain = NULL; ScLog(L"[KEY] keyboard hook removed"); }
+}
+
 void CsampleDlg::OnClose()
 {
+	ScKeyHookRemove();
 	SelectorDetachFromControls();
 	OptionsSave();
 	SaveUsgValues(GetSettingsFn());
@@ -2652,7 +2695,8 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 		ScLccToggle(L"F12");
 		return true;
 	}
-	if (m_sc == NULL)
+	// 18.12c (TASK_artus_studio_calib_grid_fix.md item 6): F9 (reload the ini) works without ScInterp too; F5-F8 need it
+	if (m_sc == NULL && vk != VK_F9)
 		return false;
 	switch (vk)
 	{
@@ -2675,6 +2719,11 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 		return true;
 	case VK_F8: ScMetaUpdate(L"запись серии", true); m_sc->RequestDump(); ScLog(L"F8: запрошена серия из 20 кадров (снимается в InInterimBufferCB); %s", m_sc->CallbackStats().c_str()); return true;
 	case VK_F9:                                                   // перечитать sc_interp.ini
+		{	// 18.12c: the key is logged with the window that has the focus (check that F9 works from every element)
+			HWND fh = ::GetFocus(); wchar_t cls[64] = L"-", tx[64] = L"";
+			if (fh) { ::GetClassNameW(fh, cls, 64); ::GetWindowTextW(fh, tx, 64); }
+			ScLog(L"[KEY] F9: reload sc_interp.ini (focus: %s \"%s\" id %d; ScInterp %s)", cls, tx, fh ? ::GetDlgCtrlID(fh) : 0, m_sc ? L"connected" : L"not connected");
+		}
 		ScIni::FlushSync(3000);		// 15.12d: values not written yet go to the file first, then the file is read
 		{	// 17.12: an old section pasted into the ini by hand is renamed here too (visible message + beep)
 			std::wstring mn; ScAciCompat::MigrateIni(m_sc_ini, mn);
@@ -4514,6 +4563,7 @@ BOOL CsampleDlg::OnInitDialog()
 		m_aci_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
 		m_aci_page.ShowWindow(SW_HIDE);
 		ScCalInit();		// 18.12: Calibration tab (last tab; ini [calib], active.json) - before the profile choice
+		ScKeyHookInstall();	// 18.12c: F keys from every element of the main window
 		ScAciSelectCalib(L"startup", true);
 		{
 			const bool want = m_aci_on;

@@ -191,6 +191,7 @@ void CsampleDlg::ScCalSaveIni()
 	for (auto& it : g.dens) if (it.on) dens += (dens.empty() ? L"" : L",") + it.text;
 	if (m_cal_grid_sdk || m_test_no_device)
 	{
+		ScCalSyncIniVals();		// 18.12c
 		ScIni::Put(L"calib", L"freq_off", off.c_str());
 		ScIni::Put(L"calib", L"focus_on", fon.c_str());
 		ScIni::Put(L"calib", L"power_on", pon.c_str());
@@ -212,33 +213,84 @@ void CsampleDlg::ScCalSaveIni()
 }
 
 // ---------------------------------------------------------------- grid from the standard SDK values
+// 18.12c: actual transmit frequency from the registry (read only): F = 1000 / ((Pulse Period + 1) * 12.5) MHz (REG-1); NaN if not found
+static double CalActualMHz(const std::wstring& probeName, long hz)
+{
+	if (probeName.empty()) return NAN;
+	const std::wstring base = L"SYSTEM\\CurrentControlSet\\Services\\ArtUs\\Parameters\\Probes Data\\" + probeName + L"\\Beamformer Udata\\Frequencies";
+	auto rd = [](const std::wstring& k, const wchar_t* n, DWORD& v) { DWORD sz = sizeof(v), t = 0; return RegGetValueW(HKEY_LOCAL_MACHINE, k.c_str(), n, RRF_RT_REG_DWORD, &t, &v, &sz) == ERROR_SUCCESS; };
+	DWORD nf = 0;
+	if (!rd(base, L"Frequencies Number", nf)) return NAN;
+	for (DWORD i = 0; i < nf && i < 64; i++)
+	{
+		wchar_t k[32]; swprintf_s(k, L"\\Frequency %04u", i);
+		DWORD fr = 0, per = 0;
+		if (rd(base + k, L"Frequency", fr) && (long)fr == hz && rd(base + k, L"Pulse Period", per)) return 1000.0 / ((per + 1) * 12.5);
+	}
+	return NAN;
+}
+// grid text of a frequency: actual (as transmitted), nominal in brackets; "10.00 MHz (10)", "8.00 MHz (7.5)"
+static std::wstring CalFreqText(double act, long hz)
+{
+	wchar_t b[64];
+	if (std::isfinite(act)) swprintf_s(b, L"%.2f MHz (%s)", act, ScCal::MHz(hz).c_str());
+	else swprintf_s(b, L"%s MHz", ScCal::MHz(hz).c_str());
+	return b;
+}
+
 void CsampleDlg::ScCalBuildGrid(const wchar_t* why)
 {
+	// 18.12c: the current check states are kept (by the item text; frequency by its number) - a rebuild (Phantom pass, Air pass,
+	// controls change) no longer resets the user's clicks; the ini values only for items that were not in the grid yet
 	ScCalGridUi g; m_cal_page.GetGrid(g);
-	const bool had = !g.freq.empty();
 	ScCalGridUi n;
 	n.positions = m_cal.npos; n.rawFrames = m_cal.raw;
 	m_cal_freqs.clear(); m_cal_focus_mm.clear(); m_cal_powers.clear(); m_cal_dens.clear();
 	const bool sdk = b_frequency_ctrl && b_power_ctrl && b_focus_ctrl && b_lines_density_ctrl && depth_ctrl;
-	std::wstring logs;
+	// test mode: the values L15-7H40-A5 S/N 9X-015 gave on 18.12 (log C:\rx\run_20261218\sc_interp.log); the ini key is read here too,
+	// the grid is built at startup before the device code sets m_test_no_device
+	const bool testMode = m_test_no_device || (!m_sc_ini.empty() && GetPrivateProfileIntW(L"test", L"no_device", 0, m_sc_ini.c_str()) != 0);
+	const bool sim = !sdk && testMode;
+	std::vector<FREQUENCY3> fr; HRESULT hf = S_OK;
+	std::vector<double> zones; LONG mode = 0, set = 0;
+	std::vector<long> pw, dv, dep;
+	std::wstring probeName;
 	if (sdk)
 	{
-		std::vector<FREQUENCY3> fr; const HRESULT hf = CalFreqs(b_frequency_ctrl, fr);
-		bool anyFund = false; for (auto& f : fr) if (f.nThiMode == 0) anyFund = true;
+		hf = CalFreqs(b_frequency_ctrl, fr);
+		LONG cnt = 0;
+		b_focus_ctrl->get_CurrentMode(&mode); b_focus_ctrl->get_FocusSet(mode, &set); b_focus_ctrl->GetFocalZonesCount(mode, set, &cnt);
+		for (LONG i = 0; i < cnt; i++) { FOCAL_ZONE z{}; if (SUCCEEDED(b_focus_ctrl->GetFocalZone(mode, set, i, &z))) zones.push_back(z.nFocusPoint); }
+		CalValues(b_power_ctrl, pw); CalValues(b_lines_density_ctrl, dv); CalValues(depth_ctrl, dep);
+		if (probe) { BSTR b = NULL; if (SUCCEEDED(probe->get_Name(&b)) && b) { probeName = b; SysFreeString(b); } }
+	}
+	else if (sim)
+	{
+		const long fs[6][2] = { { 7500000, 1 }, { 10000000, 1 }, { 12000000, 1 }, { 15000000, 1 }, { 7502000, 2 }, { 7510000, 258 } };
+		for (auto& f : fs) { FREQUENCY3 q{}; q.nFrequency = f[0]; q.nThiMode = (THI_MODE)f[1]; fr.push_back(q); }
+		mode = 1; zones = { 2, 5, 8, 13, 18, 25, 34, 44 };
+		for (long v = -20; v <= 0; v++) pw.push_back(v);
+		dv = { LINE_DENSITY_LOW, LINE_DENSITY_MEDIUM, LINE_DENSITY_STANDARD_FAST, LINE_DENSITY_STANDARD, LINE_DENSITY_HIGH };
+		dep = { 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+		probeName = L"L15-7H40-A5";
+	}
+	std::wstring logs;
+	if (sdk || sim)
+	{
+		const wchar_t* src = sim ? L"TEST MODE, simulated SDK values of L15-7H40-A5 (18.12)" : L"SDK";
+		// fundamental only: nThiMode THI_MODE1 (= 1); harmonic (THI_MODE2, ITHI 0x102 ...) left out
 		for (auto& f : fr)
 		{
-			if (anyFund && f.nThiMode != 0) continue;
+			wchar_t b[64]; swprintf_s(b, L"%ld Hz thi %ld; ", (long)f.nFrequency, (long)f.nThiMode); logs += b;
+			if (f.nThiMode != THI_MODE1) continue;
 			bool dup = false; for (auto& q : m_cal_freqs) if (q.nFrequency == f.nFrequency) dup = true;
 			if (!dup) m_cal_freqs.push_back(f);
 		}
 		std::sort(m_cal_freqs.begin(), m_cal_freqs.end(), [](const FREQUENCY3& a, const FREQUENCY3& b) { return a.nFrequency < b.nFrequency; });
-		for (auto& f : fr) { wchar_t b[64]; swprintf_s(b, L"%ld Hz thi %ld; ", (long)f.nFrequency, (long)f.nThiMode); logs += b; }
-		ScLog(L"[CALIB] [%s] frequency get_Values hr=0x%08X: %s-> %d fundamental frequencies used", why, (unsigned)hf, logs.c_str(), (int)m_cal_freqs.size());
-		// focus: zones of the current mode / set
-		LONG mode = 0, set = 0, cnt = 0;
-		b_focus_ctrl->get_CurrentMode(&mode); b_focus_ctrl->get_FocusSet(mode, &set); b_focus_ctrl->GetFocalZonesCount(mode, set, &cnt);
-		std::vector<double> zones;
-		for (LONG i = 0; i < cnt; i++) { FOCAL_ZONE z{}; if (SUCCEEDED(b_focus_ctrl->GetFocalZone(mode, set, i, &z))) zones.push_back(z.nFocusPoint); }
+		std::wstring acts;
+		for (auto& f : m_cal_freqs) acts += CalFreqText(CalActualMHz(probeName, f.nFrequency), f.nFrequency) + L"; ";
+		ScLog(L"[CALIB] [%s] (%s) frequency get_Values hr=0x%08X: %s-> %d fundamental frequencies used (thi 1; harmonic left out): %s(actual from Pulse Period, nominal in brackets)",
+			why, src, (unsigned)hf, logs.c_str(), (int)m_cal_freqs.size(), acts.c_str());
 		for (auto& s : m_cal_ini_focus)
 		{
 			const double want = _wtof(s.c_str()); double best = -1;
@@ -246,55 +298,106 @@ void CsampleDlg::ScCalBuildGrid(const wchar_t* why)
 			m_cal_focus_mm.push_back(best < 0 ? want : best);
 		}
 		std::wstring zs; for (double z : zones) { wchar_t b[16]; swprintf_s(b, L"%g ", z); zs += b; }
-		ScLog(L"[CALIB] [%s] focus mode %ld set %ld: %ld zones (mm): %s", why, mode, set, cnt, zs.c_str());
-		std::vector<long> pw; CalValues(b_power_ctrl, pw);
+		ScLog(L"[CALIB] [%s] focus mode %ld set %ld: %d zones (mm): %s", why, mode, set, (int)zones.size(), zs.c_str());
 		std::sort(pw.begin(), pw.end());
 		std::wstring ps; for (long v : pw) { wchar_t b[16]; swprintf_s(b, L"%ld ", v); ps += b; }
 		ScLog(L"[CALIB] [%s] power get_Values (dB): %s", why, ps.c_str());
 		if (!pw.empty()) { const long p0 = pw.back(); m_cal_powers = { p0, CalNearest(pw, p0 - 10.0), CalNearest(pw, p0 - 6.0) }; }
-		std::vector<long> dv; CalValues(b_lines_density_ctrl, dv);
-		for (long v : dv) m_cal_dens.push_back({ ScPlanDensityName(v), v });
-		std::vector<long> dep; CalValues(depth_ctrl, dep);
+		std::wstring dss;
+		for (long v : dv) { m_cal_dens.push_back({ ScPlanDensityName(v), v }); dss += ScPlanDensityName(v) + L" "; }
+		ScLog(L"[CALIB] [%s] density get_Values: %d: %s", why, (int)dv.size(), dss.c_str());
 		m_cal.depthVal = dep.empty() ? 0 : CalNearest(dep, m_cal_depth_mm);
 		std::wstring ds; for (long v : dep) { wchar_t b[16]; swprintf_s(b, L"%ld ", v); ds += b; }
 		ScLog(L"[CALIB] [%s] depth get_Values (mm): %s-> %ld mm (ini [calib] depth_mm %g)", why, ds.c_str(), m_cal.depthVal, m_cal_depth_mm);
 	}
 	m_cal_grid_sdk = sdk && !m_cal_freqs.empty() && !m_cal_powers.empty() && !m_cal_dens.empty();
+	const bool filled = (sdk || sim) && !m_cal_freqs.empty() && !m_cal_powers.empty() && !m_cal_dens.empty();
 	auto isOff = [&](const std::wstring& t) { for (auto& o : m_cal_ini_freq_off) if (std::fabs(_wtof(o.c_str()) - _wtof(t.c_str())) < 0.05) return true; return false; };
-	if (m_cal_grid_sdk)
+	// state kept from the grid on the screen (same text; frequency: same number), else the ini value
+	auto kept = [](const std::vector<ScCalGridUi::Item>& v, const std::wstring& t, bool num, bool& on)
 	{
-		for (auto& f : m_cal_freqs) { ScCalGridUi::Item it; it.text = ScCal::MHz(f.nFrequency) + L" MHz"; it.on = !isOff(it.text); n.freq.push_back(it); }
+		for (auto& it : v)
+			if (num ? std::fabs(_wtof(it.text.c_str()) - _wtof(t.c_str())) < 0.005 : it.text == t) { on = it.on; return true; }
+		return false;
+	};
+	if (filled)
+	{
+		for (auto& f : m_cal_freqs)
+		{
+			ScCalGridUi::Item it; it.text = CalFreqText(CalActualMHz(probeName, f.nFrequency), f.nFrequency);
+			if (!kept(g.freq, it.text, true, it.on)) it.on = !isOff(it.text);
+			n.freq.push_back(it);
+		}
 		for (size_t i = 0; i < m_cal_focus_mm.size() && i < (size_t)CScCalibPage::kMaxFocus; i++)
-		{ ScCalGridUi::Item it; wchar_t b[32]; swprintf_s(b, L"%g mm", m_cal_focus_mm[i]); it.text = b; it.on = i >= m_cal_ini_focus_on.size() || m_cal_ini_focus_on[i] != L"0"; n.focus.push_back(it); }
+		{
+			ScCalGridUi::Item it; wchar_t b[32]; swprintf_s(b, L"%g mm", m_cal_focus_mm[i]); it.text = b;
+			if (!kept(g.focus, it.text, false, it.on)) it.on = i >= m_cal_ini_focus_on.size() || m_cal_ini_focus_on[i] != L"0";
+			n.focus.push_back(it);
+		}
 		wchar_t b[96];
 		swprintf_s(b, L"P0 (%ld dB)", m_cal_powers[0]); n.power.push_back({ b, true, true });
 		swprintf_s(b, L"P0-10 (%ld dB)", m_cal_powers[1]); n.power.push_back({ b, true, true });
 		swprintf_s(b, L"%ld dB at 10 MHz F18", m_cal_powers[2]); n.power.push_back({ b, true, true });
-		for (size_t i = 0; i < n.power.size() && i < m_cal_ini_power_on.size(); i++) n.power[i].on = m_cal_ini_power_on[i] != L"0";
+		for (size_t i = 0; i < n.power.size(); i++)
+			if (!(i < g.power.size() && g.power[i].text == n.power[i].text && (n.power[i].on = g.power[i].on, true)))
+				n.power[i].on = !(i < m_cal_ini_power_on.size() && m_cal_ini_power_on[i] == L"0");
 		for (auto& d : m_cal_dens)
 		{
 			if (n.dens.size() >= (size_t)CScCalibPage::kMaxDens) break;
 			ScCalGridUi::Item it; it.text = d.first; it.on = false;
-			for (auto& w : m_cal_ini_dens) if (_wcsicmp(w.c_str(), d.first.c_str()) == 0) it.on = true;
+			if (!kept(g.dens, it.text, false, it.on)) for (auto& w : m_cal_ini_dens) if (_wcsicmp(w.c_str(), d.first.c_str()) == 0) it.on = true;
 			n.dens.push_back(it);
 		}
-		wchar_t dt[64]; swprintf_s(dt, L"Depth: %ld mm (ini depth_mm %g)", m_cal.depthVal, m_cal_depth_mm); n.depthText = dt;
+		wchar_t dt[120];
+		if (sim) swprintf_s(dt, L"Depth: %ld mm (ini depth_mm %g) - TEST MODE: simulated values of L15-7H40-A5, passes need the device", m_cal.depthVal, m_cal_depth_mm);
+		else swprintf_s(dt, L"Depth: %ld mm (ini depth_mm %g)", m_cal.depthVal, m_cal_depth_mm);
+		n.depthText = dt;
 	}
 	else
 	{
 		// no device: the expected values (marked), so the tab can be seen and set up; passes need the device
-		for (const wchar_t* t : { L"8 MHz", L"10 MHz", L"11.4 MHz", L"13.3 MHz" }) { ScCalGridUi::Item it; it.text = t; it.on = !isOff(t); n.freq.push_back(it); }
+		for (const wchar_t* t : { L"8.00 MHz (7.5)", L"10.00 MHz (10)", L"11.43 MHz (12)", L"13.33 MHz (15)" })
+		{ ScCalGridUi::Item it; it.text = t; if (!kept(g.freq, t, true, it.on)) it.on = !isOff(t); n.freq.push_back(it); }
 		for (size_t i = 0; i < m_cal_ini_focus.size() && i < (size_t)CScCalibPage::kMaxFocus; i++)
-		{ ScCalGridUi::Item it; it.text = m_cal_ini_focus[i] + L" mm"; it.on = i >= m_cal_ini_focus_on.size() || m_cal_ini_focus_on[i] != L"0"; n.focus.push_back(it); }
+		{
+			ScCalGridUi::Item it; it.text = m_cal_ini_focus[i] + L" mm";
+			if (!kept(g.focus, it.text, false, it.on)) it.on = i >= m_cal_ini_focus_on.size() || m_cal_ini_focus_on[i] != L"0";
+			n.focus.push_back(it);
+		}
 		n.power = { { L"P0 (0 dB)", true, true }, { L"P0-10 dB", true, true }, { L"P0-6 at 10 MHz F18", true, true } };
-		for (size_t i = 0; i < n.power.size() && i < m_cal_ini_power_on.size(); i++) n.power[i].on = m_cal_ini_power_on[i] != L"0";
-		for (const wchar_t* t : { L"High", L"Standard", L"Medium", L"Low" })
-		{ ScCalGridUi::Item it; it.text = t; it.on = false; for (auto& w : m_cal_ini_dens) if (_wcsicmp(w.c_str(), t) == 0) it.on = true; n.dens.push_back(it); }
+		for (size_t i = 0; i < n.power.size(); i++)
+			if (!(i < g.power.size() && g.power[i].text == n.power[i].text && (n.power[i].on = g.power[i].on, true)))
+				n.power[i].on = !(i < m_cal_ini_power_on.size() && m_cal_ini_power_on[i] == L"0");
+		for (const wchar_t* t : { L"Low", L"Medium", L"Standard S", L"Standard", L"High" })
+		{
+			ScCalGridUi::Item it; it.text = t; it.on = false;
+			if (!kept(g.dens, t, false, it.on)) for (auto& w : m_cal_ini_dens) if (_wcsicmp(w.c_str(), t) == 0) it.on = true;
+			n.dens.push_back(it);
+		}
 		wchar_t dt[96]; swprintf_s(dt, L"Depth: %g mm (ini depth_mm; expected values - no device)", m_cal_depth_mm); n.depthText = dt;
 	}
-	(void)had;
 	m_cal_page.SetGrid(n);
+	// 18.12c item 7: the "expected values" note goes once the values are read from the SDK
+	if (m_cal_grid_sdk && m_cal_status_expected)
+	{
+		m_cal_status_expected = false;
+		m_cal_page.SetStatus(L"Ready (values read from the SDK). Phantom pass: probe on the phantom with gel; Air pass: probe in air. Esc aborts a pass.", false);
+	}
+	ScCalSyncIniVals();
 	ScCalUpdateCounts();
+}
+
+// 18.12c: m_cal_ini_* follow the grid (so a later rebuild of items not on the screen uses the user's latest choice, not the start values)
+void CsampleDlg::ScCalSyncIniVals()
+{
+	ScCalGridUi g; m_cal_page.GetGrid(g);
+	if (g.freq.empty()) return;
+	std::vector<std::wstring> off, fon, pon, dens;
+	for (auto& it : g.freq) if (!it.on) off.push_back(it.text.substr(0, it.text.find(L' ')));
+	for (auto& it : g.focus) fon.push_back(it.on ? L"1" : L"0");
+	for (auto& it : g.power) pon.push_back(it.on ? L"1" : L"0");
+	for (auto& it : g.dens) if (it.on) dens.push_back(it.text);
+	m_cal_ini_freq_off = off; m_cal_ini_focus_on = fon; m_cal_ini_power_on = pon; m_cal_ini_dens = dens;
 }
 
 void CsampleDlg::ScCalMakePoints(std::vector<ScCalPoint>& pts, std::vector<ScCalAir>& air)
@@ -391,8 +494,10 @@ void CsampleDlg::ScCalInit()
 	ScCalBuildGrid(L"startup");
 	ScCalUpdateActive(L"startup");
 	m_cal_page.SetProgress(L"idle");
+	m_cal_status_expected = !m_cal_grid_sdk;
 	m_cal_page.SetStatus(m_cal_grid_sdk ? L"Ready. Phantom pass: probe on the phantom with gel; Air pass: probe in air. Esc aborts a pass." :
-		L"Grid shows the expected values: the probe is not connected (or test mode). The passes need the device and B scanning.", false);
+		(m_test_no_device || GetPrivateProfileIntW(L"test", L"no_device", 0, m_sc_ini.c_str()) != 0) ? L"TEST MODE (no device): grid filled with the simulated SDK values of L15-7H40-A5 (18.12). The passes need the device and B scanning." :
+		L"Grid shows the expected values: the probe is not connected. The passes need the device and B scanning.", false);
 	ScCalSaveIni();
 }
 

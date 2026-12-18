@@ -6,6 +6,9 @@
 #   a4    - knee mode list: flat -> exit -> start: flat; return_bright -> exit -> start: return_bright
 #   shots - main window + tabs ACI, B Controls, Frame Averaging, RF Controls (dark_ui as in ini) -> <out>\<prefix>_<tab>.png
 #   calshots - 18.12 (TASK_artus_studio_calibration_tab.md): Calibration tab (the last tab): snapshot; Phantom / Air / Verify in test mode
+#   gridfix - 18.12c (TASK_artus_studio_calib_grid_fix.md): Calibration tab with the simulated SDK values (test mode): snapshot, texts,
+#             overlap check; choice 10 MHz / 13, 18 mm / P0, P0-10 / High / 1 position -> counts; Phantom pass (grid rebuilt) -> choice kept;
+#             real F9 key with the focus on a tab checkbox -> [KEY] F9 in the log; ini [calib] after exit
 #   compshots - 18.12 (TASK_artus_studio_compound.md): ACI tab with the Compound row: snapshot, texts; Compound off / on, Geometry Naive / Corrected
 #               (title message and status line after each), ini [compound] after exit
 #           (error message + beep expected, nothing starts); a grid checkbox off and on (point count changes); Abort with no pass
@@ -298,6 +301,102 @@ elif step == 'shots':
     m = re.findall(r'dark interface applied.*', t) or re.findall(r'\[TEST\].*', t)
     say('log:', m[-1][:900] if m else 'dark interface not applied (dark_ui=0)')
     app.stop()
+elif step == 'gridfix':
+    prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
+    app = App().start()
+    n = u32.SendMessageW(app.tab, 0x1304, 0, 0); idx = n - 1
+    ud = u32.FindWindowExW(app.tab, None, 'msctls_updown32', None)
+    for first in range(n):
+        u32.SendMessageW(app.tab, WM_HSCROLL, (first << 16) | 4, ud or 0); time.sleep(0.15)
+        cur = app.tab_click(idx)
+        if cur == idx: break
+    page = u32.GetDlgItem(app.tab, 0x5CEE)
+    say('Calibration tab %d selected %d; page %s' % (idx, cur, 'found' if page else 'NOT FOUND'))
+    u32.GetDlgCtrlID.argtypes = [W.HWND]; u32.IsWindowVisible.argtypes = [W.HWND]
+    def kids():
+        allw = []
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def cb(h, l): allw.append(h); return True
+        u32.EnumChildWindows(page, cb, 0)
+        return allw
+    def rect(h):
+        r = W.RECT(); u32.GetWindowRect(h, ctypes.byref(r)); return r
+    def grid():
+        g = {}
+        for h in kids():
+            i = u32.GetDlgCtrlID(h)
+            if 3201 <= i <= 3227 and u32.IsWindowVisible(h):
+                grp = 'freq' if i <= 3208 else 'focus' if i <= 3216 else 'power' if i <= 3219 else 'dens'
+                g.setdefault(grp, []).append((i, title(h), u32.SendMessageW(h, 0xF0, 0, 0), h))
+        return g
+    def show(tag):
+        g = grid()
+        for k in ('freq', 'focus', 'power', 'dens'):
+            say('   %s %-5s: %s' % (tag, k, ' | '.join('%s [%s]' % (t, 'x' if c else ' ') for _, t, c, _ in g.get(k, []))))
+        return g
+    def counts():
+        c = [re.sub(r'\s+', ' ', title(h)) for h in kids() if title(h).startswith('Phantom pass:')]
+        return c[0] if c else '-'
+    def shot(name):
+        p = app.shot(os.path.join(OUT, '%s_%s.png' % (prefix, name))); say('snapshot', p)
+    shot('calib_grid')
+    g = show('start')
+    # overlap check: visible controls of the page whose rectangles intersect
+    vis = [(h, rect(h)) for h in kids() if u32.IsWindowVisible(h) and rect(h).right > rect(h).left]
+    ov = []
+    for a in range(len(vis)):
+        for b in range(a + 1, len(vis)):
+            ra, rb = vis[a][1], vis[b][1]
+            if ra.left < rb.right and rb.left < ra.right and ra.top < rb.bottom and rb.top < ra.bottom:
+                ov.append('"%s" / "%s"' % (title(vis[a][0])[:30], title(vis[b][0])[:30]))
+    say('overlapping visible controls on the page: %d %s' % (len(ov), ov[:10]))
+    say('frequencies %d, focus %d, power %d, densities %d' % tuple(len(g.get(k, [])) for k in ('freq', 'focus', 'power', 'dens')))
+    BM_CLICK = 0xF5
+    want = {'freq': lambda t: t.startswith('10.00 MHz'), 'focus': lambda t: t in ('13 mm', '18 mm'), 'power': lambda t: t.startswith('P0 (') or t.startswith('P0-10'), 'dens': lambda t: t == 'High'}
+    for k, f in want.items():
+        for i, t, c, h in g.get(k, []):
+            if bool(c) != f(t): u32.PostMessageW(h, BM_CLICK, 0, 0); time.sleep(0.15)
+    pos = u32.GetDlgItem(page, 3232)
+    u32.SendMessageW(pos, 0x14E, 0, 0); u32.PostMessageW(page, 0x111, (1 << 16) | 3232, pos); time.sleep(0.8)
+    g1 = show('chosen')
+    say('counts after the choice: %s' % counts())
+    shot('calib_grid_chosen')
+    u32.PostMessageW(u32.GetDlgItem(page, 3240), BM_CLICK, 0, 0); time.sleep(1.5)
+    say('Phantom pass clicked (grid rebuilt): title "%s"' % re.sub(r'\s+', ' ', title(app.h))[:200])
+    g2 = show('after rebuild')
+    same = [(t, c) for _, t, c, _ in sum([g1.get(k, []) for k in ('freq', 'focus', 'power', 'dens')], [])] == [(t, c) for _, t, c, _ in sum([g2.get(k, []) for k in ('freq', 'focus', 'power', 'dens')], [])]
+    say('choice after the rebuild: %s; counts %s' % ('UNCHANGED (OK)' if same else 'CHANGED (FAILED)', counts()))
+    # real key: mouse click on the "13 mm" checkbox twice (focus there, state back), then F9
+    h13 = [h for _, t, c, h in g2.get('focus', []) if t == '13 mm']
+    if h13:
+        u32.ShowWindow(app.h, 9)
+        u32.keybd_event(0x12, 0, 0, 0); u32.keybd_event(0x12, 0, 2, 0)     # Alt: Windows lets this process bring the window to the front
+        u32.SetForegroundWindow(app.h); time.sleep(0.5)
+        say('main window in the foreground: %s' % ('yes' if u32.GetForegroundWindow() == app.h else 'NO'))
+        r = rect(h13[0]); x, y = r.left + 8, (r.top + r.bottom) // 2
+        u32.SetCursorPos(x, y)
+        for _ in range(2):
+            u32.mouse_event(2, 0, 0, 0, 0); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(0.3)
+        pos0 = log_size()
+        u32.keybd_event(0x78, 0, 0, 0); time.sleep(0.05); u32.keybd_event(0x78, 0, 2, 0); time.sleep(2.0)
+        t = log_tail(pos0)
+        k = re.findall(r'.*\[KEY\] F9.*', t)
+        say('F9 pressed with the focus on "13 mm": %s' % (k[0].strip()[:250] if k else 'NO [KEY] F9 LINE IN THE LOG (FAILED)'))
+        show('after F9')
+    # WM_KEYDOWN F9 posted to elements of the tab (the message goes through the message loop and PreTranslateMessage from that element,
+    # as a key pressed with the focus there); the real key above needs the window in the foreground
+    WM_KEYDOWN, WM_KEYUP = 0x100, 0x101
+    for cid, nm in ((None, 'checkbox "13 mm"'), (3235, 'Comment edit'), (3232, 'Positions list'), (3240, 'Phantom pass button')):
+        h = h13[0] if cid is None and h13 else u32.GetDlgItem(page, cid) if cid else None
+        if not h: continue
+        pos0 = log_size()
+        u32.PostMessageW(h, WM_KEYDOWN, 0x78, 0x00430001); u32.PostMessageW(h, WM_KEYUP, 0x78, 0xC0430001); time.sleep(1.5)
+        k = re.findall(r'.*\[KEY\] F9.*', log_tail(pos0))
+        say('F9 (WM_KEYDOWN) to %s: %s' % (nm, 'log: ' + k[0].strip()[:200] if k else 'NO [KEY] F9 LINE (FAILED)'))
+    t = log_tail(app.log0)
+    for l in re.findall(r'.*\[CALIB\].*(?:frequency|density|focus mode).*', t)[:4]: say('log:', l.strip()[:330])
+    app.stop()
+    say('ini [calib] after exit: %s' % {k: v for k, v in ini_sections().get('calib', {}).items() if k in ('freq_off', 'focus_on', 'power_on', 'densities', 'positions')})
 elif step == 'compshots':
     prefix = sys.argv[3] if len(sys.argv) > 3 else 'dark'
     app = App().start()
