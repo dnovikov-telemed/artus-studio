@@ -62,6 +62,7 @@ struct ScCalRun
 	// results of the worker (read on the main thread after join)
 	bool rOk = false; std::wstring rErr; ScCal::LevelResult rLev; ScCal::NoiseResult rNoise; ScCal::LensResult rLens;
 	double rGray = 0, rExp = 0, rErrDb = 0; std::wstring rRaw;
+	int rStripC0 = 0, rStripC1 = 0; std::wstring rStripNote;   // 18.12d: beams of the strip used by the worker
 	std::vector<ScCalVRow> vRows; std::wstring vTitle;
 	std::wstring minus6;            // -6 dB check text
 	double minus6Max = -1;

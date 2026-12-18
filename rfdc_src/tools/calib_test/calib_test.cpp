@@ -5,6 +5,8 @@
 //   3) level profile of the PH2 recordings vs the reference ref_ph2_level.py (no exclusion), and the effect of the exclusion
 //   4) choice of the profile in a set and interpolation weights; active.json
 //   5) Verify gray and the -6 dB check on synthetic data
+//   6) 18.12d (TASK_artus_studio_calib_strip.md): strip beams, the strip view = a copied sub-frame (bitwise), excluded share in the
+//      8 mm central strip vs the full width (ELEV1; CAL1 *calpos* if present), live uniformity verdict on synthetic speckle / wires
 // Use: calib_test.exe <output folder>   (writes calib_test.txt there; exit code = number of failed checks)
 #include <windows.h>
 #include <cstdio>
@@ -351,6 +353,82 @@ static void Test5(const std::vector<double>& z, const std::vector<double>& p, co
 	Check(y > 0.29 && y <= 0.3001, "-6 dB check sees a 0.3 dB deviation");
 }
 
+// ---------- 6) strip (18.12d) ----------
+static void StripLevelCompare(const wchar_t* name, const std::vector<Frm>& fr, int L, int R)
+{
+	std::vector<AciInput> in; for (auto& f : fr) in.push_back(In(f, L, R));
+	ScCal::LevelResult a; ScCal::Level(in, a, 3.0, 0.5);
+	int c0 = 0, c1 = 0; ScCal::StripBeams(R, 0.1, 8, 0, c0, c1);
+	std::vector<AciInput> sv; for (auto& x : in) sv.push_back(ScCal::StripView(x, c0, c1));
+	ScCal::LevelResult b; ScCal::Level(sv, b, 3.0, 0.5);
+	double mean = 0, mx = 0; int n = 0;
+	for (size_t i = 0; i < a.z.size() && i < b.z.size(); i++) { if (a.z[i] < 2 || a.z[i] > 39) continue; const double d = b.p[i] - a.p[i]; mean += d; n++; mx = (std::max)(mx, std::fabs(d)); }
+	P("   %ls, %d frames: excluded full width %.1f %% (QC %s), strip 8 mm centre (beams %d..%d) %.1f %% (QC %s); P strip - P full, 2-39 mm: mean %+.2f dB, max %.2f dB\n",
+		name, (int)fr.size(), 100 * a.exclFrac, a.qcOk ? "ok" : "failed", c0, c1 - 1, 100 * b.exclFrac, b.qcOk ? "ok" : "failed", n ? mean / n : 0.0, mx);
+	P("   strip 8 mm moved across the width (frame 1, live uniformity on 2..%.0f mm):\n", L * 0.01925);
+	for (double xs = -15; xs <= 15.01; xs += 5)
+	{
+		int s0, s1; if (!ScCal::StripBeams(R, 0.1, 8, xs, s0, s1)) continue;
+		ScCal::StripStats st; ScCal::StripUniformity(ScCal::StripView(in[0], s0, s1), st, 3.0, 0.5, 2.0, L * 0.01925);
+		P("      x %+5.1f mm: %ls\n", xs, ScCal::StripVerdictText(st).c_str());
+	}
+}
+
+static void Test6()
+{
+	P("\n6) strip (18.12d): StripBeams, StripView, excluded share strip vs full width, live verdict\n");
+	int c0, c1;
+	const bool b1 = ScCal::StripBeams(384, 0.1, 8, 0, c0, c1);
+	P("   StripBeams(384 beams, 0.1 mm, 8 mm, x 0) -> beams %d..%d (%d)\n", c0, c1 - 1, c1 - c0);
+	Check(b1 && c0 == 152 && c1 == 232, "8 mm at the centre = 80 beams 152..231 (x -3.95..+3.95 mm)");
+	int d0, d1; const bool b2 = ScCal::StripBeams(384, 0.1, 8, -17, d0, d1), b3 = ScCal::StripBeams(384, 0.1, 8, 25, c0, c1);
+	P("   x -17 mm -> beams %d..%d (clipped at the edge); x +25 mm -> %s\n", d0, d1 - 1, b3 ? "accepted" : "refused (outside the array)");
+	Check(b2 && d0 == 0 && d1 == 62 && !b3, "strip clipped at the array edge, refused outside");
+	const double e3 = ScCal::StripRandomErrDb(38.4, 3), e8 = ScCal::StripRandomErrDb(8, 3), e81 = ScCal::StripRandomErrDb(8, 1);
+	P("   random error of the profile: full width 3 positions %.3f dB, 8 mm 3 positions %.3f dB, 8 mm 1 position %.3f dB\n", e3, e8, e81);
+	Check(std::fabs(e3 - 0.14) < 1e-9 && std::fabs(e8 - 0.14 * std::sqrt(38.4 / 8)) < 1e-9, "error scale 0.14 dB * sqrt(38.4 * 3 / (width * positions))");
+	// strip view = copied sub-frame (bitwise)
+	{
+		const int L = 2075, R = 384;
+		std::vector<Frm> fr; std::vector<uint8_t> tg; MakePosition(0, L, R, 0.01925, 0.1, fr, tg, 0, 0, 3);
+		ScCal::StripBeams(R, 0.1, 8, -11.15, c0, c1);
+		std::vector<AciInput> sv; std::vector<Frm> cp(fr.size()); std::vector<AciInput> ci;
+		for (size_t k = 0; k < fr.size(); k++)
+		{
+			sv.push_back(ScCal::StripView(In(fr[k], L, R), c0, c1));
+			cp[k].pitch = fr[k].pitch; cp[k].d.assign(fr[k].d.begin() + (size_t)c0 * fr[k].pitch, fr[k].d.begin() + (size_t)c1 * fr[k].pitch);
+			ci.push_back(In(cp[k], L, c1 - c0));
+		}
+		ScCal::LevelResult a, b; std::vector<uint8_t> ma, mb;
+		ScCal::Level(sv, a, 3.0, 0.5, &ma); ScCal::Level(ci, b, 3.0, 0.5, &mb);
+		const bool same = a.p == b.p && a.exclFrac == b.exclFrac && ma == mb;
+		Check(same, "Level on the strip view = Level on a copied sub-frame, bitwise (profile, mask, excluded share)");
+		// verdict: strip over the wire column (synthetic x 8 mm = -11.15 from the centre) vs speckle only
+		ScCal::StripStats w; ScCal::StripUniformity(sv[0], w, 3.0, 0.5, 2.0, 39.0);
+		std::vector<Frm> f1; MakePosition(0, L, R, 0.01925, 0.1, f1, tg, 1, 0, 1);
+		ScCal::StripBeams(R, 0.1, 8, 0, c0, c1);
+		ScCal::StripStats u; ScCal::StripUniformity(ScCal::StripView(In(f1[0], L, R), c0, c1), u, 3.0, 0.5, 2.0, 39.0);
+		P("   synthetic, strip over the wire column: %ls\n   synthetic speckle only, centre strip: %ls\n", ScCal::StripVerdictText(w).c_str(), ScCal::StripVerdictText(u).c_str());
+		Check(u.ok && u.verdict == 0 && w.ok && w.exclFrac > u.exclFrac, "speckle only -> \"Strip uniform\"; wires in the strip -> more cells excluded");
+	}
+	std::vector<Frm> fr; int L = 0, R = 0;
+	if (LoadRf5(L"C:\\rx\\recordings\\ELEV1\\ArtUs_20261210\\16.30.17_10-12-2026_focus13_L15-7H40-A5-P0_G12_Hilbert.bin", fr, L, R))
+		StripLevelCompare(L"ELEV1 focus13 (CIRS 040GSE, 10.12)", fr, L, R);
+	else P("   ELEV1 recording not readable\n");
+	WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(L"C:\\rx\\recordings\\CAL1\\ArtUs_20261218\\*calpos*", &fd);
+	if (h == INVALID_HANDLE_VALUE) P("   CAL1: no C:\\rx\\recordings\\CAL1\\ArtUs_20261218\\*calpos* recordings yet - skipped\n");
+	else
+	{
+		do
+		{
+			std::vector<Frm> f2; int L2 = 0, R2 = 0;
+			const std::wstring p = std::wstring(L"C:\\rx\\recordings\\CAL1\\ArtUs_20261218\\") + fd.cFileName;
+			if (LoadRf5(p, f2, L2, R2)) StripLevelCompare(fd.cFileName, f2, L2, R2);
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+	}
+}
+
 int wmain(int argc, wchar_t** argv)
 {
 	const std::wstring out = argc > 1 ? argv[1] : L"C:\\rx\\results\\calibration_tab";
@@ -364,6 +442,7 @@ int wmain(int argc, wchar_t** argv)
 	Test3();
 	Test4(L"C:\\rx\\results\\tmp_20261218\\calib_set_test");
 	Test5(z, p, fr);
+	Test6();
 	P("\nRESULT: %s (failures %d)\n", g_fail ? "FAILURES" : "ALL CHECKS PASSED", g_fail);
 	if (g_out) fclose(g_out);
 	return g_fail;

@@ -568,12 +568,69 @@ void ScOwnDisplay::SetBanner(const std::wstring& text, int ms)
 	m_cv.notify_all();
 }
 
+void ScOwnDisplay::SetStripOverlay(bool on, double x1Mm, double x2Mm, const std::wstring& text, COLORREF color)
+{
+	// window columns found here (caller's thread, no lock held) - DrawBanner runs under m_outLock and must not take m_inLock
+	const int p1 = on ? StripPixel(x1Mm) : -1, p2 = on ? StripPixel(x2Mm) : -1;
+	{
+		std::lock_guard<std::mutex> g(m_bannerLock);
+		m_stripOn = on; m_stripX1 = p1; m_stripX2 = p2; m_stripText = text; m_stripColor = color;
+	}
+	if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE);
+	m_cv.notify_all();
+}
+
+int ScOwnDisplay::StripPixel(double xMm)
+{
+	std::shared_ptr<ScMap> map;
+	{ std::lock_guard<std::mutex> g(m_inLock); map = m_map; }
+	if (!map || map->lineXmm.size() < 2 || map->u.empty()) return -1;
+	const auto& lx = map->lineXmm;
+	int best = -1; double bd = 1e9;
+	for (int x = 0; x < (int)map->u.size(); x++)
+	{
+		const float u = map->u[x];
+		if (u < 0) continue;
+		const int i0 = (std::min)((int)u, (int)lx.size() - 2);
+		const double xm = lx[i0] + (u - i0) * (lx[i0 + 1] - lx[i0]);
+		const double d = std::fabs(xm - xMm);
+		if (d < bd) { bd = d; best = x; }
+	}
+	return bd < 1.0 ? best : -1;
+}
+
 void ScOwnDisplay::DrawBanner(HDC dc, int w, int h)
 {
 	std::wstring t;
+	bool so = false; double sx1 = 0, sx2 = 0; std::wstring st; COLORREF sc = 0;
 	{
 		std::lock_guard<std::mutex> g(m_bannerLock);
 		if (GetTickCount64() < m_bannerUntil) t = m_banner;
+		so = m_stripOn; sx1 = m_stripX1; sx2 = m_stripX2; st = m_stripText; sc = m_stripColor;
+	}
+	if (so && dc && w > 0 && h > 0)
+	{
+		// 18.12d: strip lines (dashed, the verdict colour) and the verdict text at the bottom
+		const int p1 = (int)sx1, p2 = (int)sx2;     // window columns (SetStripOverlay)
+		HPEN pen = ::CreatePen(PS_DASH, 1, sc);
+		HGDIOBJ op = ::SelectObject(dc, pen);
+		::SetBkMode(dc, TRANSPARENT);
+		for (int p : { p1, p2 }) if (p >= 0) { ::MoveToEx(dc, p, 0, NULL); ::LineTo(dc, p, h); }
+		::SelectObject(dc, op); ::DeleteObject(pen);
+		if (!st.empty())
+		{
+			const int fh = (std::max)(14, (std::min)(h / 30, 22));
+			HFONT f = ::CreateFontW(-fh, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+			HGDIOBJ of = ::SelectObject(dc, f);
+			SIZE sz{}; ::GetTextExtentPoint32W(dc, st.c_str(), (int)st.size(), &sz);
+			const int x = (std::max)(4, (int)((w - sz.cx) / 2)), y = (int)(h - sz.cy - fh / 2);
+			RECT bg{ x - 6, y - 3, x + sz.cx + 6, y + sz.cy + 3 };
+			HBRUSH br = ::CreateSolidBrush(RGB(0, 0, 0)); ::FillRect(dc, &bg, br); ::DeleteObject(br);
+			::SetTextColor(dc, sc);
+			::TextOutW(dc, x, y, st.c_str(), (int)st.size());
+			::SelectObject(dc, of); ::DeleteObject(f);
+		}
 	}
 	if (t.empty() || !dc || w <= 0 || h <= 0) return;
 	const int fh = (std::max)(24, (std::min)(h / 8, w / 6));

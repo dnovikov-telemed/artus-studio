@@ -129,6 +129,9 @@ public:
 	// 15.12d tests (tools\fa_rate): called in the FA thread for every averaged frame: L given to FA, averaged L, geometry, time, us
 	void SetFaTap(std::function<void(const std::vector<float>& inL, const std::vector<float>& avgL, const AciIqGeom& g, long long tUs)> f) { m_faTap = f; }
 	void SetBanner(const std::wstring& text, int ms);       // 15.12: large text on the image for ms (e.g. "LCC ON" after F12)
+	// 18.12d (TASK_artus_studio_calib_strip.md): calibration strip on the image - two vertical lines at x1, x2 mm (lateral, from the
+	// centre of the array, as ScMap::lineXmm) and a text line in the colour given; on = false removes it
+	void SetStripOverlay(bool on, double x1Mm, double x2Mm, const std::wstring& text, COLORREF color);
 	// 18.12 compound (TASK_artus_studio_compound.md): parameters ([compound]) and transmit frequency (Hz, frequency control of the SDK)
 	void SetCompound(const AciCompParams& p);
 	void SetCompoundFreq(double hz);
@@ -283,6 +286,8 @@ private:
 	std::mutex m_bannerLock;
 	std::wstring m_banner;
 	unsigned long long m_bannerUntil = 0;
+	bool m_stripOn = false; double m_stripX1 = -1, m_stripX2 = -1; std::wstring m_stripText; COLORREF m_stripColor = 0;   // 18.12d, under m_bannerLock: window columns (-1 none)
+	int StripPixel(double xMm);             // 18.12d: window column of a lateral position (current map), -1 unknown
 	bool m_bannerShown = false;            // output thread: banner was drawn on the last frame
 	void DrawBanner(HDC dc, int w, int h); // output thread / WM_PAINT, no other locks held
 	// калибровка

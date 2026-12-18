@@ -94,6 +94,7 @@ static std::wstring CalFileVer(const std::wstring& f)
 	return b;
 }
 static std::string U8(const std::wstring& s) { return ScUtf8(s); }
+static std::wstring CalNum(double v) { wchar_t b[32]; swprintf_s(b, L"%g", v); return b; }   // 18.12d
 static std::string J(const std::wstring& s) { return ScJsonStr(s); }
 static std::string Jd(double v, const char* fmt = "%.4g") { if (!std::isfinite(v)) return "null"; char b[48]; sprintf_s(b, fmt, v); return b; }
 
@@ -173,6 +174,12 @@ void CsampleDlg::ScCalLoadIni()
 	m_cal_depth_mm = CalIniD(f, L"depth_mm", 50);
 	m_cal_qc_corr = CalIniD(f, L"qc_corr_min", 0.99); m_cal_qc_excl = CalIniD(f, L"qc_excl_max", 0.10); m_cal_qc_env = CalIniD(f, L"qc_env_max", 0.5);
 	m_cal_excl_db = CalIniD(f, L"excl_db", 3.0);
+	{	// 18.12d: strip (width 4..20 mm, centre within +-15 mm of the centre of the array); out of range -> clipped, logged
+		const double w = CalIniD(f, L"strip_mm", 8), x = CalIniD(f, L"strip_x_mm", 0);
+		m_cal_strip_mm = (std::max)(4.0, (std::min)(20.0, w)); m_cal_strip_x_mm = (std::max)(-15.0, (std::min)(15.0, x));
+		if (m_cal_strip_mm != w || m_cal_strip_x_mm != x)
+			ScLog(L"[CALIB] ERROR in ini [calib]: strip_mm=%g (4..20) / strip_x_mm=%g (-15..15) - %g / %g used", w, x, m_cal_strip_mm, m_cal_strip_x_mm);
+	}
 	m_cal_ini_freq_off = CalSplit(CalIniStr(f, L"freq_off", L""));
 	m_cal_ini_focus = CalSplit(CalIniStr(f, L"focus_mm", L"8,13,18,25,32"));
 	m_cal_ini_focus_on = CalSplit(CalIniStr(f, L"focus_on", L"1,1,1,1,1"));
@@ -209,6 +216,7 @@ void CsampleDlg::ScCalSaveIni()
 	ScIni::PutDefaultD(L"calib", L"skip_frames", m_cal.skip); ScIni::PutDefaultD(L"calib", L"frames", m_cal.frames); ScIni::PutDefaultD(L"calib", L"verify_frames", m_cal.vFrames);
 	ScIni::PutDefaultD(L"calib", L"qc_corr_min", m_cal_qc_corr); ScIni::PutDefaultD(L"calib", L"qc_excl_max", m_cal_qc_excl); ScIni::PutDefaultD(L"calib", L"qc_env_max", m_cal_qc_env);
 	ScIni::PutDefaultD(L"calib", L"excl_db", m_cal_excl_db);
+	ScIni::PutDefaultD(L"calib", L"strip_mm", m_cal_strip_mm); ScIni::PutDefaultD(L"calib", L"strip_x_mm", m_cal_strip_x_mm);   // 18.12d
 	m_cal.npos = g.positions; m_cal.raw = g.rawFrames;
 }
 
@@ -448,10 +456,13 @@ void CsampleDlg::ScCalUpdateCounts()
 	const double tPh = pts * g.positions * perPt + g.positions * 20.0, tAir = airPts * perPt + 20, tVer = pts * (0.8 + (m_cal.skip + m_cal.vFrames) / fps + 1.0) + 20;
 	const double frameMb = 3.2 * (m_cal_depth_mm / 40.0);
 	const double rawGb = pts * g.positions * g.rawFrames * frameMb / 1024.0;
-	wchar_t b[600];
+	wchar_t b[800];
+	// 18.12d: random error of the profile for the strip width and positions (0.14 dB rms at 3 positions over the full width 38.4 mm)
 	swprintf_s(b, L"Phantom pass: %d points x %d positions = %d recordings (%d+%d frames each), about %.0f min; raw I+Q: %s%.1f GB\n"
+		L"Strip %g mm at %+g mm: random error of the profile ~%.2f dB rms with %d position(s) (full width, 3 positions: 0.14 dB)\n"
 		L"Air pass: %d points (about %.0f min); Verify: %d points, 1 position (about %.0f min)%s",
 		pts, g.positions, pts * g.positions, m_cal.skip, m_cal.frames, tPh / 60, g.rawFrames ? L"~" : L"off, ", g.rawFrames ? rawGb : 0.0,
+		m_cal_strip_mm, m_cal_strip_x_mm, ScCal::StripRandomErrDb(m_cal_strip_mm, g.positions), g.positions,
 		airPts, tAir / 60, pts, tVer / 60, m_plan_fps > 1 ? L"" : L"  (time at 25 frames/s - not measured yet)");
 	m_cal_page.SetCounts(b);
 	m_cal_npoints = pts;
@@ -693,9 +704,53 @@ std::wstring CsampleDlg::ScCalProgress()
 	return b;
 }
 
+// 18.12d: strip on the image - lines at strip_x_mm +- strip_mm / 2 and the live verdict (green / yellow / red), or off
+void CsampleDlg::ScCalStripOverlay(bool on)
+{
+	if (!on) { m_own.SetStripOverlay(false, 0, 0, L"", 0); return; }
+	const double x1 = m_cal_strip_x_mm - m_cal_strip_mm / 2, x2 = m_cal_strip_x_mm + m_cal_strip_mm / 2;
+	wchar_t b[300];
+	if (m_cal.st != CST_CONTINUE) { swprintf_s(b, L"Calibration strip %g mm: recording", m_cal_strip_mm); m_own.SetStripOverlay(true, x1, x2, b, RGB(120, 200, 255)); return; }
+	if (!m_cal_strip.ok) { swprintf_s(b, L"Calibration strip %g mm: waiting for a frame (I+Q)", m_cal_strip_mm); m_own.SetStripOverlay(true, x1, x2, b, RGB(200, 200, 200)); return; }
+	const COLORREF col = m_cal_strip.verdict == 0 ? RGB(60, 220, 60) : m_cal_strip.verdict == 1 ? RGB(255, 210, 0) : RGB(255, 70, 60);
+	m_own.SetStripOverlay(true, x1, x2, ScCal::StripVerdictText(m_cal_strip), col);
+}
+
+LRESULT CsampleDlg::OnScCalStrip(WPARAM w, LPARAM l)
+{
+	ScCalRun& c = m_cal;
+	if ((int)l != m_cal_strip_id) return 0;
+	m_cal_strip_wait = false;
+	if (!c.Running() || c.st != CST_CONTINUE || c.kind == CK_AIR) return 0;     // the pass went on: its own capture is not touched
+	std::vector<std::vector<BYTE>> frames; AciIqGeom g; std::wstring err;
+	if (!m_own.TakeGrab(frames, g, err) || !w || frames.empty()) { m_cal_strip.ok = false; ScCalStripOverlay(true); return 0; }
+	AciInput a;
+	a.I = (const int16_t*)frames[0].data() + 2; a.Q = (const int16_t*)frames[0].data() + 3;
+	a.beamStride = g.pitchBytes / 2; a.sampleStride = 2; a.L = g.samples; a.R = g.beams; a.dzMm = g.dzMm; a.dxMm = g.dxMm; a.z0Mm = g.z0Mm;
+	int s0 = 0, s1 = 0;
+	ScCal::StripStats s;
+	if (ScCal::StripBeams(g.beams, g.dxMm, m_cal_strip_mm, m_cal_strip_x_mm, s0, s1))
+	{
+		const double zEnd = g.z0Mm + (g.samples - 1) * g.dzMm;
+		const double z2 = m_cal.depthVal > 0 ? (std::min)((double)m_cal.depthVal, zEnd) : zEnd;
+		ScCal::StripUniformity(ScCal::StripView(a, s0, s1), s, m_cal_excl_db, m_aci.c.levelFloor, 2.0, z2);
+	}
+	m_cal_strip = s; m_cal_strip_c0 = s0; m_cal_strip_c1 = s1;
+	ScCalStripOverlay(true);
+	if (s.ok && s.verdict != m_cal_strip_last)
+	{
+		m_cal_strip_last = s.verdict;
+		ScLog(L"[CALIB] strip %g mm at %+g mm (beams %d..%d): %s", m_cal_strip_mm, m_cal_strip_x_mm, s0, s1 - 1, ScCal::StripVerdictText(s).c_str());
+	}
+	return 0;
+}
+
 void CsampleDlg::ScCalPrompt()
 {
 	m_cal.st = CST_CONTINUE;
+	// 18.12d: live strip uniformity from now on (phantom, verify)
+	m_cal_strip = ScCal::StripStats(); m_cal_strip_last = -1; m_cal_strip_t = 0;
+	if (m_cal.kind != CK_AIR) ScCalStripOverlay(true); else ScCalStripOverlay(false);
 	std::wstring t;
 	if (m_cal.kind == CK_PHANTOM)
 	{
@@ -846,6 +901,17 @@ void CsampleDlg::ScCalTick()
 		std::wstring why;
 		if (PlanCheckAnomaly(why, true)) { ScCalAbort((L"stopped: " + why).c_str()); return; }
 	}
+	else if (c.kind != CK_AIR)
+	{
+		// 18.12d: live uniformity of the strip while Continue is awaited: one I+Q frame every 0.5 s (ScOwnDisplay::StartGrab)
+		if (m_cal_strip_wait && now - m_cal_strip_t > 3000) { m_own.CancelGrab(); m_cal_strip_wait = false; ScCalStripOverlay(true); }
+		if (!m_cal_strip_wait && now - m_cal_strip_t >= 500)
+		{
+			std::wstring why;
+			m_cal_strip_t = now;
+			if (m_own.StartGrab(0, 1, CDialog::m_hWnd, WM_MESSAGE_SC_CALSTRIP, ++m_cal_strip_id, &why)) m_cal_strip_wait = true;
+		}
+	}
 	switch (c.st)
 	{
 	case CST_SET:
@@ -913,6 +979,7 @@ LRESULT CsampleDlg::OnScCalGrab(WPARAM w, LPARAM l)
 	// what the worker needs
 	const ScCalKind kind = c.kind; const int id = c.id;
 	const double excl = m_cal_excl_db, floorDb = m_aci.c.levelFloor;
+	const double stripMm = m_cal_strip_mm, stripX = m_cal_strip_x_mm;     // 18.12d
 	std::wstring rawFile;
 	if (kind == CK_PHANTOM && c.raw > 0) rawFile = c.setDir + L"\\raw\\" + ScCalPointName(c.pts[c.k], true) + L"_pos" + std::to_wstring(c.pos + 1) + L".iq";
 	const int nRaw = c.raw;
@@ -920,7 +987,7 @@ LRESULT CsampleDlg::OnScCalGrab(WPARAM w, LPARAM l)
 	if (kind == CK_VERIFY) { std::wstring e; cal.Load(c.vPts[c.k].file, &e); tgt.Load(m_aci_target_file, &e); }
 	HWND hw = CDialog::m_hWnd;
 	if (c.worker.joinable()) c.worker.join();
-	c.worker = std::thread([this, kind, id, excl, floorDb, rawFile, nRaw, cal, tgt, hw, g, fr = std::move(frames)]() mutable
+	c.worker = std::thread([this, kind, id, excl, floorDb, stripMm, stripX, rawFile, nRaw, cal, tgt, hw, g, fr = std::move(frames)]() mutable
 	{
 		ScCalRun& r = m_cal;
 		std::vector<AciInput> in(fr.size());
@@ -931,9 +998,15 @@ LRESULT CsampleDlg::OnScCalGrab(WPARAM w, LPARAM l)
 			a.beamStride = g.pitchBytes / 2; a.sampleStride = 2; a.L = g.samples; a.R = g.beams; a.dzMm = g.dzMm; a.dxMm = g.dxMm; a.z0Mm = g.z0Mm;
 		}
 		r.rOk = false; r.rErr.clear(); r.rRaw.clear();
+		// 18.12d: P(z), exclusion and QC (phantom) and the Verify gray only over the beams of the strip; noise and lens echo: full width
+		int s0 = 0, s1 = g.beams;
+		r.rStripNote.clear();
+		if (!ScCal::StripBeams(g.beams, g.dxMm, stripMm, stripX, s0, s1)) { s0 = 0; s1 = g.beams; r.rStripNote = L"strip outside the frame - full width used"; }
+		r.rStripC0 = s0; r.rStripC1 = s1;
+		std::vector<AciInput> sv; for (auto& a : in) sv.push_back(ScCal::StripView(a, s0, s1));
 		if (kind == CK_PHANTOM)
 		{
-			r.rOk = ScCal::Level(in, r.rLev, excl, floorDb);
+			r.rOk = ScCal::Level(sv, r.rLev, excl, floorDb);
 			if (!r.rOk) r.rErr = r.rLev.qc;
 			if (!rawFile.empty() && nRaw > 0)
 			{
@@ -966,7 +1039,7 @@ LRESULT CsampleDlg::OnScCalGrab(WPARAM w, LPARAM l)
 		else
 		{
 			std::vector<double> gs, es, ds; std::wstring why;
-			for (auto& a : in) { double gy = 0, ex = 0, er = 0; if (ScCal::VerifyGray(a, cal, tgt, 46, 60, gy, ex, er, &why)) { gs.push_back(gy); es.push_back(ex); ds.push_back(er); } }
+			for (auto& a : sv) { double gy = 0, ex = 0, er = 0; if (ScCal::VerifyGray(a, cal, tgt, 46, 60, gy, ex, er, &why)) { gs.push_back(gy); es.push_back(ex); ds.push_back(er); } }
 			if (gs.empty()) r.rErr = L"ACI render failed: " + why;
 			else
 			{
@@ -1012,10 +1085,11 @@ LRESULT CsampleDlg::OnScCalCalc(WPARAM, LPARAM l)
 			p.posP[c.pos] = r.p; p.z = r.z;
 			std::vector<std::wstring> cm = { L"part: one position (" + std::to_wstring(c.pos + 1) + L" of " + std::to_wstring(c.npos) + L"), " + ScCalPointName(p, false),
 				L"P = 20 lg(|I+jQ| + 0.5), lateral median after exclusion of cells > " + std::to_wstring((int)m_cal_excl_db) + L" dB (1 x 1 mm), median of " + std::to_wstring(r.frames) + L" frames, 1 mm, every 0.25 mm",
+				L"strip (18.12d): beams " + std::to_wstring(c.rStripC0) + L".." + std::to_wstring(c.rStripC1 - 1) + L" (strip_mm " + CalNum(m_cal_strip_mm) + L", strip_x_mm " + CalNum(m_cal_strip_x_mm) + L")" + (c.rStripNote.empty() ? L"" : L" - " + c.rStripNote),
 				L"QC: " + pr.qc };
 			ScCal::WriteCsv(c.setDir + L"\\parts\\" + ScCalPointName(p, true) + L"_pos" + std::to_wstring(c.pos + 1) + L".csv", cm, L"z_mm,P_dB", { r.z, r.p }, nullptr);
 		}
-		swprintf_s(b, L"%s: %s; corr %.4f, excluded %.1f %%, envelope max %.0f %% FS%s%s", ScCalProgress().c_str(), ScCalPointName(p, false).c_str(), r.corrMin, 100 * r.exclFrac, 100 * r.maxEnvFrac,
+		swprintf_s(b, L"%s: %s; corr %.4f, excluded in the strip %.1f %%, envelope max %.0f %% FS%s%s", ScCalProgress().c_str(), ScCalPointName(p, false).c_str(), r.corrMin, 100 * r.exclFrac, 100 * r.maxEnvFrac,
 			pr.qcOk ? L"" : (L"; " + pr.qc).c_str(), c.rRaw.empty() ? L"" : (L"; raw " + c.rRaw.substr(c.rRaw.find_last_of(L'\\') + 1)).c_str());
 		ScCalMsg(b, !pr.qcOk, false);
 	}
@@ -1055,6 +1129,8 @@ void CsampleDlg::ScCalFinish(bool aborted, const wchar_t* why)
 	const ScCalKind kind = c.kind;
 	const wchar_t* kd = kind == CK_PHANTOM ? L"Phantom pass" : kind == CK_AIR ? L"Air pass" : L"Verify";
 	c.kind = CK_NONE; c.st = CST_IDLE;
+	if (m_cal_strip_wait) { m_own.CancelGrab(); m_cal_strip_wait = false; }
+	ScCalStripOverlay(false);     // 18.12d
 	const std::wstring rest = ScCalRestore();
 	std::wstring res;
 	{
@@ -1082,7 +1158,8 @@ void CsampleDlg::ScCalFinish(bool aborted, const wchar_t* why)
 std::wstring CsampleDlg::ScCalFinishPhantom(bool aborted)
 {
 	ScCalRun& c = m_cal;
-	ScCal::SetInfo si; si.dir = c.setDir; si.probe = c.probe; si.serial = c.serial.empty() ? L"unavailable" : c.serial; si.apodInUse = c.apod.empty() ? L"unknown" : c.apod;
+	ScCal::SetInfo si; si.dir = c.setDir; si.probe = c.probe; si.stripMm = m_cal_strip_mm; si.stripXmm = m_cal_strip_x_mm;   // 18.12d
+	si.dir = c.setDir; si.serial = c.serial.empty() ? L"unavailable" : c.serial; si.apodInUse = c.apod.empty() ? L"unknown" : c.apod;
 	si.created = c.created; si.phantom = c.phantom;
 	int written = 0, qcBad = 0, noNoise = 0;
 	for (auto& p : c.pts)
@@ -1120,6 +1197,7 @@ std::wstring CsampleDlg::ScCalFinishPhantom(bool aborted)
 		if (ScCal::WriteCsv(c.setDir + L"\\" + p.file, cm, L"z_mm,P_dB", { p.z, p.pCal }, &err)) written++;
 		else ScLog(L"[CALIB] ERROR %s", err.c_str());
 		si.e.push_back({ p.freqAct, p.dens, p.focusAct, (double)p.powerAct, p.file });
+		for (auto& pr : p.pos) si.e.back().exclPos.push_back(pr.done ? pr.excl : NAN);   // 18.12d
 	}
 	std::wstring err;
 	if (!si.e.empty() && !ScCal::SaveIndex(si, &err)) ScLog(L"[CALIB] ERROR %s", err.c_str());
@@ -1188,6 +1266,9 @@ void CsampleDlg::ScCalWriteSummary(const wchar_t* stage, bool aborted)
 	sprintf_s(b, "  \"conditions\": {\"depth_mm\": %ld, \"scan_type\": \"B Standard (no compound)\", \"icontrast\": 0, \"sdk_postprocessing\": \"off\", \"rf_source\": \"Hilbert I+Q (point 4)\", \"rf_window\": \"full frame\", \"aci\": \"not used\", "
 		"\"skip_frames\": %d, \"frames\": %d, \"positions\": %d, \"raw_frames\": %d, \"exclusion_db\": %g, \"qc\": {\"corr_min\": %g, \"excl_max\": %g, \"env_max\": %g}, \"level\": \"20 lg(|I+jQ| + %g)\"},\r\n",
 		m_cal.depthVal, c.skip, c.frames, c.npos, c.raw, m_cal_excl_db, m_cal_qc_corr, m_cal_qc_excl, m_cal_qc_env, m_aci.c.levelFloor);
+	j += b;
+	sprintf_s(b, "  \"strip\": {\"strip_mm\": %g, \"strip_x_mm\": %g, \"beams\": [%d, %d], \"used_for\": \"phantom P(z), exclusion, QC, verify gray (noise and lens echo: full width)\", \"note\": %s},\r\n",
+		m_cal_strip_mm, m_cal_strip_x_mm, c.rStripC0, c.rStripC1 - 1, J(c.rStripNote).c_str());   // 18.12d
 	j += b;
 	j += "  \"points\": [";
 	bool first = true;
@@ -1329,9 +1410,15 @@ LRESULT CsampleDlg::OnScCalTab(WPARAM w, LPARAM)
 	case 5:
 		if (m_cal.Running() && m_cal.st == CST_CONTINUE)
 		{
+			// 18.12d: Continue is always allowed; with the strip red - a warning with sound (recorded in the pass log)
+			const bool red = m_cal.kind != CK_AIR && m_cal_strip.ok && m_cal_strip.verdict == 2;
+			const std::wstring sv = ScCal::StripVerdictText(m_cal_strip);
+			if (m_cal_strip_wait) { m_own.CancelGrab(); m_cal_strip_wait = false; }
 			m_cal.st = CST_SET; m_cal.tries = 0;
+			if (m_cal.kind != CK_AIR) ScCalStripOverlay(true);
 			m_cal_page.SetRunning(true, false, false);
-			ScCalMsg(ScCalProgress() + L": Continue - recording", false);
+			if (red) ScCalMsg(ScCalProgress() + L": WARNING - Continue with the strip not uniform (" + sv + L"); recording anyway", true);
+			else ScCalMsg(ScCalProgress() + L": Continue - recording", false);
 		}
 		break;
 	case 6:

@@ -81,8 +81,8 @@ BOOL CScCalibPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CF
 	m_cbRaw.SetFont(font);
 	for (auto t : { L"0", L"1", L"2", L"5", L"10", L"20" }) m_cbRaw.AddString(t);
 	y += lh + S(8);
-	mk(m_lCounts, L"", M, W, 3 * S(16) + S(2), font);
-	y += 3 * S(16) + S(8);
+	mk(m_lCounts, L"", M, W, 5 * S(16) + S(2), font);     // 18.12d: + strip line (5 lines with wrapping)
+	y += 5 * S(16) + S(8);
 	const int bw = (W - 3 * S(6)) / 4, bh = S(30);
 	btn(m_bPh, L"Phantom pass", 3240, M, bw, bh);
 	btn(m_bAir, L"Air pass", 3241, M + (bw + S(6)), bw, bh);

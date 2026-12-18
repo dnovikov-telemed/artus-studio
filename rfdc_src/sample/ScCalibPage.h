@@ -14,6 +14,7 @@
 #define WM_MESSAGE_SC_CALTAB   (WM_APP + 27)     // page -> main window
 #define WM_MESSAGE_SC_CALGRAB  (WM_APP + 28)     // ScOwnDisplay::StartGrab done: wParam ok, lParam id
 #define WM_MESSAGE_SC_CALCALC  (WM_APP + 29)     // calculation thread done: lParam id
+#define WM_MESSAGE_SC_CALSTRIP (WM_APP + 30)     // 18.12d: one frame for the live strip uniformity captured: wParam ok, lParam id
 
 struct ScCalGridUi
 {

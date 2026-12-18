@@ -526,6 +526,11 @@ private:
 	bool m_cal_grid_sdk = false; int m_cal_npoints = 0;
 	std::wstring m_cal_root;                // ini [calib] dir (C:\rx\calib)
 	double m_cal_depth_mm = 50, m_cal_qc_corr = 0.99, m_cal_qc_excl = 0.10, m_cal_qc_env = 0.5, m_cal_excl_db = 3;
+	// 18.12d (TASK_artus_studio_calib_strip.md): narrow central strip (ini [calib] strip_mm, strip_x_mm); live uniformity while Continue is awaited
+	double m_cal_strip_mm = 8, m_cal_strip_x_mm = 0;
+	ULONGLONG m_cal_strip_t = 0; bool m_cal_strip_wait = false; int m_cal_strip_id = 0, m_cal_strip_last = -1;
+	ScCal::StripStats m_cal_strip; int m_cal_strip_c0 = 0, m_cal_strip_c1 = 0;
+	void ScCalStripOverlay(bool on);
 	std::vector<std::wstring> m_cal_ini_freq_off, m_cal_ini_focus, m_cal_ini_focus_on, m_cal_ini_power_on, m_cal_ini_dens;
 	std::wstring m_cal_active_dir, m_cal_active_note; ScCal::SetInfo m_cal_active; bool m_cal_active_ok = false;
 	std::wstring m_cal_probe_seen; ULONGLONG m_cal_idle_t = 0;
@@ -562,6 +567,7 @@ private:
 	std::wstring ScCalProgress();
 	afx_msg LRESULT OnScCalTab(WPARAM, LPARAM);
 	afx_msg LRESULT OnScCalGrab(WPARAM, LPARAM);
+	afx_msg LRESULT OnScCalStrip(WPARAM, LPARAM);   // 18.12d
 	afx_msg LRESULT OnScCalCalc(WPARAM, LPARAM);
 	// LCC (15.12, C:\rx\TASK_artus_studio_lcc.md): ini [lcc], F12 A/B, header.json blocks lcc and device
 	std::wstring ScLccLoadIni(const wchar_t* why);	// returns changes ("ERROR ..." if invalid) for the F9 message

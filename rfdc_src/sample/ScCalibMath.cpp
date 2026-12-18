@@ -372,6 +372,74 @@ namespace ScCal
 
 	// index.csv: "# key=value" lines (probe, serial, apodization_in_use, created, phantom), then
 	// freq_hz,density,focus_mm,power_db,file
+	// ---------- 18.12d strip ----------
+	bool StripBeams(int R, double dxMm, double stripMm, double stripXmm, int& c0, int& c1)
+	{
+		c0 = 0; c1 = R;
+		if (R < 4 || dxMm <= 0) return false;
+		const double mid = (R - 1) / 2.0;
+		const double a = mid + (stripXmm - stripMm / 2) / dxMm, b = mid + (stripXmm + stripMm / 2) / dxMm;   // beam centres inside [a, b]
+		c0 = (std::max)(0, (int)std::ceil(a - 1e-9));
+		c1 = (std::min)(R, (int)std::floor(b + 1e-9) + 1);
+		return c1 - c0 >= 4;
+	}
+
+	AciInput StripView(const AciInput& in, int c0, int c1)
+	{
+		AciInput s = in;
+		s.I = in.I + (ptrdiff_t)c0 * in.beamStride; s.Q = in.Q + (ptrdiff_t)c0 * in.beamStride;
+		s.R = c1 - c0; s.Lsrc = nullptr;
+		return s;
+	}
+
+	bool StripUniformity(const AciInput& in, StripStats& s, double exclDb, double levelFloor, double z1, double z2)
+	{
+		s = StripStats();
+		const int L = in.L, R = in.R;
+		if (!in.I || !in.Q || L < 8 || R < 4 || in.dzMm <= 0) return false;
+		LevelResult lr; std::vector<uint8_t> mask;
+		std::vector<AciInput> one{ in };
+		if (!Level(one, lr, exclDb, levelFloor, &mask) || mask.size() != (size_t)L * R) return false;
+		const int l1 = (std::max)(0, (int)std::ceil((z1 - in.z0Mm) / in.dzMm)), l2 = (std::min)(L, (int)std::floor((z2 - in.z0Mm) / in.dzMm) + 1);
+		if (l2 - l1 < 8) return false;
+		long long ex = 0, all = 0;
+		std::vector<double> bm(R, 0.0);
+		for (int l = l1; l < l2; l++)
+			for (int c = 0; c < R; c++)
+			{
+				ex += mask[(size_t)l * R + c]; all++;
+				bm[c] += 20.0 * std::log10(Env(in, l, c) + levelFloor);
+			}
+		for (auto& v : bm) v /= (l2 - l1);
+		s.exclFrac = all ? (double)ex / all : 0;
+		// slope: least squares of bm against x (mm)
+		double sx = 0, sy = 0, sxx = 0, sxy = 0;
+		for (int c = 0; c < R; c++) { const double x = c * in.dxMm; sx += x; sy += bm[c]; sxx += x * x; sxy += x * bm[c]; }
+		const double den = R * sxx - sx * sx;
+		s.slopeDbPerMm = den > 0 ? (R * sxy - sx * sy) / den : 0;
+		std::vector<double> sorted = bm; std::sort(sorted.begin(), sorted.end());
+		const double med = R % 2 ? sorted[R / 2] : 0.5 * (sorted[R / 2 - 1] + sorted[R / 2]);
+		for (double v : bm) s.maxDevDb = (std::max)(s.maxDevDb, std::fabs(v - med));
+		s.verdict = s.exclFrac < 0.05 ? 0 : s.exclFrac < 0.10 ? 1 : 2;
+		s.beams = R; s.ok = true;
+		return true;
+	}
+
+	std::wstring StripVerdictText(const StripStats& s)
+	{
+		if (!s.ok) return L"Strip: no frame";
+		wchar_t b[200];
+		swprintf_s(b, L"%s | excluded %.1f %%, slope %+.2f dB/mm, max dev %.1f dB", s.verdict == 0 ? L"Strip uniform" : L"Strip: target in view, move the probe",
+			100 * s.exclFrac, s.slopeDbPerMm, s.maxDevDb);
+		return b;
+	}
+
+	double StripRandomErrDb(double stripMm, int positions, double fullMm)
+	{
+		if (stripMm <= 0 || positions < 1) return 0;
+		return 0.14 * std::sqrt(fullMm * 3.0 / ((std::min)(stripMm, fullMm) * positions));
+	}
+
 	bool LoadIndex(const std::wstring& setDir, SetInfo& s, std::wstring* err)
 	{
 		s = SetInfo(); s.dir = setDir;
@@ -392,6 +460,7 @@ namespace ScCal
 				const std::wstring v = W(l.substr(q + 1));
 				if (k == "probe") s.probe = v; else if (k == "serial") s.serial = v; else if (k == "apodization_in_use") s.apodInUse = v;
 				else if (k == "created") s.created = v; else if (k == "phantom") s.phantom = v;
+				else if (k == "strip_mm") s.stripMm = _wtof(v.c_str()); else if (k == "strip_x_mm") s.stripXmm = _wtof(v.c_str());   // 18.12d
 				continue;
 			}
 			if (l.compare(0, 8, "freq_hz,") == 0) continue;
@@ -407,8 +476,18 @@ namespace ScCal
 	bool SaveIndex(const SetInfo& s, std::wstring* err)
 	{
 		std::string t = "# probe=" + U8(s.probe) + "\r\n# serial=" + U8(s.serial) + "\r\n# apodization_in_use=" + U8(s.apodInUse)
-			+ "\r\n# created=" + U8(s.created) + "\r\n# phantom=" + U8(s.phantom) + "\r\nfreq_hz,density,focus_mm,power_db,file\r\n";
+			+ "\r\n# created=" + U8(s.created) + "\r\n# phantom=" + U8(s.phantom) + "\r\n";
 		char b[160];
+		// 18.12d: strip of the phantom pass and the excluded fraction (in the strip) per position of each profile
+		if (s.stripMm > 0) { sprintf_s(b, "# strip_mm=%g\r\n# strip_x_mm=%g\r\n", s.stripMm, s.stripXmm); t += b; }
+		for (auto& e : s.e)
+			if (!e.exclPos.empty())
+			{
+				t += "# excluded_per_position " + U8(e.file) + "=";
+				for (size_t i = 0; i < e.exclPos.size(); i++) { if (std::isfinite(e.exclPos[i])) sprintf_s(b, "%s%.4f", i ? "," : "", e.exclPos[i]); else sprintf_s(b, "%s-", i ? "," : ""); t += b; }
+				t += "\r\n";
+			}
+		t += "freq_hz,density,focus_mm,power_db,file\r\n";
 		for (auto& e : s.e) { sprintf_s(b, "%ld,%s,%g,%g,", e.freqHz, U8(e.density).c_str(), e.focusMm, e.powerDb); t += b + U8(e.file) + "\r\n"; }
 		return WriteText(s.dir + L"\\index.csv", t, err);
 	}

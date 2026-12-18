@@ -56,6 +56,23 @@ namespace ScCal
 	};
 	bool Lens(const std::vector<AciInput>& frames, LensResult& r, double firstMm = 2.0);
 
+	// ---------- 18.12d (TASK_artus_studio_calib_strip.md): calibration on a narrow central strip ----------
+	// The phantom is not uniform over the whole width: P(z), the exclusion of cells and QC use only the beams of a vertical strip
+	// (width stripMm, centre stripXmm from the centre of the array; beam c at x = (c - (R - 1) / 2) * dx). Noise and lens echo: full width.
+	// StripBeams: beams [c0, c1) of the strip, clipped to the array; false - fewer than 4 beams.
+	bool StripBeams(int R, double dxMm, double stripMm, double stripXmm, int& c0, int& c1);
+	// the strip as a frame of its own: I, Q shifted to beam c0, R = c1 - c0 (I+Q input only)
+	AciInput StripView(const AciInput& in, int c0, int c1);
+	// live uniformity of the strip (one frame): excluded cells (Level, exclDb) on z1..z2 mm; level across the strip: per beam the mean
+	// over z1..z2 of 20 lg(|I+jQ| + floor) -> least-squares slope dB/mm and max |beam - median of beams|; verdict 0 green (excluded < 5 %),
+	// 1 yellow (5..10 %), 2 red (>= 10 %)
+	struct StripStats { bool ok = false; double exclFrac = 0, slopeDbPerMm = 0, maxDevDb = 0; int verdict = 2; int beams = 0; };
+	bool StripUniformity(const AciInput& strip, StripStats& s, double exclDb, double levelFloor, double z1, double z2);
+	std::wstring StripVerdictText(const StripStats& s);    // "Strip uniform" / "Strip: target in view, move the probe"
+	// random error of the profile for the strip width and positions: 0.14 dB rms at 3 positions over the full width (38.4 mm),
+	// proportional to 1 / sqrt(width * positions) (report of the calibration tab, 7.1b)
+	double StripRandomErrDb(double stripMm, int positions, double fullMm = 38.4);
+
 	// median over positions (equal z grids); spread over [z1, z2] mm
 	bool CombinePositions(const std::vector<std::vector<double>>& pos, const std::vector<double>& z, std::vector<double>& med,
 	                      double& rmsDb, double& maxAbsDb, double z1 = 2.0, double z2 = 39.0);
@@ -76,10 +93,11 @@ namespace ScCal
 	                        const std::vector<double>& pM, double powM, double z1 = 2.0, double z2 = 40.0);
 
 	// ---------- calibration set: index and choice ----------
-	struct Entry { long freqHz = 0; std::wstring density; double focusMm = 0, powerDb = 0; std::wstring file; };
+	struct Entry { long freqHz = 0; std::wstring density; double focusMm = 0, powerDb = 0; std::wstring file; std::vector<double> exclPos; };
 	struct SetInfo
 	{
 		std::wstring dir, probe, serial, apodInUse, created, phantom;
+		double stripMm = 0, stripXmm = 0;        // 18.12d: strip of the phantom pass (0 = full width, sets before 18.12d)
 		std::vector<Entry> e;
 	};
 	bool LoadIndex(const std::wstring& setDir, SetInfo& s, std::wstring* err);      // <set>\index.csv

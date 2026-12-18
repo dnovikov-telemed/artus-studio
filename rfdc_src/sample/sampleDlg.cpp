@@ -2123,6 +2123,7 @@ BEGIN_MESSAGE_MAP(CsampleDlg, CDialog)
 	ON_MESSAGE(WM_MESSAGE_SC_ACI_CALIB, &CsampleDlg::OnScAciCalib)	// C:\rx 11.12: калибровка ACI рассчитана
 	ON_MESSAGE(WM_MESSAGE_SC_CALTAB, &CsampleDlg::OnScCalTab)		// C:\rx 18.12: Calibration tab buttons
 	ON_MESSAGE(WM_MESSAGE_SC_CALGRAB, &CsampleDlg::OnScCalGrab)	// C:\rx 18.12: raw I+Q frames captured
+	ON_MESSAGE(WM_MESSAGE_SC_CALSTRIP, &CsampleDlg::OnScCalStrip)	// 18.12d: frame for the live strip uniformity
 	ON_MESSAGE(WM_MESSAGE_SC_CALCALC, &CsampleDlg::OnScCalCalc)	// C:\rx 18.12: calibration step calculated
 
 END_MESSAGE_MAP()
