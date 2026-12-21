@@ -1,0 +1,123 @@
+{
+ "source": "14.38.45_14-12-2026_L15-7H40-A5-M1X_UF12_10.bin",
+ "frame": 0,
+ "L": 2075,
+ "R": 384,
+ "dz_mm": 0.01925,
+ "dx_mm": 0.1,
+ "layout": "row-major [L][R], int16 little-endian; output uint8 row-major [nz][nx]",
+ "frame_I": "test_vectors_noise_floor/frame0_I.i16",
+ "frame_Q": "test_vectors_noise_floor/frame0_Q.i16",
+ "tgc_mode": "pou",
+ "calib": "C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_183300\\calib_L15-7H40-A5_10MHz_P0_F18_High.csv",
+ "noise": "C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_183300\\noise_L15-7H40-A5_10MHz_High.csv",
+ "target": "target_reference_F8-11.csv",
+ "rule": "P_use(z) = max(P_cal(z), N(z) + noise_margin_db) at the z of P_cal, N by np.interp; then as P_cal",
+ "outputs": [
+  {
+   "file": "test_vectors_noise_floor/out_G46_DR60_m10.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "noise_margin_db": 10.0,
+   "floor_from_mm": 37.5,
+   "shape": [
+    623,
+    254
+   ]
+  },
+  {
+   "file": "test_vectors_noise_floor/out_G46_DR60_m0.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "noise_margin_db": 0.0,
+   "floor_from_mm": null,
+   "shape": [
+    623,
+    254
+   ]
+  },
+  {
+   "file": "test_vectors_noise_floor/out_G46_DR60_m5.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "noise_margin_db": 5.0,
+   "floor_from_mm": 42.0,
+   "shape": [
+    623,
+    254
+   ]
+  },
+  {
+   "file": "test_vectors_noise_floor/out_G50_DR66_m10.u8",
+   "gain": 50,
+   "dr": 66,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "noise_margin_db": 10.0,
+   "floor_from_mm": 37.5,
+   "shape": [
+    623,
+    254
+   ]
+  },
+  {
+   "file": "test_vectors_noise_floor/out_G46_DR60_m20.u8",
+   "gain": 46,
+   "dr": 60,
+   "tgc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "noise_margin_db": 20.0,
+   "floor_from_mm": 29.5,
+   "shape": [
+    623,
+    254
+   ]
+  }
+ ]
+}

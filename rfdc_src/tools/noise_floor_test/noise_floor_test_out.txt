@@ -1,0 +1,48 @@
+pick: exact: calib_L15-7H40-A5_10MHz_P0_F18_High.csv 1.000
+noise: C:\rx\calib\L15-7H40-A5\9X-015\20261221_183300\noise_L15-7H40-A5_10MHz_High.csv ()
+1a FindNoise 10 MHz High exact: OK
+margin 10 dB: raised 50 samples, floor from 37.50 mm
+C++ P_use vs Python P_use_m10.csv: 200 samples, max |diff| 3.55e-15 dB
+1b P_use = Python: OK
+1c floor start 37..38 mm: OK
+
+| z, mm | P_cal | N | P_use | P_use - P_cal |
+|---|---|---|---|---|
+| 30 | 31.10 | 11.91 | 31.10 | 0.00 |
+| 31 | 30.08 | 12.53 | 30.08 | 0.00 |
+| 32 | 30.96 | 13.00 | 30.96 | 0.00 |
+| 33 | 29.01 | 13.29 | 29.01 | 0.00 |
+| 34 | 28.46 | 13.63 | 28.46 | 0.00 |
+| 35 | 26.96 | 13.75 | 26.96 | 0.00 |
+| 36 | 25.83 | 13.86 | 25.83 | 0.00 |
+| 37 | 24.52 | 13.84 | 24.52 | 0.00 |
+| 38 | 23.46 | 13.80 | 23.80 | 0.34 |
+| 39 | 21.99 | 13.82 | 23.82 | 1.83 |
+| 40 | 19.94 | 13.83 | 23.83 | 3.89 |
+| 41 | 19.65 | 13.79 | 23.79 | 4.14 |
+| 42 | 18.72 | 13.88 | 23.88 | 5.16 |
+| 43 | 16.84 | 13.87 | 23.87 | 7.03 |
+| 44 | 15.67 | 13.87 | 23.87 | 8.20 |
+| 45 | 15.59 | 13.85 | 23.85 | 8.26 |
+| 46 | 13.75 | 13.80 | 23.80 | 10.05 |
+| 47 | 10.63 | 13.91 | 23.91 | 13.28 |
+| 48 | 11.24 | 13.91 | 23.91 | 12.67 |
+| 49 | 9.18 | 13.89 | 23.89 | 14.71 |
+| 50 | 7.56 | 13.95 | 23.95 | 16.39 |
+
+interpolated (F15.5, P-5): interpolated: calib_L15-7H40-A5_10MHz_P-10_F13_High.csv 0.250 calib_L15-7H40-A5_10MHz_P-10_F18_High.csv 0.250 calib_L15-7H40-A5_10MHz_P0_F13_High.csv 0.250 calib_L15-7H40-A5_10MHz_P0_F18_High.csv 0.250; raised 67, floor from 33.25 mm
+2 floor after Blend (P_use >= N + 10, P_cal kept above it): OK
+3 margin 0: profile unchanged bit for bit: OK
+11.43 MHz High -> C:\rx\calib\L15-7H40-A5\9X-015\20261221_183300\noise_L15-7H40-A5_10MHz_High.csv (nearest noise frequency 10 MHz instead of 11.4 MHz)
+10 MHz Low -> - (no noise profile for density Low in the set)
+5 FindNoise: nearest frequency, missing density -> no floor: OK
+
+| vector | G | DR | margin, dB | floor from, mm | pixels | exact | |d|=1 | |d|>1 | max |d| | result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| test_vectors_noise_floor\out_G46_DR60_m10.u8 | 46 | 60 | 10 | 37.50 | 158242 | 158241 (99.999 %) | 1 | 0 | 1 | OK |
+| test_vectors_noise_floor\out_G46_DR60_m0.u8 | 46 | 60 | 0 | - | 158242 | 158240 (99.999 %) | 2 | 0 | 1 | OK |
+| test_vectors_noise_floor\out_G46_DR60_m5.u8 | 46 | 60 | 5 | 42.00 | 158242 | 158240 (99.999 %) | 2 | 0 | 1 | OK |
+| test_vectors_noise_floor\out_G50_DR66_m10.u8 | 50 | 66 | 10 | 37.50 | 158242 | 158241 (99.999 %) | 1 | 0 | 1 | OK |
+| test_vectors_noise_floor\out_G46_DR60_m20.u8 | 46 | 60 | 20 | 29.50 | 158242 | 158242 (100.000 %) | 0 | 0 | 0 | OK |
+
+RESULT: ALL CHECKS PASSED (failures 0)

@@ -571,6 +571,47 @@ namespace ScCal
 		return s;
 	}
 
+	// 21.12: noise profile of the set for the frequency and density (nearest frequency if not exact)
+	bool FindNoise(const std::wstring& setDir, long freqHz, const std::wstring& density, std::wstring& path, std::wstring& note)
+	{
+		path.clear(); note.clear();
+		const std::wstring tail = L"MHz_" + density + L".csv";
+		WIN32_FIND_DATAW fd;
+		HANDLE h = FindFirstFileW((setDir + L"\\noise_*.csv").c_str(), &fd);
+		if (h == INVALID_HANDLE_VALUE) { note = L"no noise_*.csv in the set"; return false; }
+		double best = 1e18, bestMHz = 0;
+		do
+		{
+			const std::wstring n = fd.cFileName;
+			if (n.size() <= tail.size() + 6 || _wcsicmp(n.c_str() + n.size() - tail.size(), tail.c_str()) != 0) continue;   // also drops *_layers_1mm.csv
+			const std::wstring stem = n.substr(0, n.size() - tail.size());          // noise_<probe>_<MHz>
+			const size_t u = stem.find_last_of(L'_');
+			if (u == std::wstring::npos) continue;
+			wchar_t* e = nullptr;
+			const double mhz = wcstod(stem.c_str() + u + 1, &e);
+			if (!e || *e || !(mhz > 0)) continue;
+			const double d = std::fabs(mhz * 1e6 - (double)freqHz);
+			if (d < best) { best = d; bestMHz = mhz; path = setDir + L"\\" + n; }
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+		if (path.empty()) { note = L"no noise profile for density " + density + L" in the set"; return false; }
+		if (best >= 1000) { wchar_t b[120]; swprintf_s(b, L"nearest noise frequency %g MHz instead of %s MHz", bestMHz, MHz(freqHz).c_str()); note = b; }
+		return true;
+	}
+
+	int NoiseFloor(AciProfile& cal, const AciProfile& noise, double marginDb, double& startMm)
+	{
+		startMm = -1;
+		if (!(marginDb > 0) || !noise.Valid() || !cal.Valid()) return 0;
+		int n = 0;
+		for (size_t k = 0; k < cal.z.size(); k++)
+		{
+			const double fl = noise.At(cal.z[k]) + marginDb;
+			if (fl > cal.v[k]) { cal.v[k] = fl; if (!n) startMm = cal.z[k]; n++; }
+		}
+		return n;
+	}
+
 	// active.json - a flat object of strings: {"probe": "dir", ...}
 	static bool ParseFlat(const std::string& t, std::vector<std::pair<std::string, std::string>>& kv)
 	{

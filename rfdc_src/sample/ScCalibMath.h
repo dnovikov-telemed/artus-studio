@@ -113,6 +113,14 @@ namespace ScCal
 	bool Blend(const Pick& pk, AciProfile& out, std::wstring* err);   // sum of weights * profiles (dB), on the grid of the first file
 	std::wstring PickStr(const Pick& pk);                             // "interpolated: a.csv 0.60 + b.csv 0.40 (note)"
 
+	// ---------- 21.12 (TASK_artus_studio_aci_noise_floor.md): floor of P_cal from noise ----------
+	// Noise profile of the set: <set>\noise_<probe>_<MHz>MHz_<density>.csv (not *_layers_1mm.csv); density exact,
+	// frequency exact or the nearest one (note says so). false - no noise file for this density.
+	bool FindNoise(const std::wstring& setDir, long freqHz, const std::wstring& density, std::wstring& path, std::wstring& note);
+	// P_use(z) = max(P_cal(z), N(z) + marginDb) at the z of cal (N as np.interp); in place, after Blend.
+	// marginDb <= 0 or invalid noise - no change. Returns the number of raised samples; startMm - first z where P_use > P_cal (-1 - none).
+	int NoiseFloor(AciProfile& cal, const AciProfile& noise, double marginDb, double& startMm);
+
 	// active.json: { "<probe>": "<set dir>", ... } (C:\rx\calib\active.json)
 	bool ActiveSet(const std::wstring& activeJson, const std::wstring& probe, std::wstring& setDir);
 	bool SetActive(const std::wstring& activeJson, const std::wstring& probe, const std::wstring& setDir, std::wstring* err);

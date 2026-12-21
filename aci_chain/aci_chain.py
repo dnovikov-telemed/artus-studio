@@ -66,7 +66,24 @@ def level_db(I, Q):
     return 20.0 * np.log10(np.hypot(I.astype(np.float64), Q.astype(np.float64)) + 0.5)
 
 
-def to_x(L, dz_mm, calib, target):
+def noise_floor(calib, noise, margin_db):
+    """21.12 (TASK_artus_studio_aci_noise_floor.md): пол P_cal по шуму.
+    P_use(z) = max(P_cal(z), N(z) + margin_db) в узлах профиля P_cal (N — np.interp профиля шума на эти z);
+    дальше P_use интерполируется как P_cal. margin_db <= 0 или noise None — без пола.
+    Возвращает ((z, P_use), z_start): z_start — первая z, где P_use > P_cal (None — пол нигде не действует)."""
+    zc, pc = np.asarray(calib[0], float), np.asarray(calib[1], float)
+    if noise is None or not margin_db or margin_db <= 0:
+        return (zc, pc), None
+    fl = np.interp(zc, np.asarray(noise[0], float), np.asarray(noise[1], float)) + float(margin_db)
+    pu = np.maximum(pc, fl)
+    on = np.nonzero(pu > pc)[0]
+    return (zc, pu), (float(zc[on[0]]) if on.size else None)
+
+
+def to_x(L, dz_mm, calib, target, noise=None, noise_margin_db=0.0):
+    """noise / noise_margin_db (21.12): пол P_cal по шуму (noise_floor); по умолчанию выключен — старые векторы не меняются."""
+    if noise is not None and noise_margin_db and noise_margin_db > 0:
+        calib = noise_floor(calib, noise, noise_margin_db)[0]
     z = np.arange(L.shape[0]) * dz_mm
     return L - np.interp(z, *calib)[:, None] + np.interp(z, *target)[:, None]
 
@@ -90,9 +107,10 @@ def gray(x, z_mm, gain=46.0, dr=60.0, tgc_sliders=(0,) * 8, depth_mm=None):
     return np.clip(np.round(g), 0, 255).astype(np.uint8)
 
 
-def render(I, Q, dz_mm, dx_mm, calib, target, gain=46.0, dr=60.0, tgc_sliders=(0,) * 8, reference_raster=True):
+def render(I, Q, dz_mm, dx_mm, calib, target, gain=46.0, dr=60.0, tgc_sliders=(0,) * 8, reference_raster=True,
+           noise=None, noise_margin_db=0.0):
     L = level_db(I, Q)
-    x = to_x(L, dz_mm, calib, target)
+    x = to_x(L, dz_mm, calib, target, noise, noise_margin_db)
     if reference_raster:
         x, dz_mm, dx_mm = resample(x, dz_mm, dx_mm)
     z = np.arange(x.shape[0]) * dz_mm

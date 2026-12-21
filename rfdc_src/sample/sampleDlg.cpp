@@ -2748,6 +2748,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 			if (!m_cal.Running()) { ScCalLoadIni(); ScCalBuildGrid(L"F9"); ScCalUpdateActive(L"F9"); m_cal_page.SetHeader(ScCalHeaderText()); }	// 18.12: [calib], active.json
 			ScAciSelectCalib(L"F9", true);
 			std::wstring m = std::wstring(L"F9: [aci] reloaded - ACI chain ") + (m_aci_on ? L"ON" : L"off") + L"; " + (ch.empty() ? L"constants unchanged" : L"constants: " + ch)
+				+ L"; " + ScAciNoiseStr()     // 21.12: noise_margin_db
 				+ L" | [lcc]: " + ScLccStr(m_aci.lcc) + (lc.empty() ? L", unchanged" : L"; changes: " + lc)
 				+ L" | " + ScAciFaStr() + (fc.empty() ? L"" : L" (" + fc + L")")
 				+ L" | [compound]: " + ScCompParamStr() + (cc.empty() ? L"" : L" (" + cc + L")")
@@ -13577,10 +13578,15 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	{ std::wstring tn; m_aci_target_file = ScAciCompat::Target(m_aci_target_file, tn); if (!tn.empty()) ScLog(L"[ACI] [%s] %s", why, tn.c_str()); }   // 17.12: old target file name
 	const int thr = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
 	m_own.SetAciThreads(thr);
+	{   // 21.12: floor of P_cal from noise, 0 = off, 0..30 dB
+		const double nm = D(L"noise_margin_db", 10.0);
+		m_aci_noise_margin = (std::isfinite(nm) ? (std::min)((std::max)(nm, 0.0), 30.0) : 10.0);
+		if (m_aci_noise_margin != nm) ScLog(L"[ACI] [%s] ini [aci] noise_margin_db=%g outside 0..30 - %g used", why, nm, m_aci_noise_margin);
+	}
 	m_aci_calib_key.clear();       // профиль выбрать заново
-	ScLog(L"[ACI] [%s] ini [aci]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s reference_raster=%d calib_dir=%s target=%s threads=%d calib=%s; constants: %s%s%s", why,
+	ScLog(L"[ACI] [%s] ini [aci]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s reference_raster=%d calib_dir=%s target=%s threads=%d calib=%s noise_margin_db=%g; constants: %s%s%s", why,
 		(int)m_aci_on, m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", (int)m_aci.raster,
-		m_aci_dir.c_str(), m_aci_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), ScAciConstsStr().c_str(),
+		m_aci_dir.c_str(), m_aci_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), m_aci_noise_margin, ScAciConstsStr().c_str(),
 		res.empty() ? L"" : L"; changes: ", res.c_str());
 	return res;
 }
@@ -13613,6 +13619,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::Put(L"aci", L"target", m_aci_target_file.c_str());
 	ScIni::PutDefault(L"aci", L"threads", L"4");      // 15.12d: no ini read on the main thread
 	ScIni::PutDefault(L"aci", L"apodization_in_use", L"");     // 17.12: the key appears empty in the ini; Dmitry fills it in by hand
+	ScIni::PutDefault(L"aci", L"noise_margin_db", L"10");     // 21.12: floor of P_cal from noise (0 = off, 0..30 dB); edited by hand, F9
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
 	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
 	const AciConsts& c = m_aci.c;
@@ -13742,12 +13749,32 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 	if (fromSet) cal = setCal;
 	if (ok && !tgt.Load(m_aci_target_file, &err)) ok = false;
 	if (!ok && !err.empty()) note += L"; ERROR: " + err;
+	// 21.12 (TASK_artus_studio_aci_noise_floor.md): P_use = max(P_cal, N + noise_margin_db), after the focus / power interpolation (Blend);
+	// N from noise_*.csv of the active set for the same density (nearest frequency if not exact)
+	m_aci_noise_on = false; m_aci_noise_from = -1; m_aci_noise_raised = 0; m_aci_noise_file.clear(); m_aci_noise_note.clear();
+	if (ok && m_aci_noise_margin > 0)
+	{
+		std::wstring np, nn, ne;
+		AciProfile noise;
+		if (!m_cal_active_ok) nn = L"no active calibration set";
+		else if (ScCal::FindNoise(m_cal_active.dir, (long)std::lround(a.freqMHz * 1e6), ScPlanDensityName(densNow), np, nn))
+		{
+			if (noise.Load(np, &ne))
+			{
+				m_aci_noise_raised = ScCal::NoiseFloor(cal, noise, m_aci_noise_margin, m_aci_noise_from);
+				m_aci_noise_on = true; m_aci_noise_file = np;
+			}
+			else nn = ne;
+		}
+		m_aci_noise_note = nn;
+	}
 	const bool changed = chosen != m_aci_calib_file || ok != m_aci_profiles_ok;
 	m_aci_calib_file = chosen; m_aci_calib_note = note; m_aci_profiles_ok = ok;
 	m_own.SetAciProfiles(ok ? cal : AciProfile(), ok ? tgt : AciProfile());
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_lcc_meta_json = ScLccJson(); }
-	ScLog(L"[ACI] [%s] P_cal profile: probe \"%s\" (file: %s), %s MHz, Power %ld dB, focus %ld mm, depth %ld mm -> %s (%s); T: %s%s", why, a.probe.c_str(), pn.c_str(),
-		ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus, a.depth, chosen.empty() ? L"-" : chosen.c_str(), note.c_str(), m_aci_target_file.c_str(), ok ? L"" : L" - ACI chain cannot work");
+	ScLog(L"[ACI] [%s] P_cal profile: probe \"%s\" (file: %s), %s MHz, Power %ld dB, focus %ld mm, depth %ld mm -> %s (%s); T: %s%s; %s (raised samples %d)", why, a.probe.c_str(), pn.c_str(),
+		ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus, a.depth, chosen.empty() ? L"-" : chosen.c_str(), note.c_str(), m_aci_target_file.c_str(), ok ? L"" : L" - ACI chain cannot work",
+		ScAciNoiseStr().c_str(), m_aci_noise_raised);
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); }
 	return changed;
 }
@@ -13771,9 +13798,33 @@ std::string CsampleDlg::ScAciJson()
 	j += ", \"calib_mode\": " + ScJsonStr(m_aci_calib_mode) + ", \"calib_set\": " + ScJsonStr(m_aci_calib_mode == L"fallback" || m_aci_calib_mode == L"ini" ? std::wstring() : m_cal_active_dir) + ", \"calib_weights\": [";
 	for (size_t i = 0; i < m_aci_pick.w.size(); i++) { char wb[48]; sprintf_s(wb, "%.4f", m_aci_pick.w[i].second); j += std::string(i ? ", " : "") + "{\"file\": " + ScJsonStr(m_aci_pick.w[i].first) + ", \"weight\": " + wb + "}"; }
 	j += "], \"calib_note\": " + ScJsonStr(m_aci_pick.note);
+	// 21.12: floor of P_cal from noise (P_use = max(P_cal, N + margin))
+	{
+		char fb[64]; if (m_aci_noise_on && m_aci_noise_from >= 0) sprintf_s(fb, "%.2f", m_aci_noise_from); else strcpy_s(fb, "null");
+		sprintf_s(b, ", \"noise_floor\": {\"on\": %s, \"margin_db\": %g, \"from_mm\": %s, \"raised_samples\": %d, ", m_aci_noise_on ? "true" : "false", m_aci_noise_margin, fb, m_aci_noise_raised);
+		j += b;
+		j += "\"noise_file\": " + ScJsonStr(m_aci_noise_file) + ", \"note\": " + ScJsonStr(m_aci_noise_note) + ", \"status\": " + ScJsonStr(ScAciNoiseStr()) + "}";
+	}
 	sprintf_s(b, ", \"rf_source_point\": %d}", (int)rf_data_source_point_id);
 	j += b;
 	return j;
+}
+
+// 21.12 (TASK_artus_studio_aci_noise_floor.md): state of the noise floor for the ACI status, log and header.json
+std::wstring CsampleDlg::ScAciNoiseStr()
+{
+	wchar_t b[400];
+	if (!(m_aci_noise_margin > 0)) return L"noise floor off (noise_margin_db=0)";
+	if (!m_aci_noise_on)
+	{
+		swprintf_s(b, L"no noise profile: no floor (margin %g dB%s%s)", m_aci_noise_margin, m_aci_noise_note.empty() ? L"" : L"; ", m_aci_noise_note.c_str());
+		return b;
+	}
+	wchar_t from[64];
+	if (m_aci_noise_from >= 0) swprintf_s(from, L"from %.2f mm", m_aci_noise_from); else swprintf_s(from, L"not reached (P_cal > N + margin at all depths)");
+	swprintf_s(b, L"noise floor on, margin %g dB, %s (N: %s%s%s)", m_aci_noise_margin, from, EdFileName(m_aci_noise_file).c_str(),
+		m_aci_noise_note.empty() ? L"" : L"; ", m_aci_noise_note.c_str());
+	return b;
 }
 
 // 15.12d: time of ScAciApply on the main thread (no ini writing in it any more): since the last report and since start
@@ -14150,6 +14201,7 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 	t += L"\nRF source: " + src;
 	t += L"\nP_cal: " + (m_aci_calib_file.empty() ? std::wstring(L"-") : EdFileName(m_aci_calib_file)) + L" (" + m_aci_calib_note + L")";
 	t += L"\nT: " + EdFileName(m_aci_target_file);
+	t += L"\n" + ScAciNoiseStr();      // 21.12: floor of P_cal from noise
 	t += m_aci_apod_in_use.empty() ? std::wstring(L"\napodization in use: unknown (set [aci] apodization_in_use)")      // 17.12
 	                                : L"\napodization in use: " + m_aci_apod_in_use + L" (set by hand in ini [aci])";
 	if (m_aci_on)
