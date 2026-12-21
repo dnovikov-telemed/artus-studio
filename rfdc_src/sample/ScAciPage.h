@@ -6,6 +6,7 @@
 // 5 — LCC (lParam: 0 — sliders, 1 — LCC on/off checkbox, 2 — iq_bias_fix, 3 — knee mode)). 15.12: group "Speckle contrast (LCC)", ranges from ini [lcc].
 // 15.12b: Detail DR slider instead of k (k = DR / Detail DR shown small); knee mode list; 6 — frame averaging list (lParam = ACI_FA_*);
 // 7 — "Cool tint" checkbox (lParam 0/1). 18.12: 10 — "Compound" checkbox (lParam 0/1), 11 — geometry list (lParam = ACI_COMP_*).
+// 22.12b: 12 - compound rule list (lParam = ACI_RULE_*), 13 - motion target list (lParam = ACI_GT_*).
 #pragma once
 
 #include "stdafx.h"
@@ -32,6 +33,7 @@ public:
 	int GetFaOrder() const { return m_faOrder; }
 	void SetTint(bool on);                          // 15.12b, without notification
 	void SetCompound(bool on, int geom);            // 18.12, without notification
+	void SetCompoundRule(int rule, int target);     // 22.12b, without notification (ACI_RULE_*, ACI_GT_*)
 	bool GetTint() const { return m_tint; }
 	static const double kTgcStep;                    // шаг ползунка TGC, дБ
 protected:
@@ -50,6 +52,8 @@ protected:
 	afx_msg void OnCheckTint();
 	afx_msg void OnCheckComp();
 	afx_msg void OnCompGeom();
+	afx_msg void OnCompRule();
+	afx_msg void OnCompTarget();
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
@@ -78,6 +82,8 @@ private:
 	CButton m_chkTint;
 	CButton m_chkComp; CComboBox m_cbCompGeom; CStatic m_lCompGeom;   // 18.12 compound
 	bool m_comp = true; int m_compGeom = ACI_COMP_CORRECTED;
+	CComboBox m_cbCompRule, m_cbCompTgt; CStatic m_lCompRule;           // 22.12b compound rule (Ctrl+F3) / motion target
+	int m_compRule = ACI_RULE_PYRAMID_DB, m_compTgt = ACI_GT_CENTER;
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;
 	bool m_tint = false;

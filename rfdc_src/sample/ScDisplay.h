@@ -65,6 +65,15 @@ struct AciCompStatus
 	double gateMeanLast = 0;            // mean m of the last output
 	double gateMsAvg = 0, gateMsMax = 0;   // gate part of Add (slot)
 	int gateNoiseBlocks = 0, gateBlocks = 0;
+	// 22.12b compound rules (TASK_artus_studio_compound_rules.md)
+	int rule = ACI_RULE_MEAN;           // ini rule
+	int gateTarget = ACI_GT_NEWEST;     // ini gate_target
+	double gateMax = 1.0;               // ini gate_max
+	int ruleUsed = -1;                  // rule of the last output (-1: none yet)
+	bool centerUsed = false;            // the last output blended the steered subframes to the 0 deg one (gate_target center)
+	double ruleMsAvg = 0, ruleMsMax = 0;   // rule part of Add (slot)
+	double sdkGateMean = 0;             // sdk_pyramid: mean (1 - g) of the SDK motion detector (0 - no motion)
+	std::wstring ruleNote;              // e.g. "no P_cal / T profiles for the rule: row offsets 0"
 };
 struct AciStatus
 {
@@ -309,6 +318,7 @@ private:
 	std::vector<double> m_compNoiseZ, m_compNoiseV;
 	std::deque<std::pair<long long, double>> m_gateHist;   // (t us, mean m)
 	double m_gateSum[2] = { 0, 0 }, m_gateMax[2] = { 0, 0 }; long long m_gateCnt[2] = { 0, 0 };
+	double m_ruleSum[2] = { 0, 0 }, m_ruleMax[2] = { 0, 0 }; long long m_ruleCnt[2] = { 0, 0 };   // 22.12b compound rule time (under m_avgLock)
 	AciGateMap m_avgGate; bool m_avgGateOn = false;
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };

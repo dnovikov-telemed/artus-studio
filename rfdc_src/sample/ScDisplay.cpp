@@ -771,6 +771,10 @@ void ScOwnDisplay::FaThreadProc()
 	bool compWas = false;
 	AciGateMap gmap; bool gmapOn = false;   // 21.12 motion gate: block map of the frame given to the output thread (show_motion)
 	std::vector<double> gnz, gnv;           // 21.12: noise profile for the gate
+	// 22.12b compound rules (TASK_artus_studio_compound_rules.md): row offsets of the native subframe rows, z = z0 + i dz
+	// (compound_rules.py row_offsets): offX = -P_use + T (P_use = P_cal with the noise floor, as the ACI chain), offG = offX + (G - G_REF) + TGC
+	std::vector<double> rOffX, rOffG; int rS = -1; double rDz = 0, rZ0 = 0; int rVer = -1; AciParams rP; bool rPOk = false;
+	AciProfile rCal, rTgt;
 	while (!m_stop.load())
 	{
 		FaQItem it;
@@ -822,6 +826,30 @@ void ScOwnDisplay::FaThreadProc()
 			cs.I = in.I; cs.Q = in.Q; cs.beamStride = in.beamStride; cs.sampleStride = in.sampleStride; cs.S = in.L; cs.B = in.R;
 			cs.dzMm = it.g.dzMm; cs.x0Mm = it.g.x0Mm; cs.xStepMm = it.g.xStepMm != 0 ? it.g.xStepMm : it.g.dxMm; cs.z0Mm = it.g.z0Mm; cs.angleRad = it.g.angleRad;
 			if (it.g.beamX && (int)it.g.beamX->size() == in.R) cs.beamX = it.g.beamX->data();
+			if (cp.rule != ACI_RULE_MEAN)
+			{	// 22.12b row offsets for the pyramid rules (recomputed on a new geometry, profiles, gain, DR or TGC)
+				int ver;
+				{ std::lock_guard<std::mutex> g(m_aciLock); ver = m_aciProfVer; if (ver != rVer) { rCal = m_aciCal; rTgt = m_aciTgt; } }
+				if (ver != rVer || in.L != rS || it.g.dzMm != rDz || it.g.z0Mm != rZ0 || !rPOk || !(p == rP))
+				{
+					rVer = ver; rS = in.L; rDz = it.g.dzMm; rZ0 = it.g.z0Mm; rP = p; rPOk = true;
+					rOffX.clear(); rOffG.clear();
+					if (rCal.Valid() && rTgt.Valid())
+					{
+						std::vector<double> z(rS), t;
+						for (int i = 0; i < rS; i++) z[i] = i * rDz;
+						AciChain::TgcCurve(z, p.tgc, p.c.tgcCount, rS * rDz, p.tgcMode, t, p.c.tgcSigmaFrac, p.c.tgcBumpSigmaFrac);
+						rOffX.resize(rS); rOffG.resize(rS);
+						for (int i = 0; i < rS; i++)
+						{
+							const double zz = rZ0 + i * rDz;
+							rOffX[i] = -rCal.At(zz) + rTgt.At(zz);
+							rOffG[i] = rOffX[i] + (p.gain - p.c.gainRef) + (i < (int)t.size() ? t[i] : 0.0);
+						}
+					}
+				}
+				comp.SetRowOffsets(rOffX, rOffG, p.dr);     // empty: offsets 0 and a note in the status (RuleNote)
+			}
 			std::wstring cwhy;
 			const int r = comp.Add(cs, it.tUs, x, nullptr, &cwhy);
 			{
@@ -833,6 +861,14 @@ void ScOwnDisplay::FaThreadProc()
 				else if (r < 0) c.problem = cwhy;
 				// 21.12 motion gate: state, mean m of the last 5 s, time
 				c.gateOn = cp.gate; c.gateNoise = comp.NoiseOn(); c.gateNoiseBlocks = comp.GateNoiseBlocks(); c.gateBlocks = comp.GateBlocks();
+				// 22.12b compound rules: parameters, rule of the last output, time of the rule part
+				c.rule = cp.rule; c.gateTarget = cp.gateTarget; c.gateMax = cp.gateMax;
+				if (r == 1)
+				{
+					c.ruleUsed = comp.RuleUsed(); c.centerUsed = comp.CenterUsed(); c.ruleNote = comp.RuleNote(); c.sdkGateMean = comp.SdkGateMean();
+					const double rm = comp.RuleMs();
+					for (int s = 0; s < 2; s++) { m_ruleSum[s] += rm; m_ruleCnt[s]++; if (rm > m_ruleMax[s]) m_ruleMax[s] = rm; }
+				}
 				if (cp.gate)
 					for (int s = 0; s < 2; s++) { m_gateSum[s] += comp.GateMs(); m_gateCnt[s]++; if (comp.GateMs() > m_gateMax[s]) m_gateMax[s] = comp.GateMs(); }
 				if (r == 1)
@@ -948,6 +984,8 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 		m_compSum[slot] = 0; m_compMax[slot] = 0; m_compPSum[slot] = 0; m_compCnt[slot] = 0;
 		s.gateMsAvg = m_gateCnt[slot] ? m_gateSum[slot] / m_gateCnt[slot] : 0; s.gateMsMax = m_gateMax[slot];   // 21.12 motion gate
 		m_gateSum[slot] = 0; m_gateMax[slot] = 0; m_gateCnt[slot] = 0;
+		s.ruleMsAvg = m_ruleCnt[slot] ? m_ruleSum[slot] / m_ruleCnt[slot] : 0; s.ruleMsMax = m_ruleMax[slot];   // 22.12b rules
+		m_ruleSum[slot] = 0; m_ruleMax[slot] = 0; m_ruleCnt[slot] = 0;
 	}
 	s.enabled = m_compEnabled.load();
 	s.active = m_compActive.load();

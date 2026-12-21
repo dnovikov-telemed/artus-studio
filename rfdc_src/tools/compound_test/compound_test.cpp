@@ -5,6 +5,8 @@
 //  2) synthetic point (x 1.0, z 25.0 mm), subframes 0 / +-10 deg from the forward model x = x_beam + r sin(th) - d(th), z = r cos(th):
 //     corrected - peak at (1.0, 25.0) +- 0.01 mm; naive - peak and twin where the model predicts.
 //  timing: mean / max of one output on 2595 x 384 (threads 4).
+//  3) 22.12b (TASK_artus_studio_compound_rules.md): rules mean / sdk_pyramid / pyramid_db, gate_target center / newest vs compound_rules.py
+//     (|dL| <= 0.05 dB where the reference gray at Gain 52 / DR 68 is 1..254) and the time of compound + rule (<= 10 ms per subframe).
 #include <windows.h>
 #include <cstdio>
 #include <cmath>
@@ -249,6 +251,112 @@ int wmain(int argc, wchar_t** argv)
 					"naive: peak and both twins where the model puts them (peak +- 0.01, twins x +- 0.02, z +- 0.01 mm)");
 			}
 		}
+		}
+	}
+	// 3) 22.12b compound rules (TASK_artus_studio_compound_rules.md): C++ vs compound_rules.py, time
+	{
+		P("\n3) compound rules (TASK_artus_studio_compound_rules.md): C++ vs Python (C:\\rx\\aci_chain\\compound_rules.py, vectors test_vectors_compound_rules),\n"
+			"   rolling buffer from subframe 0 (36 ms apart), outputs after subframes 5, 8, 11, 19; |dL| <= 0.05 dB where the gray of the reference (Gain 52, DR 68) is 1..254\n");
+		const wchar_t* noiseFile = L"C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv";
+		std::vector<double> nz, nv;
+		{
+			FILE* f = nullptr;
+			if (!_wfopen_s(&f, noiseFile, L"r") && f)
+			{
+				char ln[512];
+				while (fgets(ln, sizeof ln, f)) { if (ln[0] == '#' || ln[0] == 'z') continue; double a, b; if (sscanf_s(ln, "%lf,%lf", &a, &b) == 2) { nz.push_back(a); nv.push_back(b); } }
+				fclose(f);
+			}
+		}
+		const std::wstring rv = L"C:\\rx\\aci_chain\\test_vectors_compound_rules\\";
+		struct Cfg { const char* tag; int rule, target; double gmax; } cfgs[5] = {
+			{ "newest", ACI_RULE_MEAN, ACI_GT_NEWEST, 1.0 }, { "sdk", ACI_RULE_SDK_PYRAMID, ACI_GT_NEWEST, 1.0 }, { "pdb_center", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 1.0 },
+			{ "mean_center", ACI_RULE_MEAN, ACI_GT_CENTER, 1.0 }, { "pdb_newest", ACI_RULE_PYRAMID_DB, ACI_GT_NEWEST, 1.0 } };
+		struct Rec { const char* name; const wchar_t* path; } recs[2] = {
+			{ "leeds", L"C:\\rx\\recordings\\COMP1\\ArtUs_20261217\\17.50.11_17-12-2026_L15-7H40-A5-a10.bin" },
+			{ "vivo", L"C:\\rx\\recordings\\COMP1\\20.01.41_21-12-2026_L15-7H40-A5.bin" } };
+		const int idx[4] = { 5, 8, 11, 19 };
+		const double GAIN = 52, DRv = 68;
+		std::vector<Rf5Frame> vivoFr; std::vector<double> vivoOx, vivoOg;
+		for (const Rec& r : recs)
+		{
+			std::vector<Rf5Frame> fr2;
+			if (!ReadRf5(r.path, fr2, 20) || fr2.size() < 20) { P("   ERROR: cannot read 20 frames of %ls\n", r.path); g_fail++; continue; }
+			const int S2 = fr2[0].L, B2 = fr2[0].R;
+			std::vector<double> ox, og;
+			const std::wstring wn(r.name, r.name + strlen(r.name));
+			if (!ReadAll(rv + L"offx_" + wn + L".f64", ox) || !ReadAll(rv + L"offg_" + wn + L".f64", og) || (int)ox.size() != S2 || (int)og.size() != S2)
+			{ P("   ERROR: row offsets of %s not read\n", r.name); g_fail++; continue; }
+			const std::vector<double>& fx = ox; const std::vector<double>& fg = og;
+			for (const Cfg& c : cfgs)
+			{
+				AciCompParams pr; pr.rule = c.rule; pr.gateTarget = c.target; pr.gateMax = c.gmax;     // other values: struct defaults = ini defaults
+				AciCompound cc; cc.SetThreads(4); cc.Configure(pr, 10e6, 0.5f, 0.0f); cc.SetNoise(nz, nv); cc.SetRowOffsets(fx, fg, DRv);
+				std::vector<float> L; std::wstring why;
+				int q = 0; double worst = 0; long long over = 0, cnt = 0; bool okAll = true;
+				for (int k = 0; k < 20 && q < 4; k++)
+				{
+					const int res = cc.Add(SubOf(fr2[k], dz), 36000LL * k, L, nullptr, &why);
+					if (k != idx[q]) continue;
+					q++;
+					char base[64]; sprintf_s(base, "%s_%s_%02d", c.tag, r.name, k);
+					std::vector<float> Lr;
+					if (res != 1 || !ReadAll(rv + L"Lout_" + std::wstring(base, base + strlen(base)) + L".f32", Lr) || Lr.size() != L.size())
+					{ P("   %s: ERROR (result %d, vector %s, %ls)\n", base, res, Lr.empty() ? "not read" : "size", why.c_str()); okAll = false; continue; }
+					double mx = 0; size_t at = 0; long long ov = 0, n1 = 0;
+					for (size_t t = 0; t < L.size(); t++)
+					{
+						const double gr = floor(68.5 + 256.0 / DRv * (Lr[t] + ox[t / B2] + GAIN - 46.0) + 0.5);
+						if (gr < 1 || gr > 254) continue;
+						n1++;
+						const double d = fabs((double)L[t] - Lr[t]);
+						if (d > mx) { mx = d; at = t; }
+						if (d > 0.05) ov++;
+					}
+					worst = (std::max)(worst, mx); over += ov; cnt += n1;
+					P("   %-28s max |dL| %.5f dB (row %zu, beam %zu), > 0.05 dB: %lld of %lld px; rule part %.2f ms%s%ls\n", base, mx, at / B2, at % B2, ov, n1, cc.RuleMs(),
+						cc.RuleNote().empty() ? "" : "; ", cc.RuleNote().c_str());
+				}
+				char what[200]; sprintf_s(what, "%s %s: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max %.4f dB, %lld px over of %lld", c.tag, r.name, worst, over, cnt);
+				Check(okAll && worst <= 0.05, what);
+			}
+			if (!strcmp(r.name, "vivo")) { vivoFr.swap(fr2); vivoOx = fx; vivoOg = fg; }
+			(void)S2;
+		}
+		// time: one output (P of the new subframe + gate + warp + rule) on the in vivo subframes, 4 threads, 300 outputs (cyclic 3..19)
+		if (vivoFr.size() >= 20)
+		{
+			P("   time of one output (compound + rule), %d x %d, 4 threads, in vivo subframes 3..19 cyclic, 300 outputs (subframe every 36 ms):\n", vivoFr[0].L, vivoFr[0].R);
+			for (const Cfg& c : cfgs)
+			{
+				AciCompParams pr; pr.rule = c.rule; pr.gateTarget = c.target; pr.gateMax = c.gmax;
+				AciCompound cc; cc.SetThreads(4); cc.Configure(pr, 10e6, 0.5f, 0.0f); cc.SetNoise(nz, nv); cc.SetRowOffsets(vivoOx, vivoOg, DRv);
+				std::vector<float> L; std::wstring why;
+				for (int k = 0; k < 6; k++) cc.Add(SubOf(vivoFr[k], dz), 36000LL * k, L, nullptr, &why);
+				double sum = 0, mx = 0, rs = 0, parts[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; const int N = 300;
+				for (int k = 0; k < N; k++)
+				{
+					const double t0 = NowMs();
+					cc.Add(SubOf(vivoFr[3 + (k % 17)], dz), 36000LL * (k + 6), L, nullptr, &why);
+					const double t = NowMs() - t0; sum += t; mx = (std::max)(mx, t); rs += cc.RuleMs();
+					for (int q = 0; q < 10; q++) parts[q] += cc.RuleParts()[q];
+				}
+				P("   %-11s mean %.2f ms, max %.2f ms (rule part mean %.2f ms: rows - warp, m, u / gray, base, 0.08 mm across %.2f; 0.08 mm along %.2f; SDK detector %.2f; "
+					"pyramid %.2f = fill %.2f + subframe pyramids %.2f + reconstruction %.2f; output %.2f)\n",
+					c.tag, sum / N, mx, rs / N, parts[0] / N, parts[1] / N, parts[3] / N, parts[4] / N, parts[6] / N, parts[7] / N, parts[8] / N, parts[5] / N);
+				if (c.rule == ACI_RULE_PYRAMID_DB && c.target == ACI_GT_CENTER)
+					for (int th : { 1, 8 })
+					{
+						cc.SetThreads(th); double s2 = 0;
+						for (int k = 0; k < 40; k++) { const double t0 = NowMs(); cc.Add(SubOf(vivoFr[3 + (k % 17)], dz), 36000LL * (k + 400), L, nullptr, &why); s2 += NowMs() - t0; }
+						P("   (information) %s with %d thread(s): mean %.2f ms\n", c.tag, th, s2 / 40);
+					}
+				if (c.rule != ACI_RULE_MEAN || c.target == ACI_GT_CENTER)
+				{
+					char what[160]; sprintf_s(what, "%s: compound + rule <= 10 ms mean per subframe (%.2f ms)", c.tag, sum / N);
+					Check(sum / N <= 10.0, what);
+				}
+			}
 		}
 	}
 	P("\nRESULT: %s (failures %d)\n", g_fail ? "FAILED" : "ALL CHECKS PASSED", g_fail);

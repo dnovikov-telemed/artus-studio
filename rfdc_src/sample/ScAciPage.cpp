@@ -22,6 +22,8 @@ BEGIN_MESSAGE_MAP(CScAciPage, CWnd)
 	ON_BN_CLICKED(3137, &CScAciPage::OnCheckTint)
 	ON_BN_CLICKED(3139, &CScAciPage::OnCheckComp)
 	ON_CBN_SELCHANGE(3140, &CScAciPage::OnCompGeom)
+	ON_CBN_SELCHANGE(3141, &CScAciPage::OnCompRule)
+	ON_CBN_SELCHANGE(3142, &CScAciPage::OnCompTarget)
 END_MESSAGE_MAP()
 
 const double CScAciPage::kTgcStep = 0.5;
@@ -165,6 +167,16 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 		m_cbCompGeom.SetFont(font);
 		m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_CORRECTED)); m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_NAIVE));   // index = ACI_COMP_*
 		m_chkComp.SetCheck(m_comp ? BST_CHECKED : BST_UNCHECKED); m_cbCompGeom.SetCurSel(m_compGeom);
+		y += S(30);
+		// 22.12b (TASK_artus_studio_compound_rules.md): rule Mean / SDK pyramid / Pyramid dB (Ctrl+F3) | motion target Center / Newest
+		mk(m_lCompRule, L"Compound rule (Ctrl+F3):", M, lw, S(24), font, SS_LEFT | SS_CENTERIMAGE);
+		m_cbCompRule.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + cw, y + S(120)), this, 3141);
+		m_cbCompRule.SetFont(font);
+		for (int r = 0; r < ACI_RULE_COUNT; r++) m_cbCompRule.AddString(AciCompRuleTitle(r));      // index = ACI_RULE_*
+		m_cbCompTgt.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw + cw + S(8), y, M + W, y + S(100)), this, 3142);
+		m_cbCompTgt.SetFont(font);
+		for (int t = 0; t < ACI_GT_COUNT; t++) m_cbCompTgt.AddString((std::wstring(L"Motion: ") + AciCompTargetTitle(t)).c_str());   // index = ACI_GT_*
+		m_cbCompRule.SetCurSel(m_compRule); m_cbCompTgt.SetCurSel(m_compTgt);
 		y += S(30);
 	}
 	mk(m_lConsts, L"", M, W, 2 * lh, font);
@@ -350,6 +362,13 @@ void CScAciPage::SetTint(bool on) { m_tint = on; if (m_hWnd) m_chkTint.SetCheck(
 // 18.12 compound
 void CScAciPage::OnCheckComp() { m_comp = m_chkComp.GetCheck() == BST_CHECKED; Notify(10, m_comp ? 1 : 0); if (GetParent()) GetParent()->SetFocus(); }
 void CScAciPage::OnCompGeom() { const int g = m_cbCompGeom.GetCurSel(); if (g >= 0) { m_compGeom = g; Notify(11, g); } if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::OnCompRule() { const int r = m_cbCompRule.GetCurSel(); if (r >= 0) { m_compRule = r; Notify(12, r); } if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::OnCompTarget() { const int t = m_cbCompTgt.GetCurSel(); if (t >= 0) { m_compTgt = t; Notify(13, t); } if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::SetCompoundRule(int rule, int target)
+{
+	m_compRule = rule; m_compTgt = target;
+	if (m_hWnd) { m_cbCompRule.SetCurSel(rule); m_cbCompTgt.SetCurSel(target); }
+}
 void CScAciPage::SetCompound(bool on, int geom)
 {
 	m_comp = on; m_compGeom = geom;

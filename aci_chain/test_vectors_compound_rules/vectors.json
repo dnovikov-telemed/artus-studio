@@ -1,0 +1,93 @@
+{
+ "gain": 52.0,
+ "dr": 68.0,
+ "calib": "C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\calib_L15-7H40-A5_10MHz_P0_F18_High.csv",
+ "target": "C:\\rx\\aci_chain\\target_reference_F8-11.csv",
+ "noise": "C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv",
+ "noise_margin_db": 10,
+ "indices": [
+  5,
+  8,
+  11,
+  19
+ ],
+ "configs": {
+  "newest": {
+   "rule": "mean",
+   "gate_target": "newest",
+   "gate_max": 1.0
+  },
+  "sdk": {
+   "rule": "sdk_pyramid",
+   "gate_target": "newest",
+   "gate_max": 1.0
+  },
+  "pdb_center": {
+   "rule": "pyramid_db",
+   "gate_target": "center",
+   "gate_max": 1.0
+  },
+  "mean_center": {
+   "rule": "mean",
+   "gate_target": "center",
+   "gate_max": 1.0
+  },
+  "pdb_newest": {
+   "rule": "pyramid_db",
+   "gate_target": "newest",
+   "gate_max": 1.0
+  }
+ },
+ "records": {
+  "leeds": {
+   "file": "C:\\rx\\recordings\\COMP1\\ArtUs_20261217\\17.50.11_17-12-2026_L15-7H40-A5-a10.bin",
+   "outputs": {
+    "newest_05": "3837ad2120205bc3fa2107ce685b23e85cfa335a2e1a5b6ec71e546336029d13",
+    "newest_08": "0d10836c9a08d6d7295e0fe9b855518fe7753f4fab74edb7176dd6ab64667e39",
+    "newest_11": "3739a9397ad0e8505c74c074245bd8f270cdf3202685c4537182e7ba45c84315",
+    "newest_19": "d092784fd7104b88b231f80c8700b8ec820066cdc29090fa2a95a72fa1b71a35",
+    "sdk_05": "282e1bc1898bc54fc4aed273186c34b452d61b0f7378b9a2431ad77b6df971c9",
+    "sdk_08": "4cf49b7ef896beb9ecfde5abbca33e55cf55dc09301fb8781185135265680a0e",
+    "sdk_11": "97cc3b7b7d2c490a2a5d5c89a0c2463fbd554b3ce3a376f1cf509db5a698980f",
+    "sdk_19": "0de9a4708ea563927183e5a918ea4070c5994b0fe494b32a2484caf9cce0ccf4",
+    "pdb_center_05": "3d771f9a685dc85a29ae7093f398ff08a8b17c7abfbbe49e512b61eb7bf3288a",
+    "pdb_center_08": "0a2ef9f7e03fd0368a19d9520667f73867bf76383fac5095d4fa0af2cb8d7465",
+    "pdb_center_11": "6feab1742272a199a506c440128d9055e6f11289315ff23a8c3b8a2ba637a3d0",
+    "pdb_center_19": "6ff1c4042863864551228597ec3da7c3baf975d55b6a54908966b1258614ce15",
+    "mean_center_05": "5f0e7556e130dd5cfc3359adabe0102af96bab2e555251201ae9aa079b6eaf40",
+    "mean_center_08": "6d87cb2e85158ccc9518253d8ade1d80466bc0047d128b9d5f7f41dcd35725ab",
+    "mean_center_11": "eb8ea336be38edf6e0f09c81e2fe313bf29df6d2fa3b165e705f4e296406b033",
+    "mean_center_19": "170d0e94df1d54349587583762de12f8c82b30cd271fec7fde1123a9153324b0",
+    "pdb_newest_05": "42f5529ea5a9a6985170d7c08e53914c3e215ac56c42785a888b1798ba94fcb0",
+    "pdb_newest_08": "e077ae0374d74d7595cbd5dcd8c6797ab9a53e623d6ebf12d559d6dc144e5a27",
+    "pdb_newest_11": "6003be196402d450cdb9fd80f8d4cc8555acd4672d6792da622875447be28dcf",
+    "pdb_newest_19": "8c757a0efdbcb2c0d309b03c69eff745a863bb3051c2f4b1491504aebc7c483f"
+   }
+  },
+  "vivo": {
+   "file": "C:\\rx\\recordings\\COMP1\\20.01.41_21-12-2026_L15-7H40-A5.bin",
+   "outputs": {
+    "newest_05": "c5c359fffc2e4290c88df7abd603d1c75a656d8fe39867ce9acea62bf513ca44",
+    "newest_08": "2455d7be98304fcfcbaeecb6839e6a5bf0048c5da4a4bc11e346115ea58b752f",
+    "newest_11": "a8237166bce0a128571939e4be21d289849423af7d05e4143a8dbfaa8e6df01c",
+    "newest_19": "4e0943e70b3fbfe0e150ce8bd4276176e4d9f2e55b79f5cc71edd89572c87645",
+    "sdk_05": "7d13a186dc412fb615dcc5df2ec6e952e0e1ee00bc028aceda0d766990594abb",
+    "sdk_08": "e7e9f2ffe377df827eaa7fd7549a52da136806dcd459718ef9ffc21decb2b935",
+    "sdk_11": "ac2bfa234c7df992f2f3b38524ea6fb393798ac2511b4e6bfa5547fc31fd26d4",
+    "sdk_19": "ea2c18c8f0cc89aa490e7162b9bd2e9e5f333a36384a1eb69b56a824f3021fa8",
+    "pdb_center_05": "e7f837d5f4e78cc58c643bb68420edc134da192e8e0450def8c7eedc41ed6682",
+    "pdb_center_08": "95159430727b170d7dc362b079e5f44fd21e3ac7cbb0cbdffd6fd6bc8d6ad1e6",
+    "pdb_center_11": "86433e92bea45c6fa2b7191defeb750d57b9f2a424580feee386d1072cd8ad83",
+    "pdb_center_19": "4ed0fe22263df3239c3505a7b6987621c9ff6d5b140e4511321c86f5c46f93d7",
+    "mean_center_05": "096203bd13c43306df83b2efb18b25f7681bb50b0dd3ec653948cadfdfc55d4c",
+    "mean_center_08": "b6595fba92e5fe34f6a6c8e15023afb2f06c99763fd9311398b68c0db827561e",
+    "mean_center_11": "248a5931719473a5db623f6a509d0d674265cc2fa90bd93d1640d8da4676c223",
+    "mean_center_19": "3217795ee8bd074268b16b096463fa25dbde87fcd97aeb804c0f2232ee71c2e8",
+    "pdb_newest_05": "272bef2ccd20f3e725bb687b8f5c5cde2b3193d27c65d3aaecab14852182dd31",
+    "pdb_newest_08": "2455d7be98304fcfcbaeecb6839e6a5bf0048c5da4a4bc11e346115ea58b752f",
+    "pdb_newest_11": "a8237166bce0a128571939e4be21d289849423af7d05e4143a8dbfaa8e6df01c",
+    "pdb_newest_19": "b2a66669eaba1feb9e223a7a3ea6945a00cf9e36b81250f6a82738bed746597e"
+   }
+  }
+ }
+}

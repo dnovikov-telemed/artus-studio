@@ -613,6 +613,8 @@ private:
 	std::wstring ScCompParamStr();
 	std::wstring ScCompStatusLine(const AciCompStatus& s);
 	std::wstring ScCompGateStr(const AciCompStatus& s);	// 21.12 motion gate: status part
+	std::wstring ScCompRuleStr(const AciCompStatus& s);	// 22.12b compound rule: status part
+	void ScCompCycleRule(const wchar_t* why);		// 22.12b Ctrl+F3: Mean -> SDK pyramid -> Pyramid dB -> Mean
 	std::wstring m_gate_noise_file = L"?";				// 21.12 motion gate: noise_*.csv given to m_own ("" - none, "?" - not chosen yet)
 	std::string ScCompJson();						// block compound for header.json
 	std::string m_comp_meta_json;					// under m_aci_meta_lock

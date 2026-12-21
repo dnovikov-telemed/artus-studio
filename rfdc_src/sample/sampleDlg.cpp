@@ -1978,7 +1978,9 @@ static LRESULT CALLBACK ScKbHookProc(int code, WPARAM w, LPARAM l)
 			HWND fg = ::GetForegroundWindow();
 			// with Shift (Shift+F2 / F3 / F12) the key goes the usual way: ScHandleKey reads the Shift state of the UI thread
 			const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-			if (fg && !shift && ::GetAncestor(fg, GA_ROOT) == g_scKbMain)
+			// 22.12b: Ctrl+F3 (compound rule) also the usual way - ScHandleKey reads the Ctrl state in the order of the input
+			const bool ctrlF3 = vk == VK_F3 && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+			if (fg && !shift && !ctrlF3 && ::GetAncestor(fg, GA_ROOT) == g_scKbMain)
 			{
 				::PostMessage(g_scKbMain, WM_MESSAGE_SC_KEY, vk, 1);
 				return 1;
@@ -2648,6 +2650,12 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	{
 		// ACI-цепочка (11.12): F2 — вкл/выкл (FA перенесён на Shift+F2)
 		ScAciSetOn(!m_aci_on, L"F2");
+		return true;
+	}
+	if (vk == VK_F3 && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000) == 0)
+	{
+		// 22.12b (TASK_artus_studio_compound_rules.md): Ctrl+F3 - compound rule Mean -> SDK pyramid -> Pyramid dB -> Mean; banner + message + beep
+		ScCompCycleRule(L"Ctrl+F3");
 		return true;
 	}
 	if (vk == VK_F3 && (GetKeyState(VK_SHIFT) & 0x8000))
@@ -14056,6 +14064,26 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 			ScCompApply(L"Geometry list", m.c_str());
 		}
 		break;
+	case 12:    // 22.12b: compound rule list (lParam = ACI_RULE_*)
+		if (l >= 0 && l < ACI_RULE_COUNT && l != m_comp.rule)
+		{
+			m_comp.rule = (int)l;
+			std::wstring m = std::wstring(L"Compound rule: ") + AciCompRuleTitle(m_comp.rule) + L" (Ctrl+F3 cycles)";
+			if (!m_comp.enabled || !m_aci_on) m += L" - takes effect with Compound on in the ACI chain (F2)";
+			ScCompApply(L"Rule list", m.c_str());
+		}
+		break;
+	case 13:    // 22.12b: motion target list (lParam = ACI_GT_*)
+		if (l >= 0 && l < ACI_GT_COUNT && l != m_comp.gateTarget)
+		{
+			m_comp.gateTarget = (int)l;
+			std::wstring m = std::wstring(L"Compound motion target: ") + AciCompTargetTitle(m_comp.gateTarget)
+				+ (m_comp.gateTarget == ACI_GT_CENTER ? L" (moving parts: steered subframes go to the 0 deg one)" : L" (moving parts: the newest subframe)");
+			if (m_comp.rule == ACI_RULE_SDK_PYRAMID) m += L" - not used by SDK pyramid (own motion detector)";
+			if (!m_comp.gate) m += L" - motion gate is off (ini [compound] motion_gate=0)";
+			ScCompApply(L"Motion list", m.c_str());
+		}
+		break;
 	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
@@ -14375,11 +14403,11 @@ void CsampleDlg::ScAciTick()
 		const AciCompStatus c = m_own.GetCompStatus(1);
 		{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
 		if (c.steeredIn > 0 || m_aci_sub_other.load() > 0 || m_aci_sub_bad.load() > 0)
-			ScLog(L"[COMPOUND] %s; compound %.2f / max %.2f ms per output (P of the new subframe %.2f ms), %lld outputs in 5 s; since start: outputs %lld, waiting for the full set %lld, "
+			ScLog(L"[COMPOUND] %s; compound %.2f / max %.2f ms per output (P of the new subframe %.2f ms; rule part %.2f / max %.2f ms), %lld outputs in 5 s; since start: outputs %lld, waiting for the full set %lld, "
 				L"set without 0 deg %lld, buffer resets %lld (last: %s); steered subframes received %lld, ignored (compound off) %lld; I/Q received %lld (to FA thread %lld); "
 				L"subframes with nSubFrameIndex != 0 (21.12: given to the ACI chain) %lld (last index %d), index >= SubFramesNumber %d (not used) %lld; subframe angles (index:deg) %s; "
 				L"calibration / capture: steered subframes skipped %lld; own output: %s",
-				ScCompStatusLine(c).c_str(), c.msAvg, c.msMax, c.pMsAvg, c.msN, c.outputs, c.waiting, c.noZero, c.resets, c.lastReset.empty() ? L"-" : c.lastReset.c_str(),
+				ScCompStatusLine(c).c_str(), c.msAvg, c.msMax, c.pMsAvg, c.ruleMsAvg, c.ruleMsMax, c.msN, c.outputs, c.waiting, c.noZero, c.resets, c.lastReset.empty() ? L"-" : c.lastReset.c_str(),
 				c.steeredIn, c.ignored, m_own.IqIn(), m_own.FaQueued(), m_aci_sub_other.load(), m_aci_sub_last.load(), m_aci_sub_n.load(), m_aci_sub_bad.load(),
 				m_own.SubAnglesStr().c_str(), m_own.CalibSteeredSkipped(), m_own_fallback ? m_own_fallback_why.c_str() : L"own picture");
 	}
@@ -14717,7 +14745,16 @@ static const char* kCompIniBlock =
 	"; width of the smooth transition of the newest subframe at its coverage edge, mm (0 - hard switch, as on 21.12)\r\n"
 	"gate_edge_mm=2\r\n"
 	"; 1 - tint blocks with m > 0.5 (light amber) to see where the gate works\r\n"
-	"show_motion=0\r\n";
+	"show_motion=0\r\n"
+	"; 22.12b (TASK_artus_studio_compound_rules.md): how the subframes are combined, F9 after editing (Ctrl+F3 / ACI tab: Rule)\r\n"
+	"; mean - mean of the intensities (as before) | sdk_pyramid - pyramid of the gray levels as the Usgfw2 SDK scan converter\r\n"
+	"; (8 bits at Gain/DR/TGC, own SDK motion detector) | pyramid_db - pyramid of u = 68.5 + 256/60 (L - P_cal + T), common motion gate\r\n"
+	"rule=pyramid_db\r\n"
+	"; motion gate target: center - where m > 0 the steered subframes go to the 0 deg one (P_j' = (1 - m) P_j + m P_0) |\r\n"
+	"; newest - the output goes to the newest subframe (as before). sdk_pyramid uses its own detector.\r\n"
+	"gate_target=center\r\n"
+	"; m = min(m, gate_max), 0..1\r\n"
+	"gate_max=1.0\r\n";
 
 std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 {
@@ -14822,6 +14859,29 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 			err(m); c.gateCHi = def.gateCHi; c.gateCLo = def.gateCLo;
 		}
 	}
+	// 22.12b compound rules (TASK_artus_studio_compound_rules.md): ini defaults pyramid_db / center / 1.0 (missing keys written)
+	{
+		ScIni::PutDefault(L"compound", L"rule", L"pyramid_db");
+		ScIni::PutDefault(L"compound", L"gate_target", L"center");
+		ScIni::PutDefault(L"compound", L"gate_max", L"1.0");
+		GetPrivateProfileStringW(L"compound", L"rule", L"pyramid_db", b, 512, f);
+		const int r = AciCompRuleFromName(b);
+		if (r < 0) err(std::wstring(L"ERROR in ini [compound]: rule=") + b + L" (mean | sdk_pyramid | pyramid_db) - pyramid_db used");
+		c.rule = r < 0 ? ACI_RULE_PYRAMID_DB : r;
+		GetPrivateProfileStringW(L"compound", L"gate_target", L"center", b, 512, f);
+		const int t = AciCompTargetFromName(b);
+		if (t < 0) err(std::wstring(L"ERROR in ini [compound]: gate_target=") + b + L" (center | newest) - center used");
+		c.gateTarget = t < 0 ? ACI_GT_CENTER : t;
+		GetPrivateProfileStringW(L"compound", L"gate_max", L"1.0", b, 512, f);
+		wchar_t* e = nullptr;
+		const double v = b[0] ? wcstod(b, &e) : 1.0;
+		if (b[0] && (!e || *e != 0 || !(v >= 0 && v <= 1)))
+		{
+			wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: gate_max=%s must be 0..1 - 1 used", b);
+			err(m); c.gateMax = 1.0;
+		}
+		else c.gateMax = v;
+	}
 	m_comp = c;
 	if (res.empty() && m_comp != old && wcscmp(why, L"startup") != 0) res = L"changed: " + ScCompParamStr();
 	if (res.empty() && m_comp.showMotion != old.showMotion && wcscmp(why, L"startup") != 0) res = std::wstring(L"changed: show_motion ") + (m_comp.showMotion ? L"1" : L"0");
@@ -14833,19 +14893,23 @@ void CsampleDlg::ScCompSaveIni()
 {
 	ScIni::Put(L"compound", L"enabled", m_comp.enabled ? L"1" : L"0");
 	ScIni::Put(L"compound", L"geometry", AciCompGeomName(m_comp.geom));
+	ScIni::Put(L"compound", L"rule", AciCompRuleName(m_comp.rule));                 // 22.12b
+	ScIni::Put(L"compound", L"gate_target", AciCompTargetName(m_comp.gateTarget));
 }
 
 std::wstring CsampleDlg::ScCompParamStr()
 {
-	wchar_t b[600];
+	wchar_t b[900];
 	wchar_t fe[120];     // 22.12 gate_fill / gate_edge_mm
 	if (m_comp.gateFill) swprintf_s(fe, L", fill %g mm", m_comp.gateFillMm); else wcscpy_s(fe, L", fill off");
 	{ const size_t n = wcslen(fe); if (m_comp.gateEdgeMm > 0) swprintf_s(fe + n, 120 - n, L", edge %g mm", m_comp.gateEdgeMm); else wcscat_s(fe, L", edge off"); }
-	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s; motion gate %s (block %g mm, c %.2f..%.2f, release %g cycles, snr %g dB%s)%s",
+	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s; motion gate %s (block %g mm, c %.2f..%.2f, release %g cycles, snr %g dB%s)%s; "
+		L"rule %s, motion target %s, gate max %g",
 		m_comp.enabled ? L"ON" : L"off", AciCompGeomTitle(m_comp.geom),
 		m_comp.OffsetsText().c_str(), m_comp.offsetsFreqHz / 1e6, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS,
 		m_comp.gate ? L"ON" : L"off", m_comp.gateBlockMm, m_comp.gateCLo, m_comp.gateCHi, m_comp.gateReleaseCycles, m_comp.gateSnrDb, fe,
-		m_comp.showMotion ? L", show_motion 1" : L"");
+		m_comp.showMotion ? L", show_motion 1" : L"",
+		AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget), m_comp.gateMax);
 	return b;
 }
 
@@ -14853,6 +14917,7 @@ void CsampleDlg::ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep)
 {
 	m_own.SetCompound(m_comp);
 	m_aci_page.SetCompound(m_comp.enabled, m_comp.geom);
+	m_aci_page.SetCompoundRule(m_comp.rule, m_comp.gateTarget);     // 22.12b
 	ScCompSaveIni();
 	{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
 	ScLog(L"[COMPOUND] [%s] %s%s%s", why, ScCompParamStr().c_str(), msg ? L"; message: " : L"", msg ? msg : L"");
@@ -14886,7 +14951,36 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, %s (d = 0, level off), %.1f ms", (int)s.angles.size(), a.c_str(), s.note.c_str(), s.msAvg);
 	else
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, offsets %g MHz, level %s, %.1f ms", (int)s.angles.size(), a.c_str(), m_comp.offsetsFreqHz / 1e6, s.levelOn ? L"on" : L"off", s.msAvg);
-	return std::wstring(b) + L"; " + ScCompGateStr(s);
+	return std::wstring(b) + L"; " + ScCompGateStr(s) + L"; " + ScCompRuleStr(s);
+}
+
+// 22.12b (TASK_artus_studio_compound_rules.md): Ctrl+F3 - next rule; banner on the image, message in the title, beep, ini saved
+void CsampleDlg::ScCompCycleRule(const wchar_t* why)
+{
+	m_comp.rule = (m_comp.rule + 1) % ACI_RULE_COUNT;
+	m_own.SetBanner(m_comp.rule == ACI_RULE_MEAN ? L"COMPOUND MEAN" : m_comp.rule == ACI_RULE_SDK_PYRAMID ? L"COMPOUND SDK PYRAMID" : L"COMPOUND PYRAMID DB", 1000);
+	m_lcc_banner_until = GetTickCount64() + 1100;
+	std::wstring m = std::wstring(why) + L": compound rule " + AciCompRuleTitle(m_comp.rule);
+	if (m_comp.rule == ACI_RULE_MEAN) m += L" (mean of the intensities, as before)";
+	else if (m_comp.rule == ACI_RULE_SDK_PYRAMID) m += L" (gray pyramid as the Usgfw2 SDK, own motion detector)";
+	else m += std::wstring(L" (pyramid of u, motion ") + AciCompTargetTitle(m_comp.gateTarget) + L")";
+	if (!m_comp.enabled) m += L" - compound is off (ACI tab)";
+	else if (!m_aci_on) m += L" - takes effect in the ACI chain (F2), which is off now";
+	ScCompApply(why, m.c_str());
+}
+
+// 22.12b (TASK_artus_studio_compound_rules.md): "rule Pyramid dB, motion Center, gate max 1, rule 18.3 ms" (+ note)
+std::wstring CsampleDlg::ScCompRuleStr(const AciCompStatus& s)
+{
+	wchar_t b[400];
+	if (m_comp.rule == ACI_RULE_SDK_PYRAMID)
+		swprintf_s(b, L"rule SDK pyramid (own SDK motion detector: motion %.0f %%), rule %.1f ms", 100.0 * s.sdkGateMean, s.ruleMsAvg);
+	else
+		swprintf_s(b, L"rule %s, motion %s%s, gate max %g, rule %.1f ms", AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget),
+			m_comp.gateTarget == ACI_GT_CENTER && s.ruleUsed >= 0 && !s.centerUsed && m_comp.gate ? L" (gate not active yet)" : L"", m_comp.gateMax, s.ruleMsAvg);
+	std::wstring r = b;
+	if (!s.ruleNote.empty()) r += L", " + s.ruleNote;
+	return r;
 }
 
 // 21.12 (TASK_artus_studio_compound_motion_gate.md): "gate on: motion 23 % (5 s), 0.9 ms" / "gate off" / "gate on: no noise profile ..."
@@ -14936,11 +15030,18 @@ std::string CsampleDlg::ScCompJson()
 		"\"noise_profile\": %s, \"motion_mean_5s\": %.4f, \"motion_last\": %.4f, \"noise_blocks\": %d, \"blocks\": %d, "
 		"\"rule\": \"P_out = (1 - m) P_compound + m P_newest; m = clip((c_hi - c) / (c_hi - c_lo), 0, 1), c - correlation of L = 10 lg(P + 1) of the subframe and the previous one of its angle in blocks; "
 		"blocks below noise + snr_db: fill ? sum(w m) / sum(w) over the other blocks within 2 fill_mm (Gaussian fill_mm; none - median) : m = 0; Gaussian sigma block_mm; attack at once, release release_cycles cycles; "
-		"P_newest: newest subframe covering the pixel, blended to the next one over edge_mm at its coverage edge\"}}",
+		"P_newest: newest subframe covering the pixel, blended to the next one over edge_mm at its coverage edge\"}",
 		m_comp.gate ? "true" : "false", applied && m_comp.gate && s.gateActive ? "true" : "false", m_comp.gateBlockMm, m_comp.gateCHi, m_comp.gateCLo, m_comp.gateReleaseCycles, m_comp.gateSnrDb,
 		m_comp.gateFill ? "true" : "false", m_comp.gateFillMm, m_comp.gateEdgeMm,
 		m_comp.showMotion ? "true" : "false", s.gateNoise ? "true" : "false", s.gateMean5s, s.gateMeanLast, s.gateNoiseBlocks, s.gateBlocks);
 	j += b;
+	// 22.12b (TASK_artus_studio_compound_rules.md): rule, gate_target, gate_max
+	sprintf_s(b, ", \"rule\": \"%s\", \"gate_target\": \"%s\", \"gate_max\": %g, \"rule_ms\": %.2f, \"center_used\": %s",
+		ScUtf8(AciCompRuleName(m_comp.rule)).c_str(), ScUtf8(AciCompTargetName(m_comp.gateTarget)).c_str(), m_comp.gateMax, s.ruleMsAvg,
+		applied && s.centerUsed ? "true" : "false");
+	j += b;
+	if (!s.ruleNote.empty()) j += ", \"rule_note\": " + ScJsonStr(s.ruleNote);
+	j += "}";
 	return j;
 }
 

@@ -10,6 +10,11 @@
 //   subframe with the previous one of its angle -> map m on the 0 deg grid -> P_out = (1 - m) P_compound + m P_newest (tools\compound_motion_test).
 // 22.12 (TASK_artus_studio_compound_gate_fill.md): noise blocks get m from the reliable ones (gate_fill), P_newest blends smoothly at the
 //   coverage edge of the newest steered subframe (gate_edge_mm). gate_fill = 0 and gate_edge_mm = 0 -> the b652378 output.
+// 22.12b (TASK_artus_studio_compound_rules.md, reference C:\rx\aci_chain\compound_rules.py + compound_pyramid.py): rule of the sum
+//   mean | sdk_pyramid (port of CScanConverter2D::FinishScanConversion, Usgfw2 ScanConverter2D.cpp, gray levels at Gain / DR / TGC,
+//   its own motion detector) | pyramid_db (the same pyramid on u = 68.5 + 256/60 max(L - P_cal + T, -32), common m);
+//   gate_target center (steered subframes go to the last 0 deg one where m > 0) | newest (as before); gate_max: m = min(m, gate_max).
+//   rule = mean + gate_target = newest: the old path (Calc), bit for bit. Pyramid grid: isotropic 0.08 mm (area mean).
 // No UI / SDK dependencies: the same file is built into ArtUs Studio and tools\compound_test.
 #pragma once
 #include <vector>
@@ -26,6 +31,15 @@ enum { ACI_COMP_CORRECTED = 0, ACI_COMP_NAIVE = 1 };
 const wchar_t* AciCompGeomName(int g);        // "corrected" / "naive" (ini)
 const wchar_t* AciCompGeomTitle(int g);       // "Corrected" / "Naive" (interface)
 int AciCompGeomFromName(const wchar_t* s);    // -1 - unknown
+// 22.12b compound rules
+enum { ACI_RULE_MEAN = 0, ACI_RULE_SDK_PYRAMID = 1, ACI_RULE_PYRAMID_DB = 2, ACI_RULE_COUNT = 3 };
+enum { ACI_GT_CENTER = 0, ACI_GT_NEWEST = 1, ACI_GT_COUNT = 2 };
+const wchar_t* AciCompRuleName(int r);        // "mean" / "sdk_pyramid" / "pyramid_db" (ini)
+const wchar_t* AciCompRuleTitle(int r);       // "Mean" / "SDK pyramid" / "Pyramid dB" (interface)
+int AciCompRuleFromName(const wchar_t* s);    // -1 - unknown
+const wchar_t* AciCompTargetName(int t);      // "center" / "newest" (ini)
+const wchar_t* AciCompTargetTitle(int t);     // "Center" / "Newest" (interface)
+int AciCompTargetFromName(const wchar_t* s);  // -1 - unknown
 
 struct AciCompParams
 {
@@ -46,6 +60,11 @@ struct AciCompParams
 	bool gateFill = true;                      // gate_fill: noise blocks get m from the reliable blocks around (0 - stationary, as b652378)
 	double gateFillMm = 4.0;                   // gate_fill_mm: Gaussian sigma of that fill, radius 2 sigma; none there -> median of reliable
 	double gateEdgeMm = 2.0;                   // gate_edge_mm: P_newest goes smoothly to the next subframe over this width at the coverage edge (0 - hard)
+	// 22.12b (TASK_artus_studio_compound_rules.md). Defaults of the struct = the old behaviour (tests of the older vectors);
+	// the ini defaults are rule=pyramid_db, gate_target=center, gate_max=1 (sampleDlg ScCompLoadIni).
+	int rule = ACI_RULE_MEAN;                  // ini rule
+	int gateTarget = ACI_GT_NEWEST;            // ini gate_target
+	double gateMax = 1.0;                      // ini gate_max: m = min(m, gate_max)
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
 	std::wstring OffsetsText() const;          // "-10:0.234,10:-0.206"
@@ -124,6 +143,18 @@ public:
 	void SetPixelMapOut(std::vector<float>* p) { m_mOut = p; }   // tests: pixel map m [S][B] of every output (0 without the gate)
 	const std::vector<double>& GateLastC() const { return m_gC; }   // tests: block correlations of the last update (1 in noise)
 
+	// 22.12b compound rules. Row offsets of the ACI chain on the native rows of the 0 deg subframe (z = z0 + i dz):
+	//   offX[i] = -P_use(z) + T(z) (pyramid_db: u = 68.5 + 256/60 max(L + offX, -32));
+	//   offG[i] = offX[i] + (G - 46) + TGC(z), dr - DR (sdk_pyramid: gray = 68.5 + 256/DR (L + offG));
+	// sizes other than S -> 0 (no profiles: noted in RuleNote). Changing them does not reset the buffer.
+	void SetRowOffsets(const std::vector<double>& offX, const std::vector<double>& offG, double dr);
+	double RuleMs() const { return m_msRule; }   // last output: the rule part (warp of the subframes + pyramid), in LastWarpMs
+	int RuleUsed() const { return m_ruleUsed; }  // rule of the last output (ACI_RULE_*)
+	bool CenterUsed() const { return m_centerUsed; }   // the last output used gate_target = center (gate active, rule != sdk_pyramid)
+	const std::wstring& RuleNote() const { return m_ruleNote; }   // "no P_cal / T profiles: offsets 0" or empty
+	double SdkGateMean() const { return m_sgMean; }   // sdk_pyramid: mean (1 - g) of its motion detector in the last output
+	const double* RuleParts() const { return m_rt; }  // tests: ms of the last CalcRules: 0 row pass, 1 lo grid (vertical), 2 -, 3 SDK detector, 4 pyramid, 5 output
+
 private:
 	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
 	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg; };   // Lg: 10 lg(P + 1) (gate)
@@ -139,7 +170,8 @@ private:
 	void GateUpdate(const Slot& sl, const std::vector<float>& Lnew, const Slot* ref);
 	static double FracIdx(const std::vector<double>& c, double f);
 	double NoiseAt(double r) const;
-	struct RowMap { int i0; float fi; double shift; float lev; bool ok; float wr; };   // per output row of one steered subframe; wr - 22.12 edge weight of the depth edge
+	struct RowMap { int i0; float fi; double shift; float lev; bool ok; float wr; float dd; double ci, levd; };   // per output row of one steered subframe; wr - 22.12 edge weight of the depth edge;
+	                                                                                           // dd - 22.12b distance to the last sample, mm (rule edge weights)
 	void ToP(const AciCompSub& s, std::vector<float>& P);
 	bool Calc(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 	void PrepMaps(const std::vector<const Slot*>& sl);
@@ -180,4 +212,38 @@ private:
 	double m_msGate = 0;
 	std::vector<float> m_Lnew;
 	std::vector<float>* m_mOut = nullptr;
+
+	// 22.12b compound rules (compound_rules.py, compound_pyramid.py)
+public:
+	struct Img { int h = 0, w = 0; std::vector<float> d; void Set(int hh, int ww) { h = hh; w = ww; d.assign((size_t)hh * ww, 0.0f); }
+	             float* Row(int y) { return d.data() + (size_t)y * w; } const float* Row(int y) const { return d.data() + (size_t)y * w; } };
+private:
+	bool CalcRules(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
+	void Rows(int n, const std::function<void(int, int)>& f);     // Par for n >= 64 rows, else in this thread
+	void LoPrep(int S, int B, double dz, double step);
+	void LoVert(const std::vector<float>& hs, const std::vector<float>* hc, Img& lo, std::vector<uint8_t>* vlo);   // vertical part of the area mean
+	void Fuse(const std::vector<Img*>& sub, Img& F, Img& fill);
+	void SdkGateApply(std::vector<Img*>& sub, const std::vector<std::vector<uint8_t>*>& val, const std::vector<int>& keys, int jc);
+	std::vector<double> m_offX, m_offG; double m_dr = 68.0;
+	std::vector<int> m_lxT; std::vector<float> m_lxTw; int m_lxNT = 0;   // lo columns as fixed taps (beam, weight) x m_lxNT
+	void LoSum(const float* img, Img& out);              // out = sum over the cell of wz wx img (img: S x B native), rows of the lo grid in parallel
+	std::vector<std::vector<float>> m_hs, m_hc, m_hE;   // native images [subframe][S][B]: u / gray (0 outside the coverage), coverage 0/1, edge weights
+	std::vector<Img> m_loC;                              // lo coverage sum w v of the steered subframes (geometry only: cached with m_WP)
+	std::vector<Img> m_loInv;                            // 1 / coverage of every subframe's lo cells (0: no coverage), cached with m_WP
+	std::vector<std::vector<Img>> m_pG;                  // Gaussian pyramid of each subframe (built in parallel, one subframe per thread)
+	std::vector<Img> m_pL;                               // Laplacian scratch of each subframe
+	std::vector<std::vector<std::vector<float>>> m_pn, m_pd, m_pmx;   // per subframe and level: num, den, mx
+	double m_rt[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   // 6 fuse fill, 7 fuse build (parallel per subframe), 8 fuse reconstruction
+	double m_msRule = 0; int m_ruleUsed = 0; bool m_centerUsed = false; std::wstring m_ruleNote; double m_sgMean = 0;
+	// lo grid (0.08 mm): per lo row / column - first native index, count, offset into the weights; up maps per native row / beam
+	int m_loS = 0, m_loB = 0, m_loNz = 0, m_loNx = 0; double m_loDz = 0, m_loStep = 0;
+	std::vector<int> m_lzA, m_lzN, m_lzO, m_lxA, m_lxN, m_lxO; std::vector<float> m_lzW, m_lxW; std::vector<double> m_lzS, m_lxS;
+	std::vector<int> m_upI0, m_upJ0; std::vector<float> m_upTi, m_upTj;
+	bool m_rEOk = false;                       // (unused since the one-pass rows; kept false by PrepMaps)
+	std::vector<double> m_mapLat;              // |beam step| * lateral factor (mm per beam across the coverage edge) of each steered subframe
+	std::vector<Img> m_loWt; std::vector<std::vector<Img>> m_WP; Img m_inv0; bool m_wpOk = false;   // weights on the lo grid and their pyramids
+	std::vector<Img> m_loA; std::vector<std::vector<uint8_t>> m_loV;
+	std::vector<float> m_base, m_mpix, m_nwAll;    // base: L of the weighted mean (pyramid_db) or its gray (sdk_pyramid); m, P_newest (newest target)
+	Img m_F, m_fill, m_pyrT;
+	std::vector<std::pair<int, std::vector<double>>> m_sgG; int m_sgHb = 0, m_sgWb = 0, m_sgN = 0;   // SDK motion detector state per angle
 };

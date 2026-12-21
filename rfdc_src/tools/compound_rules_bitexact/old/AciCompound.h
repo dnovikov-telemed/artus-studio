@@ -1,0 +1,183 @@
+// AciCompound.h - rolling spatial compound of Hilbert I+Q subframes in the ACI chain, before L
+// (C:\rx\TASK_artus_studio_compound.md, 18.12.2026). Reference: C:\rx\aci_chain\compound.py (the same formulas):
+//   grid of the output = grid of the 0 deg subframe (its beams, its samples);
+//   steered subframe at an output point (x, z): corrected r = z / cos(th), x_beam = x - z tan(th) + d(th);
+//                                              naive     r = z,          x_beam = x - z sin(th), no d, no level correction;
+//   bilinear interpolation of the intensity P = I^2 + Q^2 (I, Q + 0.5 with iq_bias_fix); outside the beams / samples - not used;
+//   level correction of steered subframes (corrected, calibrated frequency): P *= 10^((a0 + a1 z) / 10);
+//   Pc = sum(P) / n, n - subframes covering the point; L = 20 lg(sqrt(Pc) + level_floor).
+// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md, reference C:\rx\aci_chain\compound_motion.py): block correlation of each
+//   subframe with the previous one of its angle -> map m on the 0 deg grid -> P_out = (1 - m) P_compound + m P_newest (tools\compound_motion_test).
+// 22.12 (TASK_artus_studio_compound_gate_fill.md): noise blocks get m from the reliable ones (gate_fill), P_newest blends smoothly at the
+//   coverage edge of the newest steered subframe (gate_edge_mm). gate_fill = 0 and gate_edge_mm = 0 -> the b652378 output.
+// No UI / SDK dependencies: the same file is built into ArtUs Studio and tools\compound_test.
+#pragma once
+#include <vector>
+#include <string>
+#include <cstdint>
+#include <cstddef>
+#include <utility>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <functional>
+
+enum { ACI_COMP_CORRECTED = 0, ACI_COMP_NAIVE = 1 };
+const wchar_t* AciCompGeomName(int g);        // "corrected" / "naive" (ini)
+const wchar_t* AciCompGeomTitle(int g);       // "Corrected" / "Naive" (interface)
+int AciCompGeomFromName(const wchar_t* s);    // -1 - unknown
+
+struct AciCompParams
+{
+	bool enabled = true;                       // ini [compound] enabled
+	int geom = ACI_COMP_CORRECTED;             // ini [compound] geometry
+	std::vector<std::pair<double, double>> offsets{ { -10.0, 0.234 }, { 10.0, -0.206 } };   // angle deg -> d mm (ini offsets_mm)
+	double offsetsFreqHz = 10000000;           // offsets and level correction are valid at this frequency only
+	double a0 = 0.417, a1 = 0.05657;          // level correction of steered subframes, dB = a0 + a1 * z (mm)
+	double cycleTimeoutS = 0.5;                // gap between the newest and the oldest subframe -> buffer reset
+	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md; reference C:\rx\aci_chain\compound_motion.py)
+	bool gate = true;                          // ini motion_gate
+	double gateBlockMm = 2.0;                  // gate_block_mm: correlation blocks and Gaussian sigma of the map
+	double gateCHi = 0.90, gateCLo = 0.60;     // gate_c_hi / gate_c_lo: m = clip((c_hi - c) / (c_hi - c_lo), 0, 1)
+	double gateReleaseCycles = 3.0;            // gate_release_cycles: release time constant, cycles
+	double gateSnrDb = 16.0;                   // gate_snr_db: blocks below noise + this are stationary (task: 6; 16 - see the report)
+	bool showMotion = false;                   // show_motion: tint of blocks with m > 0.5 (display only)
+	// 22.12 (TASK_artus_studio_compound_gate_fill.md; compound_motion.py fill_noise / edge_weight)
+	bool gateFill = true;                      // gate_fill: noise blocks get m from the reliable blocks around (0 - stationary, as b652378)
+	double gateFillMm = 4.0;                   // gate_fill_mm: Gaussian sigma of that fill, radius 2 sigma; none there -> median of reliable
+	double gateEdgeMm = 2.0;                   // gate_edge_mm: P_newest goes smoothly to the next subframe over this width at the coverage edge (0 - hard)
+	bool operator==(const AciCompParams& o) const;
+	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
+	std::wstring OffsetsText() const;          // "-10:0.234,10:-0.206"
+	static bool ParseOffsets(const std::wstring& s, std::vector<std::pair<double, double>>& out, std::wstring* err);
+};
+
+// one subframe: sample (l, beam c) in I[c*beamStride + l*sampleStride] (int16), as AciInput
+struct AciCompSub
+{
+	const int16_t* I = nullptr;
+	const int16_t* Q = nullptr;
+	ptrdiff_t beamStride = 0, sampleStride = 0;
+	int S = 0, B = 0;                          // samples per beam, beams
+	double dzMm = 0, x0Mm = 0, xStepMm = 0, z0Mm = 0;   // x of beam j = x0 + j * xStep (signed step)
+	double angleRad = 0;
+	const double* beamX = nullptr;             // x of each beam, mm (B values; the device gives them per beam, they are not exactly
+	                                           // uniform: up to 0.001 mm); null - x0 + j * xStep
+};
+
+// 21.12 motion gate: block map M on the block grid of the 0 deg subframe (for the display tint and the status)
+struct AciGateMap
+{
+	int S = 0, B = 0, nbz = 0, nbx = 0;        // grid of the subframe, blocks
+	std::vector<float> M;                      // [nbz][nbx]
+	std::vector<int> ez, ex;                   // block edges in samples / beams (nbz + 1, nbx + 1)
+	bool Valid() const { return nbz > 0 && nbx > 0 && (int)M.size() == nbz * nbx && (int)ez.size() == nbz + 1 && (int)ex.size() == nbx + 1; }
+};
+
+class AciCompound
+{
+public:
+	AciCompound() = default;
+	~AciCompound();
+	AciCompound(const AciCompound&) = delete;
+	AciCompound& operator=(const AciCompound&) = delete;
+	void SetThreads(int n) { m_threads = n < 1 ? 1 : (n > 8 ? 8 : n); }
+	// parameters, transmit frequency (Hz; 0 - unknown), level floor, I/Q bias (0.5 with iq_bias_fix): any change resets the buffer
+	void Configure(const AciCompParams& p, double freqHz, float levelFloor, float bias);
+	void Reset(const wchar_t* why);
+	// rolling buffer: keeps the last subframe of each angle (key = angle rounded to 0.1 deg). Returns
+	//   1 - output computed: L [S][B] (and n [S][B] if not null) on the grid of the 0 deg subframe;
+	//   0 - the set of angles is not complete yet (no output for this subframe);
+	//   2 - the set has no 0 deg subframe: compound not possible, the caller shows the subframe alone;
+	//  -1 - error (why).
+	int Add(const AciCompSub& s, long long tUs, std::vector<float>& L, std::vector<uint8_t>* n = nullptr, std::wstring* why = nullptr);
+	// one-shot (tests): subs - one 0 deg subframe and steered ones, same geometry
+	bool Compute(const std::vector<AciCompSub>& subs, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
+
+	// state (for the status line, header.json and the log)
+	std::vector<double> AnglesDeg() const;     // learned set of angles, deg (sorted); empty - not learned yet
+	bool SetKnown() const { return m_setKnown; }
+	bool LevelOn() const { return m_levelOn; } // level correction applied in the last output
+	bool OffsetsOn() const { return m_offOn; } // calibrated offsets applied in the last output
+	const std::wstring& CalibNote() const { return m_calNote; }   // "not calibrated for 13.3 MHz / 10 deg" or empty
+	double LastMs() const { return m_lastMs; } // last output: P of the subframe + warp + mean + L
+	double LastPMs() const { return m_msP; }   // parts of LastMs: P = I^2 + Q^2 of the new subframe, warp + mean + L
+	double LastWarpMs() const { return m_msW; }
+	long long Outputs() const { return m_outputs; }
+	long long Waiting() const { return m_waiting; }   // subframes without output (set not complete)
+	long long Resets() const { return m_resets; }
+	const std::wstring& LastReset() const { return m_lastReset; }
+	const AciCompParams& Params() const { return m_p; }
+	double FreqHz() const { return m_freqHz; }
+
+	// 21.12 motion gate. Noise profile N(r) (dB of 10 lg(I^2 + Q^2), r - depth along the beam, mm; noise_*.csv of the active set);
+	// empty - no noise mask. A change resets the gate map.
+	void SetNoise(const std::vector<double>& z, const std::vector<double>& v);
+	bool NoiseOn() const { return m_nz.size() >= 2 && m_nz.size() == m_nv.size(); }
+	bool GateActive() const { return m_gateUse; }          // the last output was blended with the motion map
+	double GateMs() const { return m_msGate; }             // last subframe: L + block correlation + map update (the blend is in LastWarpMs)
+	double GateMean() const;                               // mean of the block map M (share of the image in motion)
+	int GateNoiseBlocks() const { return m_gNoise; }       // blocks of the last update below noise + gate_snr_db
+	int GateFillMedianBlocks() const { return m_gFillMed; } // 22.12: noise blocks of the last update filled with the median (no reliable block within 2 gate_fill_mm)
+	int GateBlocks() const { return m_gg.nbz * m_gg.nbx; }
+	void GetGateMap(AciGateMap& m) const;
+	void SetPixelMapOut(std::vector<float>* p) { m_mOut = p; }   // tests: pixel map m [S][B] of every output (0 without the gate)
+	const std::vector<double>& GateLastC() const { return m_gC; }   // tests: block correlations of the last update (1 in noise)
+
+private:
+	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
+	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg; };   // Lg: 10 lg(P + 1) (gate)
+	struct GateGrid
+	{
+		int S = 0, B = 0, nbz = 0, nbx = 0; double dz = 0, step = 0, blk = 0;
+		std::vector<int> ez, ex, bj;           // edges; block column of every beam
+		std::vector<double> cz, cx;            // block centres (fractional sample / beam index)
+		double sigZ = 0, sigX = 0;
+		std::vector<int> pi0, pj0; std::vector<float> pa, pb;   // pixel map: block row / column and weights of every sample / beam
+	};
+	void GateGridFor(int S, int B, double dz, double step, GateGrid& g) const;
+	void GateUpdate(const Slot& sl, const std::vector<float>& Lnew, const Slot* ref);
+	static double FracIdx(const std::vector<double>& c, double f);
+	double NoiseAt(double r) const;
+	struct RowMap { int i0; float fi; double shift; float lev; bool ok; float wr; };   // per output row of one steered subframe; wr - 22.12 edge weight of the depth edge
+	void ToP(const AciCompSub& s, std::vector<float>& P);
+	bool Calc(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
+	void PrepMaps(const std::vector<const Slot*>& sl);
+	double OffsetFor(double deg, bool& found) const;
+	void Par(int n, const std::function<void(int, int)>& f);   // rows 0..n split over m_threads (worker threads kept between calls)
+	void StopPool();
+	std::vector<std::thread> m_pool;
+	std::mutex m_pm; std::condition_variable m_pcv, m_pdone;
+	const std::function<void(int, int)>* m_job = nullptr; int m_jobN = 0, m_jobParts = 0, m_jobLeft = 0; long long m_jobGen = 0; bool m_poolStop = false;
+
+	AciCompParams m_p;
+	double m_freqHz = 0;
+	float m_floor = 0.5f, m_bias = 0.0f;
+	int m_threads = 4;
+	Geo m_geo; bool m_geoSet = false;
+	std::vector<Slot> m_slots;
+	std::vector<int> m_set; bool m_setKnown = false;
+	// maps (rebuilt on geometry / angle / parameter change)
+	std::vector<int> m_mapKeys; Geo m_mapGeo; bool m_mapOk = false; std::vector<double> m_mapBx;
+	std::vector<std::vector<RowMap>> m_maps;   // [steered k][row]
+	bool m_levelOn = false, m_offOn = false;
+	std::wstring m_calNote;
+	std::vector<double> m_acc; std::vector<uint8_t> m_n;
+	double m_lastMs = 0, m_msP = 0, m_msW = 0;
+	std::vector<double> m_u;                   // beam j of the 0 deg subframe in beam units of the steered ones: (x_j - x_0) / step
+	std::vector<float> m_e; double m_eMax = 0; // e_j = u_j - j (beam positions not exactly uniform), its max |e_j|
+	long long m_outputs = 0, m_waiting = 0, m_resets = 0;
+	std::wstring m_lastReset;
+	// 21.12 motion gate
+	std::vector<double> m_nz, m_nv;            // noise profile
+	GateGrid m_gg; bool m_ggOk = false;
+	std::vector<double> m_gM;                  // block map on the 0 deg grid [nbz][nbx]
+	std::vector<double> m_gC;                  // last block correlations
+	std::vector<double> m_gS;                  // block sums [7][nbz*nbx] (scratch)
+	int m_gNoise = 0, m_gFillMed = 0;
+	std::vector<double> m_mapStep;             // 22.12: |beam step| mm of each steered subframe of m_maps (edge weight)
+	bool m_gateUse = false;
+	double m_msGate = 0;
+	std::vector<float> m_Lnew;
+	std::vector<float>* m_mOut = nullptr;
+};
