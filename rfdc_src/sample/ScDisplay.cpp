@@ -851,12 +851,22 @@ void ScOwnDisplay::FaThreadProc()
 				comp.SetRowOffsets(rOffX, rOffG, p.dr);     // empty: offsets 0 and a note in the status (RuleNote)
 			}
 			std::wstring cwhy;
+			const bool hold = m_compHold.load();      // 22.12d Hold to compare (Compound tab)
+			if (hold != comp.HoldZero()) comp.SetHoldZero(hold);
 			const int r = comp.Add(cs, it.tUs, x, nullptr, &cwhy);
 			{
 				std::lock_guard<std::mutex> a(m_avgLock);
 				AciCompStatus& c = m_compPub;
 				c.geom = cp.geom; c.angles = comp.AnglesDeg(); c.freqHz = fHz; c.outputs = comp.Outputs(); c.waiting = comp.Waiting(); c.resets = comp.Resets(); c.lastReset = comp.LastReset();
-				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 2; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
+				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 3; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; m_compOutN[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
+				// 22.12d motion compensation state (TASK_artus_studio_compound_panel.md)
+				c.mcOn = cp.motionComp; c.holdZero = hold;
+				if (r == 1)
+				{
+					c.mcActive = comp.McActive(); c.mcCorr = comp.McCorr(); c.mcSpeedMmS = comp.McSpeedMmS(); c.mcDxMm = comp.McDxMm(); c.mcDzMm = comp.McDzMm();
+					c.mcMean = comp.McMean(); c.cycleMs = comp.CycleMs();
+					if (cp.motionComp) { const double mm = comp.McMs(); for (int s = 0; s < 3; s++) { m_mcSum[s] += mm; m_mcCnt[s]++; if (mm > m_mcMax[s]) m_mcMax[s] = mm; } }
+				}
 				else if (r == 2) c.noZero++;
 				else if (r < 0) c.problem = cwhy;
 				// 21.12 motion gate: state, mean m of the last 5 s, time
@@ -867,10 +877,10 @@ void ScOwnDisplay::FaThreadProc()
 				{
 					c.ruleUsed = comp.RuleUsed(); c.centerUsed = comp.CenterUsed(); c.ruleNote = comp.RuleNote(); c.sdkGateMean = comp.SdkGateMean();
 					const double rm = comp.RuleMs();
-					for (int s = 0; s < 2; s++) { m_ruleSum[s] += rm; m_ruleCnt[s]++; if (rm > m_ruleMax[s]) m_ruleMax[s] = rm; }
+					for (int s = 0; s < 3; s++) { m_ruleSum[s] += rm; m_ruleCnt[s]++; if (rm > m_ruleMax[s]) m_ruleMax[s] = rm; }
 				}
 				if (cp.gate)
-					for (int s = 0; s < 2; s++) { m_gateSum[s] += comp.GateMs(); m_gateCnt[s]++; if (comp.GateMs() > m_gateMax[s]) m_gateMax[s] = comp.GateMs(); }
+					for (int s = 0; s < 3; s++) { m_gateSum[s] += comp.GateMs(); m_gateCnt[s]++; if (comp.GateMs() > m_gateMax[s]) m_gateMax[s] = comp.GateMs(); }
 				if (r == 1)
 				{
 					c.gateActive = comp.GateActive();
@@ -973,11 +983,18 @@ void ScOwnDisplay::SetCompoundNoise(const std::vector<double>& z, const std::vec
 
 AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 {
-	slot &= 1;
+	slot = slot < 0 ? 0 : (slot > 2 ? 2 : slot);      // 22.12d: slot 2 - Compound tab
 	AciCompStatus s;
 	{
 		std::lock_guard<std::mutex> a(m_avgLock);
 		s = m_compPub;
+		{	// 22.12d: outputs per second since the previous call of this slot; motion compensation time
+			const long long now = DispNowUs();
+			if (m_compOutT[slot] > 0 && now > m_compOutT[slot]) s.outPerS = m_compOutN[slot] * 1e6 / (double)(now - m_compOutT[slot]);
+			m_compOutT[slot] = now; m_compOutN[slot] = 0;
+			s.mcMsAvg = m_mcCnt[slot] ? m_mcSum[slot] / m_mcCnt[slot] : 0; s.mcMsMax = m_mcMax[slot];
+			m_mcSum[slot] = 0; m_mcMax[slot] = 0; m_mcCnt[slot] = 0;
+		}
 		s.msN = m_compCnt[slot];
 		s.msAvg = m_compCnt[slot] ? m_compSum[slot] / m_compCnt[slot] : 0; s.msMax = m_compMax[slot];
 		s.pMsAvg = m_compCnt[slot] ? m_compPSum[slot] / m_compCnt[slot] : 0;

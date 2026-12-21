@@ -74,6 +74,17 @@ struct AciCompStatus
 	double ruleMsAvg = 0, ruleMsMax = 0;   // rule part of Add (slot)
 	double sdkGateMean = 0;             // sdk_pyramid: mean (1 - g) of the SDK motion detector (0 - no motion)
 	std::wstring ruleNote;              // e.g. "no P_cal / T profiles for the rule: row offsets 0"
+	// 22.12d (TASK_artus_studio_compound_panel.md, Compound tab): motion compensation and rate
+	bool mcOn = false;                  // ini motion_comp
+	bool mcActive = false;              // the last output was motion compensated (AciCompound::McActive)
+	double mcCorr = -1;                 // global correlation of the last estimate (-1: none yet)
+	double mcSpeedMmS = 0;              // speed of the last estimate, mm/s
+	double mcDxMm = 0, mcDzMm = 0;      // last shift per cycle, mm
+	double mcMean = 0;                  // mean m of the last compensated output
+	double cycleMs = 0;                 // time between the newest subframe and the previous one of its angle, ms
+	double mcMsAvg = 0, mcMsMax = 0;    // motion compensation part of Add (slot)
+	double outPerS = 0;                 // compound outputs per second since the previous call of the slot
+	bool holdZero = false;              // Hold to compare: 0 deg subframe only
 };
 struct AciStatus
 {
@@ -160,7 +171,10 @@ public:
 	void SetCompoundFreq(double hz);
 	// 21.12 motion gate: noise profile N(r) of the active set (noise_*.csv, dB); empty - none
 	void SetCompoundNoise(const std::vector<double>& z, const std::vector<double>& v);
-	AciCompStatus GetCompStatus(int slot);                // slot 0 - status line, 1 - log every 5 s (timing since the last call of that slot)
+	AciCompStatus GetCompStatus(int slot);                // slot 0 - status line, 1 - log every 5 s, 2 - Compound tab (timing since the last call of that slot)
+	// 22.12d (TASK_artus_studio_compound_panel.md): Hold to compare - while on, the compound output is the 0 deg subframe alone
+	void SetCompoundHold(bool on) { m_compHold = on; m_cv.notify_all(); }
+	bool CompoundHold() const { return m_compHold.load(); }
 	long long IqIn() const { return m_iqIn.load(); }
 	// 21.12 (TASK_artus_studio_compound_live_fix.md): "index:angle" of the subframes seen (nSubFrameIndex -> deg), for the log
 	std::wstring SubAnglesStr();
@@ -312,13 +326,17 @@ private:
 	AciCompStatus m_compPub;               // under m_avgLock (outputs, set, note ...)
 	std::atomic<int> m_subAngleMdeg[8];    // 21.12: last angle (millidegrees) of subframe index 0..7; INT_MIN - not seen
 	std::atomic<long long> m_calibSteerSkip{ 0 };   // 21.12: steered subframes not taken by the calibration / raw capture
-	double m_compSum[2] = { 0, 0 }, m_compMax[2] = { 0, 0 }, m_compPSum[2] = { 0, 0 }; long long m_compCnt[2] = { 0, 0 };
+	double m_compSum[3] = { 0, 0, 0 }, m_compMax[3] = { 0, 0, 0 }, m_compPSum[3] = { 0, 0, 0 }; long long m_compCnt[3] = { 0, 0, 0 };   // 22.12d: slot 2 - Compound tab
+	// 22.12d (TASK_artus_studio_compound_panel.md): Hold to compare; motion compensation time and output rate per slot (under m_avgLock)
+	std::atomic<bool> m_compHold{ false };
+	double m_mcSum[3] = { 0, 0, 0 }, m_mcMax[3] = { 0, 0, 0 }; long long m_mcCnt[3] = { 0, 0, 0 };
+	long long m_compOutN[3] = { 0, 0, 0 }, m_compOutT[3] = { 0, 0, 0 };   // outputs since the last call of the slot, time of that call (us)
 	// 21.12 motion gate: noise profile (under m_aciLock); mean m of the last 5 s, gate time (under m_avgLock);
 	// block map of the frame in m_avgL for the show_motion tint (under m_avgLock, taken with the frame)
 	std::vector<double> m_compNoiseZ, m_compNoiseV;
 	std::deque<std::pair<long long, double>> m_gateHist;   // (t us, mean m)
-	double m_gateSum[2] = { 0, 0 }, m_gateMax[2] = { 0, 0 }; long long m_gateCnt[2] = { 0, 0 };
-	double m_ruleSum[2] = { 0, 0 }, m_ruleMax[2] = { 0, 0 }; long long m_ruleCnt[2] = { 0, 0 };   // 22.12b compound rule time (under m_avgLock)
+	double m_gateSum[3] = { 0, 0, 0 }, m_gateMax[3] = { 0, 0, 0 }; long long m_gateCnt[3] = { 0, 0, 0 };
+	double m_ruleSum[3] = { 0, 0, 0 }, m_ruleMax[3] = { 0, 0, 0 }; long long m_ruleCnt[3] = { 0, 0, 0 };   // 22.12b compound rule time (under m_avgLock)
 	AciGateMap m_avgGate; bool m_avgGateOn = false;
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };

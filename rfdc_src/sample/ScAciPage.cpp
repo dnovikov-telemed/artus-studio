@@ -20,10 +20,7 @@ BEGIN_MESSAGE_MAP(CScAciPage, CWnd)
 	ON_CBN_SELCHANGE(3136, &CScAciPage::OnFaMode)
 	ON_CBN_SELCHANGE(3138, &CScAciPage::OnFaOrder)
 	ON_BN_CLICKED(3137, &CScAciPage::OnCheckTint)
-	ON_BN_CLICKED(3139, &CScAciPage::OnCheckComp)
-	ON_CBN_SELCHANGE(3140, &CScAciPage::OnCompGeom)
-	ON_CBN_SELCHANGE(3141, &CScAciPage::OnCompRule)
-	ON_CBN_SELCHANGE(3142, &CScAciPage::OnCompTarget)
+	// 22.12d: compound controls (3139..3142) moved to the Compound tab (ScCompPage.cpp)
 END_MESSAGE_MAP()
 
 const double CScAciPage::kTgcStep = 0.5;
@@ -159,25 +156,7 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 		m_cbFaOrd.AddString(AciFaOrderTitle(ACI_FA_BEFORE_LCC)); m_cbFaOrd.AddString(AciFaOrderTitle(ACI_FA_AFTER_GRAY));   // index = ACI_FA_*
 		m_cbFaOrd.SetCurSel(m_faOrder); m_cbFa.SetCurSel(m_faMode);
 		y += S(30);
-		// 18.12: rolling spatial compound (before L) | geometry Corrected / Naive (Shift+F3)
-		m_chkComp.Create(L"Compound (rolling)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(M, y, M + lw, y + S(24)), this, 3139);
-		m_chkComp.SetFont(font);
-		mk(m_lCompGeom, L"Geometry (Shift+F3):", M + lw, cw, S(24), font, SS_RIGHT | SS_CENTERIMAGE);
-		m_cbCompGeom.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw + cw + S(8), y, M + W, y + S(100)), this, 3140);
-		m_cbCompGeom.SetFont(font);
-		m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_CORRECTED)); m_cbCompGeom.AddString(AciCompGeomTitle(ACI_COMP_NAIVE));   // index = ACI_COMP_*
-		m_chkComp.SetCheck(m_comp ? BST_CHECKED : BST_UNCHECKED); m_cbCompGeom.SetCurSel(m_compGeom);
-		y += S(30);
-		// 22.12b (TASK_artus_studio_compound_rules.md): rule Mean / SDK pyramid / Pyramid dB (Ctrl+F3) | motion target Center / Newest
-		mk(m_lCompRule, L"Compound rule (Ctrl+F3):", M, lw, S(24), font, SS_LEFT | SS_CENTERIMAGE);
-		m_cbCompRule.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + cw, y + S(120)), this, 3141);
-		m_cbCompRule.SetFont(font);
-		for (int r = 0; r < ACI_RULE_COUNT; r++) m_cbCompRule.AddString(AciCompRuleTitle(r));      // index = ACI_RULE_*
-		m_cbCompTgt.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw + cw + S(8), y, M + W, y + S(100)), this, 3142);
-		m_cbCompTgt.SetFont(font);
-		for (int t = 0; t < ACI_GT_COUNT; t++) m_cbCompTgt.AddString((std::wstring(L"Motion: ") + AciCompTargetTitle(t)).c_str());   // index = ACI_GT_*
-		m_cbCompRule.SetCurSel(m_compRule); m_cbCompTgt.SetCurSel(m_compTgt);
-		y += S(30);
+		// 22.12d (TASK_artus_studio_compound_panel.md): the compound rows (Compound, Geometry, Rule, Motion target) moved to the Compound tab
 	}
 	mk(m_lConsts, L"", M, W, 2 * lh, font);
 	y += 2 * lh + S(4);
@@ -359,21 +338,7 @@ void CScAciPage::SetFaMode(int mode) { m_faMode = mode; if (m_hWnd) m_cbFa.SetCu
 void CScAciPage::OnFaOrder() { const int o = m_cbFaOrd.GetCurSel(); if (o >= 0) { m_faOrder = o; Notify(8, o); } if (GetParent()) GetParent()->SetFocus(); }
 void CScAciPage::SetFaOrder(int order) { m_faOrder = order; if (m_hWnd) m_cbFaOrd.SetCurSel(order); }
 void CScAciPage::SetTint(bool on) { m_tint = on; if (m_hWnd) m_chkTint.SetCheck(on ? BST_CHECKED : BST_UNCHECKED); }
-// 18.12 compound
-void CScAciPage::OnCheckComp() { m_comp = m_chkComp.GetCheck() == BST_CHECKED; Notify(10, m_comp ? 1 : 0); if (GetParent()) GetParent()->SetFocus(); }
-void CScAciPage::OnCompGeom() { const int g = m_cbCompGeom.GetCurSel(); if (g >= 0) { m_compGeom = g; Notify(11, g); } if (GetParent()) GetParent()->SetFocus(); }
-void CScAciPage::OnCompRule() { const int r = m_cbCompRule.GetCurSel(); if (r >= 0) { m_compRule = r; Notify(12, r); } if (GetParent()) GetParent()->SetFocus(); }
-void CScAciPage::OnCompTarget() { const int t = m_cbCompTgt.GetCurSel(); if (t >= 0) { m_compTgt = t; Notify(13, t); } if (GetParent()) GetParent()->SetFocus(); }
-void CScAciPage::SetCompoundRule(int rule, int target)
-{
-	m_compRule = rule; m_compTgt = target;
-	if (m_hWnd) { m_cbCompRule.SetCurSel(rule); m_cbCompTgt.SetCurSel(target); }
-}
-void CScAciPage::SetCompound(bool on, int geom)
-{
-	m_comp = on; m_compGeom = geom;
-	if (m_hWnd) { m_chkComp.SetCheck(on ? BST_CHECKED : BST_UNCHECKED); m_cbCompGeom.SetCurSel(geom); }
-}
+// 18.12 / 22.12b compound controls: moved to the Compound tab on 22.12d (ScCompPage.cpp)
 
 HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd*, UINT)
 {

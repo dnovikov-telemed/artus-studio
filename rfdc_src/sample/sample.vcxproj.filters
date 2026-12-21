@@ -78,6 +78,9 @@
     <ClCompile Include="CPWRFControls.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ScCompPage.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DIBSectn.h">
@@ -153,6 +156,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CPWRFControls.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ScCompPage.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

@@ -73,9 +73,12 @@ def levels_of(H, W):
     return sz
 
 
-def fuse(sub, Wt, pixf):
+def fuse(sub, Wt, pixf, speckle=SPECKLE, edge=EDGE, sel=SEL):
     """sub: list of images on the fusion grid (gate applied), Wt: their weights (mean of max(mask, 0.3), 0 outside) on that grid.
-    Returns F (fused) and fill (weighted mean), float64."""
+    Returns F (fused) and fill (weighted mean), float64.
+    22.12d (TASK_artus_studio_compound_panel.md): speckle / edge / sel - SPECKLE_STRENGTH / EDGE_STRENGTH / SELECT_STRENGTH
+    (Compound tab: Smoothing / Edges / Reflectors); the defaults give the 22.12b result bit for bit."""
+    SPECKLE, EDGE, SEL = speckle, edge, sel
     ss = float(np.clip(np.log2(pixf / 0.06), -2, 2))
     H, W = sub[0].shape
     sz = levels_of(H, W); K = len(sz)

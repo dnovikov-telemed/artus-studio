@@ -39,6 +39,7 @@
 #include "ScRecorder.h"     // C:\rx 25.11: длинная запись входа (ArtUs Studio, шаг 1)
 #include "ScFaPage.h"       // C:\rx 25.11: вкладка «Frame Averaging» (ArtUs Studio, шаг 2)
 #include "ScAciPage.h"     // C:\rx 11.12: вкладка «ACI» (ACI-цепочка)
+#include "ScCompPage.h"    // 22.12d: tab "Compound" (TASK_artus_studio_compound_panel.md)
 #include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
 #include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
 #include "ScCalibRun.h"      // C:\rx 18.12: Calibration tab (passes, set folder, active.json)
@@ -615,6 +616,16 @@ private:
 	std::wstring ScCompGateStr(const AciCompStatus& s);	// 21.12 motion gate: status part
 	std::wstring ScCompRuleStr(const AciCompStatus& s);	// 22.12b compound rule: status part
 	void ScCompCycleRule(const wchar_t* why);		// 22.12b Ctrl+F3: Mean -> SDK pyramid -> Pyramid dB -> Mean
+	// 22.12d (TASK_artus_studio_compound_panel.md, section 3): tab "Compound" (presets, motion compensation, sliders, Hold to compare)
+	CScCompPage m_comp_page;
+	std::wstring m_comp_preset = L"tracking";		// ini [compound] preset: last chosen preset (CScCompPage::PresetName)
+	std::wstring m_comp_user[2];					// ini [compound] preset_user1 / preset_user2 (CScCompPage::PresetText)
+	bool m_comp_hold = false;						// Hold to compare is down
+	void ScCompPageSync();							// values + preset name on the Compound tab
+	bool ScCompPresetModified();					// settings named by the last preset differ from m_comp
+	std::wstring ScCompPageStatus(const AciCompStatus& s);	// status line of the Compound tab
+	void ScCompMsg(const wchar_t* why, const std::wstring& msg, UINT beep = MB_OK);	// title message + beep + log, nothing applied
+	void ScCompPageMsg(WPARAM w, LPARAM l);			// WM_MESSAGE_SC_ACI 14..19 from the Compound tab
 	std::wstring m_gate_noise_file = L"?";				// 21.12 motion gate: noise_*.csv given to m_own ("" - none, "?" - not chosen yet)
 	std::string ScCompJson();						// block compound for header.json
 	std::string m_comp_meta_json;					// under m_aci_meta_lock

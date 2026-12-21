@@ -108,11 +108,15 @@ from compound_pyramid import fuse, SdkGate   # noqa: E402
 
 # ------------------------------------------------------------------ rolling run
 def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1.0, off_x=None, off_g=None, dr=68.0,
-        level=(0.417, 0.05657), floor=0.5, gate_p=None, noise=None, geom='corrected', gate=True, keep=None, cb=None):
+        level=(0.417, 0.05657), floor=0.5, gate_p=None, noise=None, geom='corrected', gate=True, keep=None, cb=None,
+        speckle=None, edge=None, sel=None, detail=1.0, hook_pre=None, hook_out=None):
+    # 22.12d (TASK_artus_studio_compound_panel.md): speckle / edge / sel (None - constants of compound_pyramid), detail - weight of
+    # up(F - fill); the defaults give the 22.12b result bit for bit
     """frames: list of (P [S,B], bx [B] mm, th rad, t_s). off_x [S]: -P_use + T per native row (pyramid_db);
     off_g [S]: -P_use + T + (G - 46) + TGC per native row (sdk_pyramid), dr - DR (sdk_pyramid).
     Returns list of per-subframe dicts (None until the set is complete); outputs with keep carry L."""
     assert rule in RULES and gate_target in TARGETS
+    fkw = {k: v for k, v in (('speckle', speckle), ('edge', edge), ('sel', sel)) if v is not None}
     gm = cm.MotionGate(gate_p, noise)
     sg = SdkGate()
     slots = {}; setk = None
@@ -123,6 +127,9 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
         if setk is None and key in slots:
             setk = sorted(slots.keys())
         slots[key] = (P, np.asarray(bx, np.float64), th, t)
+        # 22.12d hooks of compound_mc.py (None: the 22.12b path): hook_pre may replace gm.prevL[key] (moved previous subframe) and
+        # the thresholds before the gate update (returns the gate parameters to restore); hook_out may give the output
+        rp = hook_pre(idx, key, setk, slots, gm) if hook_pre else None
         if setk is not None and gate:
             ref = slots.get(0)
             ref_bx = ref[1] if ref else np.asarray(bx, np.float64)
@@ -130,9 +137,15 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
             gm.update(key, th, P, np.asarray(bx, np.float64), ref_bx, dz, dd, len(setk), geom)
         elif gate:
             gm.prevL[key] = cm.level10(P)
+        if rp: gm.p.update(rp)
         if setk is None or len(slots) < len(setk) or 0 not in slots:
             res.append(None); continue
         S, B = P.shape
+        if hook_out:
+            ho = hook_out(idx, key, slots, gm)
+            if ho is not None:
+                if cb: cb(ho)
+                res.append(ho); continue
         P0, xb0, _, t0 = slots[0]
         zg = np.arange(S) * dz; xg = xb0
         P0d = P0.astype(np.float64)
@@ -181,8 +194,8 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
                 se = sum(E); base = sum(e * a for e, a in zip(E, Ps)) / se
                 U = [PIVOT + 256.0 / U_DR * np.maximum(lev20(a, floor) + off_x[:, None], U_XMIN) for a in Ps]
                 los = [lo.down_valid(u, v)[0] for u, v in zip(U, V)]
-                F, fill = fuse(los, Wt, PYR_MM)
-                Lr = lev20(base, floor) + lo.up(F - fill) * (U_DR / 256.0)
+                F, fill = fuse(los, Wt, PYR_MM, **fkw)
+                Lr = lev20(base, floor) + lo.up(F - fill) * (U_DR / 256.0 * detail)
             else:   # sdk_pyramid: ungated subframes in display gray, its own detector
                 Ps = [P0d] + [W for _, W, _, _ in subs]
                 G = [np.where(v, np.clip(np.floor(PIVOT + 256.0 / dr * (lev20(a, floor) + off_g[:, None]) + 0.5), 0, 255), 0.0) for a, v in zip(Ps, V)]
@@ -192,8 +205,8 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
                     a, b = lo.down_valid(g, v); los.append(a); vls.append(b)
                 keys = [0] + [k for k, _, _, _ in subs]
                 los = sg.apply(los, vls, keys, 0, PYR_MM)
-                F, fill = fuse(los, Wt, PYR_MM)
-                gout = np.clip(base + lo.up(F - fill), 0, 255)
+                F, fill = fuse(los, Wt, PYR_MM, **fkw)
+                gout = np.clip(base + lo.up(F - fill) * detail, 0, 255)
                 Lr = (gout - PIVOT) * dr / 256.0 - off_g[:, None]
             Pr = None
         # output (sdk_pyramid: its own detector only, the common m is not used)

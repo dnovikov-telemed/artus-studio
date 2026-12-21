@@ -2666,7 +2666,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 		m_lcc_banner_until = GetTickCount64() + 1100;
 		std::wstring m = std::wstring(L"Shift+F3: compound geometry ") + AciCompGeomTitle(m_comp.geom)
 			+ (m_comp.geom == ACI_COMP_NAIVE ? L" (z = r, no offsets, no level correction - A/B only)" : L" (z = r cos(theta), offsets, level correction)");
-		if (!m_comp.enabled) m += L" - compound is off (ACI tab)";
+		if (!m_comp.enabled) m += L" - compound is off (Compound tab)";
 		ScCompApply(L"Shift+F3", m.c_str());
 		return true;
 	}
@@ -4575,6 +4575,13 @@ BOOL CsampleDlg::OnInitDialog()
 		m_main_tab_ctrl.InsertItem(2, &te);
 		m_aci_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
 		m_aci_page.ShowWindow(SW_HIDE);
+		{	// 22.12d (TASK_artus_studio_compound_panel.md): tab "Compound" right after ACI (index 3); the compound controls moved there
+			TCITEM tc; tc.mask = TCIF_TEXT; tc.pszText = (LPWSTR)L"Compound";
+			m_main_tab_ctrl.InsertItem(3, &tc);
+			m_comp_page.CreatePage(&m_main_tab_ctrl, this, pr, GetFont());
+			m_comp_page.ShowWindow(SW_HIDE);
+			ScCompPageSync();
+		}
 		ScCalInit();		// 18.12: Calibration tab (last tab; ini [calib], active.json) - before the profile choice
 		ScKeyHookInstall();	// 18.12c: F keys from every element of the main window
 		ScAciSelectCalib(L"startup", true);
@@ -4620,6 +4627,7 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 	// ArtUs Studio шаг 2: вкладка «Frame Averaging» вставлена второй (индекс 1); 11.12: «ACI» — третьей (индекс 2); остальные сдвинуты на 2
 	const bool faTab = (idx == 1);
 	const bool aciTab = m_aci_page.GetSafeHwnd() && (idx == 2);
+	const bool compTab = m_comp_page.GetSafeHwnd() && (idx == 3);		// 22.12d: Compound - right after ACI
 	const bool calTab = m_cal_page.GetSafeHwnd() && idx == m_cal_tab_idx;		// 18.12: Calibration - the last tab
 	if (m_cal_page.GetSafeHwnd())
 	{
@@ -4640,8 +4648,14 @@ void CsampleDlg::OnSelchangeTabcontrol(NMHDR* pNMHDR, LRESULT* pResult)
 		if (!aciTab && hf && (hf == m_aci_page.GetSafeHwnd() || ::IsChild(m_aci_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
 		m_aci_page.ShowWindow(aciTab ? SW_SHOW : SW_HIDE);
 	}
-	if (faTab || aciTab || calTab) idx = -1;
-	else if (idx > 1) idx -= m_aci_page.GetSafeHwnd() ? 2 : 1;
+	if (m_comp_page.GetSafeHwnd())
+	{
+		HWND hf = ::GetFocus();
+		if (!compTab && hf && (hf == m_comp_page.GetSafeHwnd() || ::IsChild(m_comp_page.GetSafeHwnd(), hf))) m_main_tab_ctrl.SetFocus();
+		m_comp_page.ShowWindow(compTab ? SW_SHOW : SW_HIDE);
+	}
+	if (faTab || aciTab || compTab || calTab) idx = -1;
+	else if (idx > 1) idx -= (m_aci_page.GetSafeHwnd() ? 2 : 1) + (m_comp_page.GetSafeHwnd() ? 1 : 0);
 
 	if (idx == 0)
 		m_b_controls->ShowWindow(SW_SHOW);
@@ -14084,6 +14098,9 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 			ScCompApply(L"Motion list", m.c_str());
 		}
 		break;
+	case 14: case 15: case 16: case 17: case 18: case 19:     // 22.12d: Compound tab (presets, Save, motion comp, sliders, show motion, Hold)
+		ScCompPageMsg(w, l);
+		break;
 	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
@@ -14384,6 +14401,7 @@ void CsampleDlg::ScAciTick()
 		}
 	}
 	m_aci_page.SetStatus(ScAciStatusText(false));
+	if (m_comp_page.GetSafeHwnd()) m_comp_page.SetStatus(ScCompPageStatus(m_own.GetCompStatus(2)));   // 22.12d Compound tab
 	// 15.12: device state for RF header.json (SDK getters - main thread), every 3 s; repaint after the F12 banner
 	if (now - m_device_json_t >= 3000)
 	{
@@ -14713,6 +14731,36 @@ void CsampleDlg::ScAciFaApply(const wchar_t* why, bool banner)
 // (= C:\rx\aci_chain\compound.py) in the FA thread of ScOwnDisplay, before L. Here: ini [compound], tab, Shift+F3, status, header.json.
 // The program never switches scan type, compound angle or number of subframes (transmit side): Dmitry sets them.
 // =================================================================================================
+// 22.12d (TASK_artus_studio_compound_panel.md, item 2.5): ini default of motion_comp in ONE place. If the time requirement
+// (whole compound <= 28 ms per subframe on average) is not met, set it to "0" here: it is used for the [compound] block of a new
+// ini, for PutDefault of an older ini and as the default when the key is missing. The struct default (AciCompParams) stays false.
+// 22.12d result: tools\compound_test section 4 - 128.6 ms mean per subframe (4 threads, in vivo 2595 x 384) > 28 ms -> "0"
+#define SC_MC_INI_DEFAULT "0"
+static const wchar_t* kMcIniDefault = L"" SC_MC_INI_DEFAULT;
+// 22.12d: keys of the Compound tab (comments of the [compound] block of a new ini)
+#define SC_COMP_INI_BLOCK_22D \
+	"; 22.12d (TASK_artus_studio_compound_panel.md): motion compensation - subframes moved to the time of the newest one before the sum\r\n" \
+	"; (Compound tab: Motion compensation); 0 - the output of TASK_artus_studio_compound_rules bit for bit\r\n" \
+	"motion_comp=" SC_MC_INI_DEFAULT "\r\n" \
+	"; global shift search per cycle, mm: +-mc_search_mm lateral, +-mc_search_mm/4 axial (1..30)\r\n" \
+	"mc_search_mm=10\r\n" \
+	"; global correlation below this - no compensation, the ordinary motion gate works (0..1)\r\n" \
+	"mc_min_corr=0.35\r\n" \
+	"; 1 - each moved subframe registered to the newest one (one global dx, dz)\r\n" \
+	"mc_refine=1\r\n" \
+	"; Sensitivity of the motion detector 0..100: c_hi and c_lo + (gate_sensitivity - 50) / 50 * 0.2 (50 - as set above)\r\n" \
+	"gate_sensitivity=50\r\n" \
+	"; pyramid rules (sdk_pyramid, pyramid_db): Smoothing / Edges / Reflectors 0..1, Detail 0..1.5 (Compound tab: value * 100)\r\n" \
+	"pyr_smoothing=0.20\r\n" \
+	"pyr_edges=1.0\r\n" \
+	"pyr_reflectors=1.0\r\n" \
+	"pyr_detail=1.0\r\n" \
+	"; last preset chosen on the Compound tab: sharp | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2\r\n" \
+	"preset=tracking\r\n" \
+	"; User 1 / User 2 presets (Save on the Compound tab): key=value;key=value... (geometry, rule, gate_target, motion_comp, gate_max,\r\n" \
+	"; gate_sensitivity, gate_release_cycles, pyr_smoothing, pyr_edges, pyr_reflectors, pyr_detail, show_motion); empty - not saved yet\r\n" \
+	"preset_user1=\r\n" \
+	"preset_user2=\r\n"
 static const char* kCompIniBlock =
 	"[compound]\r\n"
 	"; 18.12 (C:\\rx\\TASK_artus_studio_compound.md): rolling spatial compound in the ACI chain, before L\r\n"
@@ -14746,15 +14794,16 @@ static const char* kCompIniBlock =
 	"gate_edge_mm=2\r\n"
 	"; 1 - tint blocks with m > 0.5 (light amber) to see where the gate works\r\n"
 	"show_motion=0\r\n"
-	"; 22.12b (TASK_artus_studio_compound_rules.md): how the subframes are combined, F9 after editing (Ctrl+F3 / ACI tab: Rule)\r\n"
+	"; 22.12b (TASK_artus_studio_compound_rules.md): how the subframes are combined, F9 after editing (Ctrl+F3 / Compound tab: Rule)\r\n"
 	"; mean - mean of the intensities (as before) | sdk_pyramid - pyramid of the gray levels as the Usgfw2 SDK scan converter\r\n"
 	"; (8 bits at Gain/DR/TGC, own SDK motion detector) | pyramid_db - pyramid of u = 68.5 + 256/60 (L - P_cal + T), common motion gate\r\n"
 	"rule=pyramid_db\r\n"
 	"; motion gate target: center - where m > 0 the steered subframes go to the 0 deg one (P_j' = (1 - m) P_j + m P_0) |\r\n"
 	"; newest - the output goes to the newest subframe (as before). sdk_pyramid uses its own detector.\r\n"
 	"gate_target=center\r\n"
-	"; m = min(m, gate_max), 0..1\r\n"
-	"gate_max=1.0\r\n";
+	"; m = min(m, gate_max), 0..1 (Compound tab: Motion = gate_max * 100 %)\r\n"
+	"gate_max=1.0\r\n"
+	SC_COMP_INI_BLOCK_22D;
 
 std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 {
@@ -14882,6 +14931,63 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		}
 		else c.gateMax = v;
 	}
+	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, presets (missing keys written)
+	std::wstring preset = L"tracking", user[2];
+	{
+		ScIni::PutDefault(L"compound", L"motion_comp", kMcIniDefault);
+		ScIni::PutDefault(L"compound", L"mc_search_mm", L"10");
+		ScIni::PutDefault(L"compound", L"mc_min_corr", L"0.35");
+		ScIni::PutDefault(L"compound", L"mc_refine", L"1");
+		ScIni::PutDefault(L"compound", L"gate_sensitivity", L"50");
+		ScIni::PutDefault(L"compound", L"pyr_smoothing", L"0.20");
+		ScIni::PutDefault(L"compound", L"pyr_edges", L"1.0");
+		ScIni::PutDefault(L"compound", L"pyr_reflectors", L"1.0");
+		ScIni::PutDefault(L"compound", L"pyr_detail", L"1.0");
+		ScIni::PutDefault(L"compound", L"preset", L"tracking");
+		ScIni::PutDefault(L"compound", L"preset_user1", L"");
+		ScIni::PutDefault(L"compound", L"preset_user2", L"");
+		auto flag = [&](const wchar_t* key, const wchar_t* def, bool& dst)
+		{
+			GetPrivateProfileStringW(L"compound", key, def, b, 512, f);
+			if (wcscmp(b, L"0") && wcscmp(b, L"1")) { err(std::wstring(L"ERROR in ini [compound]: ") + key + L"=" + b + L" (0 | 1) - " + def + L" used"); dst = def[0] == L'1'; }
+			else dst = b[0] == L'1';
+		};
+		flag(L"motion_comp", kMcIniDefault, c.motionComp);
+		flag(L"mc_refine", L"1", c.mcRefine);
+		const K mk[7] = { { L"mc_search_mm", 10.0, 1, 30, &c.mcSearchMm },
+		                  { L"mc_min_corr", 0.35, 0, 1, &c.mcMinCorr },
+		                  { L"gate_sensitivity", 50.0, 0, 100, &c.gateSens },
+		                  { L"pyr_smoothing", 0.20, 0, 1, &c.pyrSpeckle },
+		                  { L"pyr_edges", 1.0, 0, 1, &c.pyrEdge },
+		                  { L"pyr_reflectors", 1.0, 0, 1, &c.pyrSelect },
+		                  { L"pyr_detail", 1.0, 0, 1.5, &c.pyrDetail } };
+		for (const K& k : mk)
+		{
+			GetPrivateProfileStringW(L"compound", k.k, L"", b, 512, f);
+			wchar_t* e = nullptr;
+			const double v = b[0] ? wcstod(b, &e) : k.def;
+			if (b[0] && (!e || *e != 0 || !(v >= k.lo && v <= k.hi)))
+			{
+				wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: %s=%s must be %g..%g - %g used", k.k, b, k.lo, k.hi, k.def);
+				err(m); *k.dst = k.def;
+			}
+			else *k.dst = v;
+		}
+		GetPrivateProfileStringW(L"compound", L"preset", L"tracking", b, 512, f);
+		if (CScCompPage::PresetFromName(b) < 0) err(std::wstring(L"ERROR in ini [compound]: preset=") + b + L" (sharp | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2) - tracking used");
+		else preset = CScCompPage::PresetName(CScCompPage::PresetFromName(b));
+		for (int u = 0; u < 2; u++)
+		{
+			const wchar_t* key = u ? L"preset_user2" : L"preset_user1";
+			std::vector<wchar_t> big(4096, 0);
+			GetPrivateProfileStringW(L"compound", key, L"", big.data(), (DWORD)big.size(), f);
+			user[u] = big.data();
+			std::wstring pe; AciCompParams t = c;
+			if (!user[u].empty() && !CScCompPage::PresetApply(CScCompPage::PRESET_USER1 + u, user[u], t, &pe))
+				err(std::wstring(L"ERROR in ini [compound]: ") + key + L": " + pe + L" - the button will report it");
+		}
+	}
+	m_comp_preset = preset; m_comp_user[0] = user[0]; m_comp_user[1] = user[1];
 	m_comp = c;
 	if (res.empty() && m_comp != old && wcscmp(why, L"startup") != 0) res = L"changed: " + ScCompParamStr();
 	if (res.empty() && m_comp.showMotion != old.showMotion && wcscmp(why, L"startup") != 0) res = std::wstring(L"changed: show_motion ") + (m_comp.showMotion ? L"1" : L"0");
@@ -14895,6 +15001,17 @@ void CsampleDlg::ScCompSaveIni()
 	ScIni::Put(L"compound", L"geometry", AciCompGeomName(m_comp.geom));
 	ScIni::Put(L"compound", L"rule", AciCompRuleName(m_comp.rule));                 // 22.12b
 	ScIni::Put(L"compound", L"gate_target", AciCompTargetName(m_comp.gateTarget));
+	// 22.12d Compound tab (TASK_artus_studio_compound_panel.md): motion compensation, sliders, show motion, preset
+	ScIni::Put(L"compound", L"motion_comp", m_comp.motionComp ? L"1" : L"0");
+	ScIni::Put(L"compound", L"show_motion", m_comp.showMotion ? L"1" : L"0");
+	ScIni::PutD(L"compound", L"gate_max", m_comp.gateMax, L"%g");
+	ScIni::PutD(L"compound", L"gate_sensitivity", m_comp.gateSens, L"%g");
+	ScIni::PutD(L"compound", L"gate_release_cycles", m_comp.gateReleaseCycles, L"%g");
+	ScIni::PutD(L"compound", L"pyr_smoothing", m_comp.pyrSpeckle, L"%g");
+	ScIni::PutD(L"compound", L"pyr_edges", m_comp.pyrEdge, L"%g");
+	ScIni::PutD(L"compound", L"pyr_reflectors", m_comp.pyrSelect, L"%g");
+	ScIni::PutD(L"compound", L"pyr_detail", m_comp.pyrDetail, L"%g");
+	ScIni::Put(L"compound", L"preset", m_comp_preset.c_str());
 }
 
 std::wstring CsampleDlg::ScCompParamStr()
@@ -14910,14 +15027,18 @@ std::wstring CsampleDlg::ScCompParamStr()
 		m_comp.gate ? L"ON" : L"off", m_comp.gateBlockMm, m_comp.gateCLo, m_comp.gateCHi, m_comp.gateReleaseCycles, m_comp.gateSnrDb, fe,
 		m_comp.showMotion ? L", show_motion 1" : L"",
 		AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget), m_comp.gateMax);
-	return b;
+	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, preset
+	wchar_t d[400];
+	swprintf_s(d, L"; motion comp %s (search %g mm, min corr %g, refine %s), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
+		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorr, m_comp.mcRefine ? L"on" : L"off", m_comp.gateSens, m_comp.SensShift(),
+		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, m_comp_preset.c_str(), ScCompPresetModified() ? L" (changed since)" : L"");
+	return std::wstring(b) + d;
 }
 
 void CsampleDlg::ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep)
 {
 	m_own.SetCompound(m_comp);
-	m_aci_page.SetCompound(m_comp.enabled, m_comp.geom);
-	m_aci_page.SetCompoundRule(m_comp.rule, m_comp.gateTarget);     // 22.12b
+	ScCompPageSync();                                               // 22.12d: Compound tab (the controls moved there from the ACI tab)
 	ScCompSaveIni();
 	{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
 	ScLog(L"[COMPOUND] [%s] %s%s%s", why, ScCompParamStr().c_str(), msg ? L"; message: " : L"", msg ? msg : L"");
@@ -14935,7 +15056,7 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 {
 	const bool recent = s.steerAgoS >= 0 && s.steerAgoS < 1.5;
 	if (!s.enabled)
-		return recent ? L"Compound subframes ignored (ACI compound off): 0 deg frames only" : L"Compound: off (ACI tab or ini [compound] enabled=0)";
+		return recent ? L"Compound subframes ignored (ACI compound off): 0 deg frames only" : L"Compound: off (Compound tab or ini [compound] enabled=0)";
 	if (!s.active)
 		return std::wstring(L"Compound: on, ") + AciCompGeomTitle(m_comp.geom) + L" - no steered subframes (scan type is not Compound, or no frames)";
 	if (!s.problem.empty()) return L"Compound: ERROR - " + s.problem;
@@ -14964,7 +15085,7 @@ void CsampleDlg::ScCompCycleRule(const wchar_t* why)
 	if (m_comp.rule == ACI_RULE_MEAN) m += L" (mean of the intensities, as before)";
 	else if (m_comp.rule == ACI_RULE_SDK_PYRAMID) m += L" (gray pyramid as the Usgfw2 SDK, own motion detector)";
 	else m += std::wstring(L" (pyramid of u, motion ") + AciCompTargetTitle(m_comp.gateTarget) + L")";
-	if (!m_comp.enabled) m += L" - compound is off (ACI tab)";
+	if (!m_comp.enabled) m += L" - compound is off (Compound tab)";
 	else if (!m_aci_on) m += L" - takes effect in the ACI chain (F2), which is off now";
 	ScCompApply(why, m.c_str());
 }
@@ -15041,8 +15162,187 @@ std::string CsampleDlg::ScCompJson()
 		applied && s.centerUsed ? "true" : "false");
 	j += b;
 	if (!s.ruleNote.empty()) j += ", \"rule_note\": " + ScJsonStr(s.ruleNote);
+	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation and the Compound tab settings; state of the last output
+	sprintf_s(b, ", \"motion_comp\": %s, \"mc_search_mm\": %g, \"mc_min_corr\": %g, \"mc_refine\": %s, \"gate_sensitivity\": %g, \"gate_c_shift\": %g, "
+		"\"pyr_smoothing\": %g, \"pyr_edges\": %g, \"pyr_reflectors\": %g, \"pyr_detail\": %g, \"preset\": \"%s\", \"preset_changed\": %s, "
+		"\"mc_active\": %s, \"mc_corr\": %.4f, \"mc_speed_mm_s\": %.3f, \"mc_dx_mm\": %.4f, \"mc_dz_mm\": %.4f, \"mc_mean_m\": %.4f, \"mc_ms\": %.2f, \"cycle_ms\": %.2f, \"hold_zero\": %s",
+		m_comp.motionComp ? "true" : "false", m_comp.mcSearchMm, m_comp.mcMinCorr, m_comp.mcRefine ? "true" : "false", m_comp.gateSens, m_comp.SensShift(),
+		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, ScUtf8(m_comp_preset).c_str(), ScCompPresetModified() ? "true" : "false",
+		applied && s.mcActive ? "true" : "false", s.mcCorr, s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcMean, s.mcMsAvg, s.cycleMs, s.holdZero ? "true" : "false");
+	j += b;
 	j += "}";
 	return j;
+}
+
+// =================================================================================================
+// 22.12d (C:\rx\tasks\running\TASK_artus_studio_compound_panel.md, section 3): tab "Compound" (ScCompPage.cpp).
+// Presets set only the settings they name (CScCompPage::PresetApply); User 1 / User 2 = all settings of the tab except the
+// Compound checkbox (ini [compound] preset_user1 / preset_user2, CScCompPage::PresetText). Every action: title message + beep
+// (ScCompApply / ScCompMsg); sliders: no message while moving, one message + beep when released.
+// =================================================================================================
+bool CsampleDlg::ScCompPresetModified()
+{
+	const int k = CScCompPage::PresetFromName(m_comp_preset.c_str());
+	if (k < 0) return false;
+	const std::wstring ut = k >= CScCompPage::PRESET_USER1 ? m_comp_user[k - CScCompPage::PRESET_USER1] : std::wstring();
+	return !CScCompPage::PresetMatches(k, ut, m_comp);
+}
+
+void CsampleDlg::ScCompPageSync()
+{
+	if (!m_comp_page.GetSafeHwnd()) return;
+	const int k = CScCompPage::PresetFromName(m_comp_preset.c_str());
+	m_comp_page.SetValues(m_comp, k >= 0 ? CScCompPage::PresetTitle(k) : L"-", ScCompPresetModified());
+}
+
+void CsampleDlg::ScCompMsg(const wchar_t* why, const std::wstring& msg, UINT beep)
+{
+	ScLog(L"[COMPOUND] [%s] message: %s", why, msg.c_str());
+	SetWindowText(ScStudioTitle(msg.c_str()));
+	m_sc_title_hold = GetTickCount64() + 5000;
+	MessageBeep(beep);
+}
+
+void CsampleDlg::ScCompPageMsg(WPARAM w, LPARAM l)
+{
+	auto where = [&]() -> std::wstring
+	{
+		if (!m_comp.enabled) return L" - compound is off (Compound checkbox)";
+		if (!m_aci_on) return L" - takes effect in the ACI chain (F2), which is off now";
+		return L"";
+	};
+	switch (w)
+	{
+	case 14:    // preset button (lParam CScCompPage::PRESET_*)
+	{
+		const int k = (int)l;
+		if (k < 0 || k >= CScCompPage::PRESET_COUNT) return;
+		const bool user = k >= CScCompPage::PRESET_USER1;
+		const std::wstring ut = user ? m_comp_user[k - CScCompPage::PRESET_USER1] : std::wstring();
+		AciCompParams p = m_comp; std::wstring e;
+		if (!CScCompPage::PresetApply(k, ut, p, &e))
+		{
+			std::wstring m = std::wstring(CScCompPage::PresetTitle(k)) + (e == L"empty"
+				? L" is empty: press Save next to it to store the current settings - nothing changed"
+				: L" not applied: ERROR in ini [compound] " + std::wstring(k == CScCompPage::PRESET_USER1 ? L"preset_user1" : L"preset_user2") + L": " + e + L" - nothing changed");
+			ScCompMsg(L"Preset", m, MB_ICONEXCLAMATION);
+			ScCompPageSync();
+			return;
+		}
+		m_comp = p;
+		m_comp_preset = CScCompPage::PresetName(k);
+		std::wstring m = std::wstring(L"Preset ") + CScCompPage::PresetTitle(k) + L": " + (user ? CScCompPage::TuningStr(m_comp) : CScCompPage::PresetDescr(k)) + where();
+		ScCompApply(L"Preset", m.c_str());
+		ScIni::FlushSoon();
+		return;
+	}
+	case 15:    // Save next to User 1 / User 2 (lParam 1 / 2)
+	{
+		if (l != 1 && l != 2) return;
+		const int u = (int)l - 1;
+		m_comp_user[u] = CScCompPage::PresetText(m_comp);
+		ScIni::Put(L"compound", u ? L"preset_user2" : L"preset_user1", m_comp_user[u].c_str());
+		m_comp_preset = CScCompPage::PresetName(CScCompPage::PRESET_USER1 + u);     // the current settings are now this preset
+		std::wstring m = std::wstring(L"saved: ") + CScCompPage::PresetTitle(CScCompPage::PRESET_USER1 + u) + L" = " + CScCompPage::TuningStr(m_comp)
+			+ L" (ini [compound] " + (u ? L"preset_user2" : L"preset_user1") + L")";
+		ScCompApply(L"Save", m.c_str());
+		ScIni::FlushSoon();
+		return;
+	}
+	case 16:    // Motion compensation checkbox
+	{
+		m_comp.motionComp = l != 0;
+		std::wstring m = m_comp.motionComp ? L"Motion compensation ON: subframes moved to the time of the newest one before the sum"
+		                                   : L"Motion compensation off: subframes summed where they are (as TASK_artus_studio_compound_rules)";
+		ScCompApply(L"Motion compensation checkbox", (m + where()).c_str());
+		ScIni::FlushSoon();
+		return;
+	}
+	case 17:    // slider: index | pos << 8 | flag << 24 (0 moving, 1 released, 2 double click = default)
+	{
+		const int i = (int)(l & 0xFF), pos = (int)((l >> 8) & 0xFFFF), flag = (int)((l >> 24) & 0xFF);
+		if (i < 0 || i >= CScCompPage::SL_COUNT) return;
+		CScCompPage::SliderApply(m_comp, i, pos);
+		if (flag == 0) { m_own.SetCompound(m_comp); return; }     // acts at once; message, ini and header.json when released
+		wchar_t b[300];
+		switch (i)
+		{
+		case CScCompPage::SL_MOTION: swprintf_s(b, L"Compound Motion = %d %% (gate_max %g)", pos, m_comp.gateMax); break;
+		case CScCompPage::SL_SENS: swprintf_s(b, L"Compound Sensitivity = %d (c_hi %.2f, c_lo %.2f)", pos, m_comp.gateCHi + m_comp.SensShift(), m_comp.gateCLo + m_comp.SensShift()); break;
+		case CScCompPage::SL_RELEASE: swprintf_s(b, L"Compound Release = %d cycles", pos); break;
+		case CScCompPage::SL_SMOOTH: swprintf_s(b, L"Compound Smoothing = %d (pyr_smoothing %g)", pos, m_comp.pyrSpeckle); break;
+		case CScCompPage::SL_EDGES: swprintf_s(b, L"Compound Edges = %d (pyr_edges %g)", pos, m_comp.pyrEdge); break;
+		case CScCompPage::SL_REFL: swprintf_s(b, L"Compound Reflectors = %d (pyr_reflectors %g)", pos, m_comp.pyrSelect); break;
+		default: swprintf_s(b, L"Compound Detail = %d (pyr_detail %g)", pos, m_comp.pyrDetail); break;
+		}
+		std::wstring m = b;
+		if (flag == 2) m += L" - default (double click)";
+		if (!CScCompPage::SliderUsed(m_comp, i)) m += std::wstring(L" - not used by the rule ") + AciCompRuleTitle(m_comp.rule) + (m_comp.gate ? L"" : L" / motion_gate=0");
+		m += where();
+		ScCompApply(L"slider", m.c_str());
+		ScIni::FlushSoon();
+		return;
+	}
+	case 18:    // Show motion checkbox
+	{
+		m_comp.showMotion = l != 0;
+		std::wstring m = m_comp.showMotion ? L"Show motion ON: light amber tint where the motion map m > 0.5 (display only)" : L"Show motion off";
+		if (m_comp.showMotion && !m_comp.gate) m += L" - motion gate is off (ini [compound] motion_gate=0): no tint";
+		else if (m_comp.showMotion && m_comp.rule == ACI_RULE_SDK_PYRAMID) m += L" - SDK pyramid uses its own motion detector: tint only where the common gate map is computed";
+		ScCompApply(L"Show motion checkbox", (m + where()).c_str());
+		ScIni::FlushSoon();
+		return;
+	}
+	case 19:    // Hold to compare (lParam 1 pressed, 0 released)
+	{
+		const bool on = l != 0;
+		if (on == m_comp_hold) return;
+		m_comp_hold = on;
+		m_own.SetCompoundHold(on);
+		std::wstring m = on ? L"Hold to compare: 0 deg subframe only (no compound) - release the button to return" : L"Hold released: compound output again";
+		if (on && IsFreeze()) m += L" - frozen: takes effect on live frames";
+		if (on) m += where();
+		ScCompMsg(L"Hold to compare", m);
+		return;
+	}
+	}
+}
+
+// 22.12d status of the Compound tab: angles, cycle, outputs per second, shift mm/s, mean m, compute time
+std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
+{
+	std::wstring t;
+	bool zero = false;
+	std::wstring a;
+	for (size_t i = 0; i < s.angles.size(); i++) { wchar_t b[24]; swprintf_s(b, s.angles[i] == 0 ? L"%s0" : L"%s%+g", i ? L", " : L"", s.angles[i]); a += b; if (s.angles[i] == 0) zero = true; }
+	const bool running = s.enabled && s.active && s.problem.empty() && !s.angles.empty() && zero;
+	if (!m_aci_on) t = L"ACI chain off (F2): the compound works only in the ACI chain\n";
+	if (!running) t += ScCompStatusLine(s);
+	else
+	{
+		wchar_t b[600];
+		swprintf_s(b, L"Angles: %s (%d per cycle), %s | cycle %.0f ms | %.1f outputs/s", a.c_str(), (int)s.angles.size(), AciCompGeomTitle(m_comp.geom), s.cycleMs, s.outPerS);
+		t += b;
+		// shift and motion compensation
+		if (!m_comp.motionComp) swprintf_s(b, L"\nShift: motion compensation off");
+		else if (s.mcCorr < 0) swprintf_s(b, L"\nShift: not measured yet (motion compensation on)");
+		else
+			swprintf_s(b, L"\nShift: %.1f mm/s (%+.2f / %+.2f mm per cycle), correlation %.2f - %s", s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcCorr,
+				s.mcActive ? L"compensated" : (s.mcCorr < m_comp.mcMinCorr ? L"below mc_min_corr: not compensated" : L"not compensated"));
+		t += b;
+		// mean m
+		if (s.mcActive) swprintf_s(b, L"\nMean m: %.2f (after the shift)", s.mcMean);
+		else if (m_comp.rule == ACI_RULE_SDK_PYRAMID) swprintf_s(b, L"\nMean m: SDK pyramid own detector, motion %.0f %%", 100.0 * s.sdkGateMean);
+		else if (m_comp.gate) swprintf_s(b, L"\nMean m: %.2f (motion gate; 5 s mean %.2f)", s.gateMeanLast, s.gateMean5s);
+		else swprintf_s(b, L"\nMean m: motion gate off (ini motion_gate=0)");
+		t += b;
+		swprintf_s(b, L"\nCompute: %.1f ms per output (max %.1f; rule %.1f, gate %.1f, motion comp %.1f ms)", s.msAvg, s.msMax, s.ruleMsAvg, s.gateMsAvg, s.mcMsAvg);
+		t += b;
+		if (!s.ruleNote.empty()) t += L"\n" + s.ruleNote;
+	}
+	if (m_comp_hold || s.holdZero) t += L"\nHOLD: 0 deg subframe only (Hold to compare)";
+	t += L"\nSettings: " + CScCompPage::TuningStr(m_comp);
+	return t;
 }
 
 std::string CsampleDlg::ScAciFaJson()

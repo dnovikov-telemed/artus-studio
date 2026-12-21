@@ -7,6 +7,7 @@
 // 15.12b: Detail DR slider instead of k (k = DR / Detail DR shown small); knee mode list; 6 — frame averaging list (lParam = ACI_FA_*);
 // 7 — "Cool tint" checkbox (lParam 0/1). 18.12: 10 — "Compound" checkbox (lParam 0/1), 11 — geometry list (lParam = ACI_COMP_*).
 // 22.12b: 12 - compound rule list (lParam = ACI_RULE_*), 13 - motion target list (lParam = ACI_GT_*).
+// 22.12d: the codes 10..13 (and 14..19) now come from the Compound tab (ScCompPage.h); the ACI tab has no compound controls.
 #pragma once
 
 #include "stdafx.h"
@@ -32,8 +33,6 @@ public:
 	void SetFaOrder(int order);                     // 15.12c, without notification (ACI_FA_BEFORE_LCC / AFTER_GRAY)
 	int GetFaOrder() const { return m_faOrder; }
 	void SetTint(bool on);                          // 15.12b, without notification
-	void SetCompound(bool on, int geom);            // 18.12, without notification
-	void SetCompoundRule(int rule, int target);     // 22.12b, without notification (ACI_RULE_*, ACI_GT_*)
 	bool GetTint() const { return m_tint; }
 	static const double kTgcStep;                    // шаг ползунка TGC, дБ
 protected:
@@ -50,10 +49,6 @@ protected:
 	afx_msg void OnFaMode();
 	afx_msg void OnFaOrder();
 	afx_msg void OnCheckTint();
-	afx_msg void OnCheckComp();
-	afx_msg void OnCompGeom();
-	afx_msg void OnCompRule();
-	afx_msg void OnCompTarget();
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
@@ -80,10 +75,7 @@ private:
 	CStatic m_lLcc, m_lDet, m_lDetV, m_lKnee, m_lKneeV, m_lWin, m_lWinV;
 	CComboBox m_cbKnee, m_cbFa, m_cbFaOrd;
 	CButton m_chkTint;
-	CButton m_chkComp; CComboBox m_cbCompGeom; CStatic m_lCompGeom;   // 18.12 compound
-	bool m_comp = true; int m_compGeom = ACI_COMP_CORRECTED;
-	CComboBox m_cbCompRule, m_cbCompTgt; CStatic m_lCompRule;           // 22.12b compound rule (Ctrl+F3) / motion target
-	int m_compRule = ACI_RULE_PYRAMID_DB, m_compTgt = ACI_GT_CENTER;
+	// 22.12d: the compound controls (18.12 / 22.12b) moved to the Compound tab (ScCompPage.h)
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;
 	bool m_tint = false;

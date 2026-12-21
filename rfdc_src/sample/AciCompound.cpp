@@ -8,6 +8,9 @@
 #include <cstring>
 #include <emmintrin.h>
 
+// 22.12d motion compensation constants (compound_mc.py): motion grid 0.16 mm, thresholds in motion, fade, surface ramp, hole, edge ramps
+static const double kMcH = 0.16, kMcCHi = 0.75, kMcCLo = 0.30, kFade0 = 18.0, kFade1 = 28.0, kTop0 = 0.8, kTop1 = 2.5, kEpsHole = 0.35, kRampMc = 3.0, kEdgeGrow = 0.5;
+
 // L = 20 lg(sqrt(p) + floor) for 4 values (SSE2, x64 baseline): log2 from the exponent + odd series in t = (m-1)/(m+1);
 // error vs double <= 0.00002 dB (tools\compound_test). 3.4x faster than std::log10 + std::sqrt.
 static inline __m128 Db20Sqrt4(__m128 p, __m128 fl)
@@ -74,7 +77,9 @@ bool AciCompParams::operator==(const AciCompParams& o) const
 	return enabled == o.enabled && geom == o.geom && offsets == o.offsets && offsetsFreqHz == o.offsetsFreqHz && a0 == o.a0 && a1 == o.a1 && cycleTimeoutS == o.cycleTimeoutS
 		&& gate == o.gate && gateBlockMm == o.gateBlockMm && gateCHi == o.gateCHi && gateCLo == o.gateCLo && gateReleaseCycles == o.gateReleaseCycles && gateSnrDb == o.gateSnrDb
 		&& gateFill == o.gateFill && gateFillMm == o.gateFillMm && gateEdgeMm == o.gateEdgeMm
-		&& rule == o.rule && gateTarget == o.gateTarget && gateMax == o.gateMax;     // 22.12b
+		&& rule == o.rule && gateTarget == o.gateTarget && gateMax == o.gateMax     // 22.12b
+		&& motionComp == o.motionComp && mcSearchMm == o.mcSearchMm && mcMinCorr == o.mcMinCorr && mcRefine == o.mcRefine   // 22.12d
+		&& gateSens == o.gateSens && pyrSpeckle == o.pyrSpeckle && pyrEdge == o.pyrEdge && pyrSelect == o.pyrSelect && pyrDetail == o.pyrDetail;
 }
 
 std::wstring AciCompParams::OffsetsText() const
@@ -165,11 +170,19 @@ void AciCompound::Configure(const AciCompParams& p, double freqHz, float levelFl
 {
 	m_p.showMotion = p.showMotion;
 	{	// 22.12b: rule / gate_target / gate_max act on the next output, no reset (the SDK motion detector starts anew on a rule change)
-		AciCompParams q = p; q.rule = m_p.rule; q.gateTarget = m_p.gateTarget; q.gateMax = m_p.gateMax;
+		// 22.12d: the same for the Compound tab settings (motion compensation, sensitivity, release, pyramid strengths, detail)
+		auto live = [](AciCompParams& d, const AciCompParams& s)
+		{
+			d.rule = s.rule; d.gateTarget = s.gateTarget; d.gateMax = s.gateMax;
+			d.motionComp = s.motionComp; d.mcSearchMm = s.mcSearchMm; d.mcMinCorr = s.mcMinCorr; d.mcRefine = s.mcRefine;
+			d.gateSens = s.gateSens; d.gateReleaseCycles = s.gateReleaseCycles;
+			d.pyrSpeckle = s.pyrSpeckle; d.pyrEdge = s.pyrEdge; d.pyrSelect = s.pyrSelect; d.pyrDetail = s.pyrDetail;
+		};
+		AciCompParams q = p; live(q, m_p);
 		if (q == m_p && freqHz == m_freqHz && levelFloor == m_floor && bias == m_bias)
 		{
 			if (p.rule != m_p.rule) m_sgG.clear();
-			m_p.rule = p.rule; m_p.gateTarget = p.gateTarget; m_p.gateMax = p.gateMax;
+			live(m_p, p);
 			return;
 		}
 	}
@@ -184,6 +197,7 @@ void AciCompound::Reset(const wchar_t* why)
 	m_slots.clear(); m_set.clear(); m_setKnown = false; m_geoSet = false;
 	m_gM.clear(); m_gC.clear(); m_ggOk = false; m_gateUse = false; m_gNoise = 0; m_gFillMed = 0;    // 21.12 motion gate
 	m_sgG.clear();      // 22.12b SDK motion detector
+	m_est.ok = false; m_estLast.ok = false;     // 22.12d motion compensation
 	m_resets++;
 	m_lastReset = why ? why : L"";
 }
@@ -284,7 +298,8 @@ void AciCompound::GateUpdate(const Slot& sl, const std::vector<float>& Lnew, con
 	const int nbz = g.nbz, nbx = g.nbx, nb = nbz * nbx;
 	if ((int)m_gM.size() != nb) m_gM.assign(nb, 0.0);
 	m_ggOk = true;
-	if (sl.Lg.size() != Lnew.size() || sl.P.size() != Lnew.size()) return;     // no previous subframe of this angle
+	const std::vector<float>& Lprev = m_gPrev ? *m_gPrev : sl.Lg;      // 22.12d: moved by the motion estimate (gate after the shift)
+	if (Lprev.size() != Lnew.size() || sl.P.size() != Lnew.size()) return;     // no previous subframe of this angle
 	// block sums of L_new, L_prev, their squares and product, P_new (double; threads by block rows)
 	m_gS.assign((size_t)6 * nb, 0.0);
 	double* SA = m_gS.data(); double* SB = SA + nb; double* SAA = SB + nb; double* SBB = SAA + nb; double* SAB = SBB + nb; double* SP = SAB + nb;
@@ -293,7 +308,7 @@ void AciCompound::GateUpdate(const Slot& sl, const std::vector<float>& Lnew, con
 		for (int k = k0; k < k1; k++)
 			for (int i = g.ez[k]; i < g.ez[k + 1]; i++)
 			{
-				const float* a = &Lnew[(size_t)i * B]; const float* b = &sl.Lg[(size_t)i * B]; const float* p = &sl.P[(size_t)i * B];
+				const float* a = &Lnew[(size_t)i * B]; const float* b = &Lprev[(size_t)i * B]; const float* p = &sl.P[(size_t)i * B];
 				for (int q = 0; q < nbx; q++)
 				{
 					double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, sp = 0;
@@ -313,7 +328,7 @@ void AciCompound::GateUpdate(const Slot& sl, const std::vector<float>& Lnew, con
 	m_gC.assign(nb, 1.0);
 	m_gNoise = 0; m_gFillMed = 0;
 	const bool noiseOn = NoiseOn();
-	const double chi = m_p.gateCHi, clo = m_p.gateCLo;
+	const double chi = m_gOv ? m_gChiOv : m_p.gateCHi + m_p.SensShift(), clo = m_gOv ? m_gCloOv : m_p.gateCLo + m_p.SensShift();     // 22.12d Sensitivity (0 at 50); after the shift
 	for (int k = 0; k < nbz; k++)
 	{
 		const double Nk = noiseOn ? NoiseAt(m_geo.z0 + g.cz[k] * dz) : 0.0;
@@ -753,12 +768,43 @@ int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, 
 		std::sort(m_set.begin(), m_set.end());
 		m_setKnown = true;
 	}
+	const bool existed = sl != nullptr;
 	if (!sl) { m_slots.push_back(Slot()); sl = &m_slots.back(); sl->key = key; }
+	// 22.12d: the motion grid images of the previous subframe of this angle become "prev" (compound_mc.py: prev = old slot)
+	if (m_p.motionComp && sl->mcOk) { sl->b1p.swap(sl->b1); sl->vmp.swap(sl->vm); sl->tp = sl->t; sl->mcPrev = true; }
+	else sl->mcPrev = false;
+	sl->mcOk = false;
 	sl->th = s.angleRad; sl->t = tUs;
 	BeamX(s, sl->bx);
 	ToP(s, sl->P);
+	m_msP = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	// 22.12d motion compensation (compound_mc.py run, hook_pre - before the gate update): motion grid images of every slot,
+	// same-angle estimate of the new subframe
+	m_mcUsed = false; m_msMc = 0;
+	const bool hasZero = std::find_if(m_slots.begin(), m_slots.end(), [](const Slot& x) { return x.key == 0; }) != m_slots.end();
+	if (m_p.motionComp && m_setKnown && hasZero && m_slots.size() >= m_set.size())
+	{
+		const auto tm = std::chrono::steady_clock::now();
+		std::vector<const Slot*> v0;
+		for (const Slot& x : m_slots) if (x.key == 0) v0.push_back(&x);
+		for (const Slot& x : m_slots) if (x.key != 0) v0.push_back(&x);
+		const Slot* z = v0[0];
+		const bool remap = !(m_mapOk && z->bx == m_mapBx && m_mapGeo == m_geo);
+		PrepMaps(v0);
+		McGridPrep(m_geo.S, m_geo.B, m_geo.dz, (z->bx[m_geo.B - 1] - z->bx[0]) / (m_geo.B - 1));
+		for (size_t k = 0; k < v0.size(); k++)
+		{
+			Slot& x = const_cast<Slot&>(*v0[k]);
+			if (remap) x.mcOk = false;
+			if (!x.mcOk) McPrepSlot(x, (int)k);
+		}
+		if (sl->mcPrev && tUs > sl->tp) McEstimate(*sl, tUs);
+		else if (existed) { m_est.ok = false; m_estLast.ok = false; }
+		m_msMc = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
+	}
+	else if (!m_p.motionComp) { m_est.ok = false; m_estLast.ok = false; }
+	const bool mcUse = m_p.motionComp && m_est.ok && m_est.corr >= m_p.mcMinCorr;
 	const auto tp = std::chrono::steady_clock::now();
-	m_msP = std::chrono::duration<double, std::milli>(tp - t0).count();
 	// 21.12 motion gate: L = 10 lg(P + 1) of the new subframe; with the previous one of this angle -> block map (compound_motion.py update)
 	m_msGate = 0;
 	if (m_p.gate)
@@ -784,7 +830,19 @@ int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, 
 		{
 			const Slot* ref = nullptr;
 			for (const Slot& x : m_slots) if (x.key == 0) { ref = &x; break; }
+			// 22.12d gate after the shift (compound_mc.py hook_pre): with a usable estimate of this angle the previous L is moved by it
+			// and the thresholds go from gate_c_hi / gate_c_lo at rest to 0.75 / 0.30 in motion (both + sensitivity)
+			if (mcUse && m_est.key == key)
+			{
+				const double act = (std::min)(1.0, (std::max)(0.0, (m_est.s - 0.1) / 0.3)), act0 = (std::min)(1.0, (std::max)(0.0, (m_est.s - 0.05) / 0.1));
+				const double sh = m_p.SensShift();
+				m_gOv = true;
+				m_gChiOv = (m_p.gateCHi + sh) * (1 - act) + (kMcCHi + sh) * act;
+				m_gCloOv = (m_p.gateCLo + sh) * (1 - act) + (kMcCLo + sh) * act;
+				if (act0 > 0 && sl->Lg.size() == (size_t)S * B && ref) { McShiftPrev(*sl, *ref, act0); m_gPrev = &m_mcLg; }
+			}
 			GateUpdate(*sl, m_Lnew, ref);
+			m_gPrev = nullptr; m_gOv = false;
 		}
 		sl->Lg.swap(m_Lnew);
 		m_msGate = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
@@ -798,6 +856,32 @@ int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, 
 	std::vector<const Slot*> v;
 	for (const Slot& x : m_slots) if (x.key == 0) v.push_back(&x);
 	for (const Slot& x : m_slots) if (x.key != 0) v.push_back(&x);
+	if (m_holdZero)
+	{	// 22.12d Hold to compare: the 0 deg subframe alone
+		const Slot* z = v[0];
+		L.resize((size_t)s.S * s.B);
+		if (n) n->assign((size_t)s.S * s.B, 1);
+		const __m128 vfl = _mm_set1_ps(m_floor);
+		const size_t N = L.size(); size_t k = 0;
+		for (; k + 4 <= N; k += 4) _mm_storeu_ps(&L[k], Db20Sqrt4(_mm_loadu_ps(&z->P[k]), vfl));
+		for (; k < N; k++) L[k] = (float)(20.0 * log10(sqrt((double)z->P[k]) + m_floor));
+		m_outputs++;
+		m_lastMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		return 1;
+	}
+	if (mcUse)
+	{
+		int jn = 0;
+		for (size_t k = 0; k < v.size(); k++) if (v[k] == sl) jn = (int)k;
+		const auto tm = std::chrono::steady_clock::now();
+		if (!CalcMc(v, jn, L, n, why)) return -1;
+		m_msMc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
+		m_outputs++;
+		const auto t2 = std::chrono::steady_clock::now();
+		m_msW = std::chrono::duration<double, std::milli>(t2 - t1).count();
+		m_lastMs = std::chrono::duration<double, std::milli>(t2 - t0).count();
+		return 1;
+	}
 	// 22.12b: rule = mean with gate_target = newest (or without an active gate) - the old path, bit for bit; else the rules
 	const bool rules = !(m_p.rule == ACI_RULE_MEAN && (m_p.gateTarget == ACI_GT_NEWEST || !m_gateUse));
 	if (rules) { if (!CalcRules(v, L, n, why)) return -1; }
@@ -1094,7 +1178,7 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 					mx.clear();
 					continue;
 				}
-				const double q = kEDGE * Lerp8(kQB, k + ss);
+				const double q = m_p.pyrEdge * Lerp8(kQB, k + ss);     // 22.12d: EDGE_STRENGTH from the Compound tab (default kEDGE = 1)
 				const bool sel = Lerp8(kST, k + ss) > 0;
 				if (sel) mx.assign(N, 0.0f); else mx.clear();
 				Lk.Set(h, w);
@@ -1149,9 +1233,9 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 	{
 		const int h = sz[k].first, w = sz[k].second;
 		const double r = k + ss;
-		const double gS = 1 + kSPECKLE * (Lerp8(kSG, r) - 1), gE = 1 + kEDGE * (Lerp8(kEG, r) - 1), T2 = Lerp8(kCT, r) * Lerp8(kCT, r), TS = Lerp8(kST, r);
+		const double gS = 1 + m_p.pyrSpeckle * (Lerp8(kSG, r) - 1), gE = 1 + m_p.pyrEdge * (Lerp8(kEG, r) - 1), T2 = Lerp8(kCT, r) * Lerp8(kCT, r), TS = Lerp8(kST, r);
 		m_pyrT.Set(h, w);
-		const float fgS = (float)gS, fgE = (float)gE, fT2 = (float)T2, fTS = (float)TS, fDP = (float)kDP, fDHI = (float)kDHI, fDinv = (float)(1.0 / (kDHI - kDLO)), fSEL = (float)kSEL;
+		const float fgS = (float)gS, fgE = (float)gE, fT2 = (float)T2, fTS = (float)TS, fDP = (float)kDP, fDHI = (float)kDHI, fDinv = (float)(1.0 / (kDHI - kDLO)), fSEL = (float)m_p.pyrSelect;
 		const bool useMx = TS > 0;
 		Rows(h, [&](int y0, int y1)
 		{
@@ -1637,10 +1721,12 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 			if (sdk)
 			{
 				const double og = offG ? offG[i] : 0.0;
-				for (int j = 0; j < B; j++) { const double g = (std::max)(0.0, (std::min)(255.0, (double)bs[j] + c[j])); Lr[j] = (float)((g - kPivot) * dr / 256.0 - og); }
+				const double det = m_p.pyrDetail;     // 22.12d Detail (1: as before, c * 1.0 exact)
+				for (int j = 0; j < B; j++) { const double g = (std::max)(0.0, (std::min)(255.0, (double)bs[j] + c[j] * det)); Lr[j] = (float)((g - kPivot) * dr / 256.0 - og); }
 				continue;
 			}
-			for (int j = 0; j < B; j++) Lr[j] = bs[j] + c[j] * (float)(kUDr / 256.0);
+			const float ku = (float)(kUDr / 256.0 * m_p.pyrDetail);
+			for (int j = 0; j < B; j++) Lr[j] = bs[j] + c[j] * ku;
 			if (blendNewest)
 			{	// P_out = (1 - m) P_rule + m P_newest
 				const float* mr = &m_mpix[(size_t)i * B]; const float* nw = &m_nwAll[(size_t)i * B];
@@ -1655,6 +1741,857 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 		}
 	});
 	tmark(5);
+	m_msRule = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count();
+	return true;
+}
+
+// =================================================================================================
+// 22.12d motion compensation (TASK_artus_studio_compound_panel.md) = C:\rx\aci_chain\compound_mc.py (the same operations, double)
+// =================================================================================================
+namespace
+{
+	const int kBlk = 19, kBsr = 6;
+	struct DI
+	{
+		int h = 0, w = 0; std::vector<double> d;
+		void Set(int hh, int ww, double v = 0.0) { h = hh; w = ww; d.assign((size_t)hh * ww, v); }
+		double* R(int y) { return d.data() + (size_t)y * w; }
+		const double* R(int y) const { return d.data() + (size_t)y * w; }
+		double at(int y, int x) const { return d[(size_t)y * w + x]; }
+	};
+	DI Wrap(const std::vector<double>& v, int h, int w) { DI a; a.h = h; a.w = w; a.d = v; return a; }
+	int BoxR(double s) { return (int)floor((sqrt(4.0 * s * s + 1.0) - 1.0) / 2.0 + 0.5); }
+	// sum over [i - r, i + r], zero outside, by prefix sums (= np.cumsum of the zero padded line: the same additions)
+	void BoxSum(const DI& a, int r, int axis, DI& o)
+	{
+		if (r <= 0) { o = a; return; }
+		DI t; t.Set(a.h, a.w);
+		if (axis == 1)
+		{
+			std::vector<double> c(a.w + 1);
+			for (int y = 0; y < a.h; y++)
+			{
+				const double* s = a.R(y); c[0] = 0.0;
+				for (int x = 0; x < a.w; x++) c[x + 1] = c[x] + s[x];
+				double* d = t.R(y);
+				for (int x = 0; x < a.w; x++) d[x] = c[(std::min)(a.w, x + r + 1)] - c[(std::max)(0, x - r)];
+			}
+		}
+		else
+		{
+			std::vector<double> c((size_t)(a.h + 1) * a.w, 0.0);
+			for (int y = 0; y < a.h; y++) { const double* s = a.R(y); const double* p = &c[(size_t)y * a.w]; double* q = &c[(size_t)(y + 1) * a.w]; for (int x = 0; x < a.w; x++) q[x] = p[x] + s[x]; }
+			for (int y = 0; y < a.h; y++)
+			{
+				const double* hi = &c[(size_t)(std::min)(a.h, y + r + 1) * a.w]; const double* lo = &c[(size_t)(std::max)(0, y - r) * a.w];
+				double* d = t.R(y);
+				for (int x = 0; x < a.w; x++) d[x] = hi[x] - lo[x];
+			}
+		}
+		o = std::move(t);
+	}
+	void G3(const DI& a, double s, DI& o)
+	{
+		const int r = BoxR(s);
+		DI t = a;
+		for (int ax = 0; ax < 2; ax++) for (int k = 0; k < 3; k++) { DI u; BoxSum(t, r, ax, u); t = std::move(u); }
+		o = std::move(t);
+	}
+	void NBlur(const DI& a, const std::vector<uint8_t>& v, double s, DI& o)
+	{
+		DI av, vv; av.Set(a.h, a.w); vv.Set(a.h, a.w);
+		for (size_t k = 0; k < a.d.size(); k++) { const double f = v[k] ? 1.0 : 0.0; av.d[k] = a.d[k] * f; vv.d[k] = f; }
+		DI num, den; G3(av, s, num); G3(vv, s, den);
+		o.Set(a.h, a.w);
+		for (size_t k = 0; k < a.d.size(); k++) o.d[k] = den.d[k] > 1e-9 ? num.d[k] / den.d[k] : 0.0;
+	}
+	void Band(const DI& a, const std::vector<uint8_t>& v, double s1, double s2, DI& o)
+	{
+		DI n1, n2; NBlur(a, v, s1, n1); NBlur(a, v, s2, n2);
+		o.Set(a.h, a.w);
+		for (size_t k = 0; k < a.d.size(); k++) o.d[k] = v[k] ? n1.d[k] - n2.d[k] : 0.0;
+	}
+	void BoxMean(const DI& a, int k, DI& o)
+	{
+		const int r = k / 2;
+		DI s1, s, o1, n, one; one.Set(a.h, a.w, 1.0);
+		BoxSum(a, r, 0, s1); BoxSum(s1, r, 1, s);
+		BoxSum(one, r, 0, o1); BoxSum(o1, r, 1, n);
+		o.Set(a.h, a.w);
+		for (size_t q = 0; q < a.d.size(); q++) o.d[q] = s.d[q] / n.d[q];
+	}
+	void CorrBlk(const DI& a, const DI& b, int k, DI& c)
+	{
+		DI aa = a, bb = b, ab = a;
+		for (size_t q = 0; q < a.d.size(); q++) { aa.d[q] = a.d[q] * a.d[q]; bb.d[q] = b.d[q] * b.d[q]; ab.d[q] = a.d[q] * b.d[q]; }
+		DI ma, mb, maa, mbb, mab; BoxMean(a, k, ma); BoxMean(b, k, mb); BoxMean(aa, k, maa); BoxMean(bb, k, mbb); BoxMean(ab, k, mab);
+		c.Set(a.h, a.w);
+		for (size_t q = 0; q < a.d.size(); q++)
+		{
+			const double va = maa.d[q] - ma.d[q] * ma.d[q], vb = mbb.d[q] - mb.d[q] * mb.d[q];
+			c.d[q] = (mab.d[q] - ma.d[q] * mb.d[q]) / sqrt((std::max)(va * vb, 1e-3));
+		}
+	}
+	void DownN(const DI& a, int n, DI& o)
+	{
+		const int h = a.h / n, w = a.w / n;
+		o.Set(h, w);
+		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+		{
+			double s = 0; for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) s += a.at(y * n + i, x * n + j);
+			o.R(y)[x] = s / (n * n);
+		}
+	}
+	double Parab(double l, double m, double r) { const double d = l - 2 * m + r; return d == 0 ? 0.0 : 0.5 * (l - r) / d; }
+	struct Tpl { int z0 = 0, x0 = 0, th = 0, tw = 0; std::vector<double> T; double tt = 0; };
+	Tpl MakeTpl(const DI& b, int z0, int x0, int th, int tw)
+	{	// numpy slice b[z0:z0+th, x0:x0+tw] (truncated at the image end)
+		Tpl t; t.z0 = z0; t.x0 = x0;
+		t.th = (std::max)(0, (std::min)(th, b.h - z0)); t.tw = (std::max)(0, (std::min)(tw, b.w - x0));
+		t.T.resize((size_t)t.th * t.tw);
+		for (int i = 0; i < t.th; i++) for (int j = 0; j < t.tw; j++) { const double v = b.at(z0 + i, x0 + j); t.T[(size_t)i * t.tw + j] = v; t.tt += v * v; }
+		return t;
+	}
+	// scores of compound_mc.py: mean over the templates of sum(T A_s) / sqrt(sum T^2 sum A_s^2), A zero outside; rows a of R in [a0, a1)
+	void ScoreRows(const std::vector<Tpl>& Ts, const DI& A, int Rz, int Rx, int cz, int cx, std::vector<double>& R, int a0, int a1)
+	{
+		const int W = 2 * Rx + 1;
+		for (int a = a0; a < a1; a++)
+			for (int b = 0; b < W; b++)
+			{
+				const int sz = cz + a - Rz, sx = cx + b - Rx;
+				double acc = 0.0;
+				for (const Tpl& t : Ts)
+				{
+					if (t.tt <= 1e-12) continue;
+					double num = 0, aa = 0;
+					for (int i = 0; i < t.th; i++)
+					{
+						const int y = t.z0 + sz + i;
+						if (y < 0 || y >= A.h) continue;
+						const double* ar = A.R(y); const double* tr = &t.T[(size_t)i * t.tw];
+						const int xa = t.x0 + sx;
+						const int j0 = (std::max)(0, -xa), j1 = (std::min)(t.tw, A.w - xa);
+						for (int j = j0; j < j1; j++) { const double v = ar[xa + j]; num += tr[j] * v; aa += v * v; }
+					}
+					const double den = sqrt(t.tt * aa);
+					acc += den > 1e-12 ? num / den : 0.0;
+				}
+				R[(size_t)a * W + b] = acc;
+			}
+	}
+	struct Pk { double sz = 0, sx = 0, v = 0; int iz = 0, ix = 0; bool inner = false; };
+	Pk Peak(const std::vector<double>& R, int Rz, int Rx)
+	{
+		const int H = 2 * Rz + 1, W = 2 * Rx + 1;
+		int bi = 0;
+		for (int k = 1; k < H * W; k++) if (R[k] > R[bi]) bi = k;
+		const int a = bi / W, b = bi % W;
+		Pk p; p.v = R[bi];
+		double dz_ = 0, dx_ = 0;
+		if (a > 0 && a < H - 1) dz_ = Parab(R[(a - 1) * W + b], p.v, R[(a + 1) * W + b]);
+		if (b > 0 && b < W - 1) dx_ = Parab(R[a * W + b - 1], p.v, R[a * W + b + 1]);
+		p.iz = a - Rz; p.ix = b - Rx; p.sz = p.iz + dz_; p.sx = p.ix + dx_;
+		p.inner = a > 0 && a < H - 1 && b > 0 && b < W - 1;
+		return p;
+	}
+	void BilDI(const DI& img, const DI& fi, const DI& fj, DI& o)
+	{	// bilinear sample, 0 outside [0, n-1] (compound_mc.py bil)
+		const int S = img.h, B = img.w;
+		o.Set(fi.h, fi.w);
+		for (size_t k = 0; k < fi.d.size(); k++)
+		{
+			const double a_ = fi.d[k], b_ = fj.d[k];
+			if (!(a_ >= 0 && a_ <= S - 1 && b_ >= 0 && b_ <= B - 1)) { o.d[k] = 0.0; continue; }
+			const int i0 = (std::min)((std::max)((int)floor(a_), 0), S - 2), j0 = (std::min)((std::max)((int)floor(b_), 0), B - 2);
+			const double a = (std::min)(1.0, (std::max)(0.0, a_ - i0)), b = (std::min)(1.0, (std::max)(0.0, b_ - j0));
+			o.d[k] = img.at(i0, j0) * (1 - a) * (1 - b) + img.at(i0 + 1, j0) * a * (1 - b) + img.at(i0, j0 + 1) * (1 - a) * b + img.at(i0 + 1, j0 + 1) * a * b;
+		}
+	}
+	double Med(std::vector<double> v)
+	{
+		if (v.empty()) return 0.0;
+		std::sort(v.begin(), v.end());
+		const size_t n = v.size();
+		return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+	}
+	bool Solve4(double A[4][4], double b[4], double x[4])
+	{
+		int p[4] = { 0, 1, 2, 3 };
+		for (int c = 0; c < 4; c++)
+		{
+			int m = c; for (int r = c + 1; r < 4; r++) if (fabs(A[r][c]) > fabs(A[m][c])) m = r;
+			if (fabs(A[m][c]) < 1e-300) return false;
+			if (m != c) { for (int k = 0; k < 4; k++) std::swap(A[m][k], A[c][k]); std::swap(b[m], b[c]); std::swap(p[m], p[c]); }
+			for (int r = c + 1; r < 4; r++) { const double f = A[r][c] / A[c][c]; for (int k = c; k < 4; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
+		}
+		for (int r = 3; r >= 0; r--) { double s = b[r]; for (int k = r + 1; k < 4; k++) s -= A[r][k] * x[k]; x[r] = s / A[r][r]; }
+		return true;
+	}
+	inline double ModelEval(const double* p, double zn, double xn) { return p[0] + p[1] * zn + p[2] * zn * zn + p[3] * xn; }
+}
+
+void AciCompound::McGridPrep(int S, int B, double dz, double step)
+{
+	step = fabs(step);
+	if (m_mgNz > 0 && S == m_mgS && B == m_mgB && dz == m_mgDz && step == m_mgStep) return;
+	m_mgS = S; m_mgB = B; m_mgDz = dz; m_mgStep = step;
+	const double h = kMcH;
+	m_mgNz = (std::max)(1, (int)floor(S * dz / h + 1e-6)); m_mgNx = (std::max)(1, (int)floor(B * step / h + 1e-6));
+	auto ov = [&](int n, double p, int nl, std::vector<int>& A, std::vector<int>& N, std::vector<int>& O, std::vector<double>& W, std::vector<double>& Sm)
+	{	// compound_rules.py LoGrid._ov
+		A.resize(nl); N.resize(nl); O.resize(nl); Sm.resize(nl); W.clear();
+		for (int k = 0; k < nl; k++)
+		{
+			const double a = k * h / p, b = (k + 1) * h / p;
+			const int i0 = (int)floor(a), i1 = (std::min)((int)ceil(b), n);
+			A[k] = i0; O[k] = (int)W.size(); N[k] = (std::max)(0, i1 - i0);
+			double s = 0;
+			for (int i = i0; i < i1; i++) { const double o = (std::min)(b, (double)i + 1) - (std::max)(a, (double)i); const double oo = o > 0 ? o : 0.0; W.push_back(oo); s += oo; }
+			Sm[k] = s;
+		}
+	};
+	ov(S, dz, m_mgNz, m_mzA, m_mzN, m_mzO, m_mzW, m_mzS);
+	ov(B, step, m_mgNx, m_mxA, m_mxN, m_mxO, m_mxW, m_mxS);
+	auto up = [&](int n, double p, int nl, std::vector<int>& I0, std::vector<double>& T)
+	{
+		I0.resize(n); T.resize(n);
+		for (int i = 0; i < n; i++)
+		{
+			const double f = (std::max)(0.0, (std::min)((double)(nl - 1), (i + 0.5) * p / h - 0.5));
+			const int i0 = (std::min)((int)floor(f), (std::max)(nl - 2, 0));
+			I0[i] = i0; T[i] = f - i0;
+		}
+	};
+	up(S, dz, m_mgNz, m_muI0, m_muTi);
+	up(B, step, m_mgNx, m_muJ0, m_muTj);
+	m_mgNoise.assign(m_mgNz, -1e9);
+	if (NoiseOn()) for (int k = 0; k < m_mgNz; k++) m_mgNoise[k] = NoiseAt((k + 0.5) * h - dz / 2);
+	for (Slot& s : m_slots) { s.mcOk = false; s.mcPrev = false; }
+	m_est.ok = false; m_estLast.ok = false;
+}
+
+// warp of a subframe onto the 0 deg grid (row maps of PrepMaps, mapIdx = its index in the list given to PrepMaps), motion grid images
+void AciCompound::McPrepSlot(Slot& s, int k)
+{
+	const int S = m_geo.S, B = m_geo.B, nz = m_mgNz, nx = m_mgNx;
+	const bool zero = s.key == 0;
+	if (!zero)
+	{
+		m_mcW.resize((size_t)S * B); m_mcV.resize((size_t)S * B);
+		const double* u = m_u.data();
+		Par(S, [&](int r0, int r1)
+		{
+			for (int i = r0; i < r1; i++)
+			{
+				const RowMap& m = m_maps[k][i];
+				float* w = &m_mcW[(size_t)i * B]; uint8_t* v = &m_mcV[(size_t)i * B];
+				if (!m.ok) { memset(w, 0, (size_t)B * sizeof(float)); memset(v, 0, B); continue; }
+				const float* Pa = &s.P[(size_t)m.i0 * B]; const float* Pb = Pa + B;
+				const double fi = m.fi;
+				for (int j = 0; j < B; j++)
+				{
+					const double cj = u[j] + m.shift;
+					if (!(cj >= 0 && cj <= B - 1)) { w[j] = 0.0f; v[j] = 0; continue; }
+					int j0 = (int)floor(cj); j0 = (std::max)(0, (std::min)(j0, B - 2));
+					const double fj = (std::max)(0.0, (std::min)(1.0, cj - j0));
+					const double val = Pa[j0] * (1 - fi) * (1 - fj) + Pb[j0] * fi * (1 - fj) + Pa[j0 + 1] * (1 - fi) * fj + Pb[j0 + 1] * fi * fj;
+					w[j] = (float)((double)(float)val * m.levd); v[j] = 1;
+				}
+			}
+		});
+	}
+	const float* W = zero ? s.P.data() : m_mcW.data();
+	const uint8_t* V = zero ? nullptr : m_mcV.data();
+	// area sums on the motion grid: s = sum w W v, n = sum w v (compound_rules.py LoGrid.down_valid / down)
+	DI Lm; Lm.Set(nz, nx);
+	std::vector<uint8_t> vm((size_t)nz * nx, 0);
+	Par(nz, [&](int k0, int k1)
+	{
+		std::vector<double> rs(B), rn(B);
+		for (int kk = k0; kk < k1; kk++)
+		{
+			std::fill(rs.begin(), rs.end(), 0.0); std::fill(rn.begin(), rn.end(), 0.0);
+			for (int t = 0; t < m_mzN[kk]; t++)
+			{
+				const double wz = m_mzW[m_mzO[kk] + t];
+				if (wz <= 0) continue;
+				const int i = m_mzA[kk] + t;
+				const float* a = W + (size_t)i * B; const uint8_t* v = V ? V + (size_t)i * B : nullptr;
+				for (int j = 0; j < B; j++) { const double f = v ? (double)v[j] : 1.0; rs[j] += wz * a[j] * f; rn[j] += wz * f; }
+			}
+			for (int q = 0; q < nx; q++)
+			{
+				double ss = 0, nn = 0;
+				for (int t = 0; t < m_mxN[q]; t++) { const double wx = m_mxW[m_mxO[q] + t]; const int j = m_mxA[q] + t; ss += wx * rs[j]; nn += wx * rn[j]; }
+				const float pm = (float)(ss / (std::max)(nn, 1e-12));
+				Lm.R(kk)[q] = 10.0 * log10((double)pm + 1.0);
+				vm[(size_t)kk * nx + q] = nn / (m_mzS[kk] * m_mxS[q]) > 0.999;
+			}
+		}
+	});
+	DI b1, b2; Band(Lm, vm, 1.0, 8.0, b1); Band(Lm, vm, 2.0, 14.0, b2);
+	s.b1.swap(b1.d); s.b2.swap(b2.d); s.Lm.swap(Lm.d); s.vm.swap(vm);
+	s.mcOk = true;
+}
+
+// same-angle estimate (compound_mc.py global_shift, local_field, fit_model) of the new subframe s against its previous one -> m_est
+void AciCompound::McEstimate(const Slot& s, long long t)
+{
+	const int nz = m_mgNz, nx = m_mgNx;
+	const double h = kMcH;
+	const DI bn = Wrap(s.b1, nz, nx), bp = Wrap(s.b1p, nz, nx);
+	// global
+	const int th = (int)(8 / h), tw = (int)(12 / h);
+	const int zs[3] = { (int)(2 / h), (int)(8 / h), (int)(14 / h) };
+	int xs[5]; for (int k = 0; k < 5; k++) xs[k] = (int)(k * (nx - tw) / 4.0);
+	const int Rx = (int)floor(m_p.mcSearchMm / h + 0.5), Rz = (int)floor(m_p.mcSearchMm / 4 / h + 0.5);
+	const int q = 4;
+	DI bn4, bp4; DownN(bn, q, bn4); DownN(bp, q, bp4);
+	std::vector<Tpl> Tc, Tf;
+	for (int z0 : zs) for (int x0 : xs) { Tc.push_back(MakeTpl(bn4, z0 / q, x0 / q, th / q, tw / q)); Tf.push_back(MakeTpl(bn, z0, x0, th, tw)); }
+	const int Rzc = (Rz + q - 1) / q, Rxc = (Rx + q - 1) / q;
+	std::vector<double> Rc((size_t)(2 * Rzc + 1) * (2 * Rxc + 1));
+	Par(2 * Rzc + 1, [&](int a0, int a1) { ScoreRows(Tc, bp4, Rzc, Rxc, 0, 0, Rc, a0, a1); });
+	for (double& x : Rc) x /= (double)(std::max)((size_t)1, Tc.size());
+	const Pk pc = Peak(Rc, Rzc, Rxc);
+	const int cz = (std::max)(-Rz, (std::min)(Rz, pc.iz * q)), cx = (std::max)(-Rx, (std::min)(Rx, pc.ix * q));
+	std::vector<double> Rf(81);
+	Par(9, [&](int a0, int a1) { ScoreRows(Tf, bp, 4, 4, cz, cx, Rf, a0, a1); });
+	for (double& x : Rf) x /= (double)(std::max)((size_t)1, Tf.size());
+	const Pk pf = Peak(Rf, 4, 4);
+	McEst e;
+	e.gdx = -(pf.sx + cx) * h; e.gdz = -(pf.sz + cz) * h; e.corr = pf.v;
+	// local blocks
+	const int r = kBlk / 2;
+	std::vector<int> csz, csx;
+	for (int k = r; k < nz - r; k += kBlk) csz.push_back(k);
+	for (int k = r; k < nx - r; k += kBlk) csx.push_back(k);
+	const int nb = (int)(csz.size() * csx.size());
+	std::vector<double> bz(nb), bxx(nb), bdx(nb, 0.0), bdz(nb, 0.0), bw(nb, 0.0);
+	const std::vector<uint8_t>& vmn = s.vm; const std::vector<uint8_t>& vmp = s.vmp;
+	Par(nb, [&](int o0, int o1)
+	{
+		std::vector<double> R((size_t)(2 * kBsr + 1) * (2 * kBsr + 1));
+		for (int o = o0; o < o1; o++)
+		{
+			const int kz = csz[o / csx.size()], kx = csx[o % csx.size()];
+			bz[o] = (kz + 0.5) * h; bxx[o] = (kx + 0.5) * h;
+			bool ins = true;
+			for (int i = kz - r; i <= kz + r && ins; i++) for (int j = kx - r; j <= kx + r; j++) if (!vmn[(size_t)i * nx + j]) { ins = false; break; }
+			const int az = kz + cz - r - kBsr, ax = kx + cx - r - kBsr, L_ = kBlk + 2 * kBsr;
+			for (int i = az; i < az + L_ && ins; i++) for (int j = ax; j < ax + L_; j++)
+				if (i < 0 || i >= nz || j < 0 || j >= nx || !vmp[(size_t)i * nx + j]) { ins = false; break; }
+			const bool snr = s.Lm[(size_t)kz * nx + kx] - m_mgNoise[kz] > 10.0;
+			if (!ins || !snr) continue;
+			Tpl T = MakeTpl(bn, kz - r, kx - r, kBlk, kBlk);
+			if (T.tt <= 1e-12) continue;
+			T.z0 = 0; T.x0 = 0;     // positions relative to the search window
+			std::vector<Tpl> one(1, T);
+			// window origin: shifts a - kBsr around (cz, cx); ScoreRows works on absolute positions of bp
+			one[0].z0 = kz - r; one[0].x0 = kx - r;
+			ScoreRows(one, bp, kBsr, kBsr, cz, cx, R, 0, 2 * kBsr + 1);
+			const Pk p = Peak(R, kBsr, kBsr);
+			if (!p.inner) continue;
+			bw[o] = std::pow((std::min)(1.0, (std::max)(0.0, p.v)), 2.0);
+			bdx[o] = -(p.sx + cx) * h; bdz[o] = -(p.sz + cz) * h;
+		}
+	});
+	// robust fit (compound_mc.py fit_model)
+	const double Zn = nz * h, Xn = nx * h;
+	double wsum = 0; for (double w : bw) wsum += w;
+	double px[4] = { e.gdx, 0, 0, 0 }, pz[4] = { e.gdz, 0, 0, 0 };
+	if (nb > 0 && wsum > 0)
+	{
+		const double rg[4] = { 1e-3 * nb, .02 * nb, .05 * nb, .02 * nb };
+		for (int ci = 0; ci < 2; ci++)
+		{
+			const std::vector<double>& y = ci == 0 ? bdx : bdz;
+			const double g0 = ci == 0 ? e.gdx : e.gdz;
+			double pc4[4] = { g0, 0, 0, 0 };
+			for (int it = 0; it < 6; it++)
+			{
+				const double lim = it < 2 ? 0.96 : 0.32;
+				double A[4][4] = { { 0 } }, b[4] = { 0, 0, 0, 0 };
+				for (int o = 0; o < nb; o++)
+				{
+					const double zn = bz[o] / Zn * 2 - 1, xn = bxx[o] / Xn * 2 - 1;
+					const double bb[4] = { 1.0, zn, zn * zn, xn };
+					const double res = y[o] - ModelEval(pc4, zn, xn);
+					const double tq = 1 + (res / lim) * (res / lim);
+					const double rw = bw[o] / (tq * tq);
+					for (int a = 0; a < 4; a++) { for (int c = 0; c < 4; c++) A[a][c] += bb[a] * rw * bb[c]; b[a] += bb[a] * rw * (y[o] - g0); }
+				}
+				for (int a = 0; a < 4; a++) A[a][a] += rg[a];
+				double x[4];
+				if (!Solve4(A, b, x)) break;
+				pc4[0] = x[0] + g0; pc4[1] = x[1]; pc4[2] = x[2]; pc4[3] = x[3];
+			}
+			for (int a = 0; a < 4; a++) (ci == 0 ? px : pz)[a] = pc4[a];
+		}
+	}
+	e.dt = (t - s.tp) / 1e6;
+	if (nb > 0)
+	{
+		std::vector<double> sp(nb);
+		for (int o = 0; o < nb; o++) { const double zn = bz[o] / Zn * 2 - 1, xn = bxx[o] / Xn * 2 - 1; sp[o] = hypot(ModelEval(px, zn, xn), ModelEval(pz, zn, xn)); }
+		e.s = Med(sp);
+	}
+	else e.s = hypot(e.gdx, e.gdz);
+	for (int a = 0; a < 4; a++) { e.px[a] = px[a]; e.pz[a] = pz[a]; }
+	e.nblk = 0; for (double w : bw) e.nblk += w > 0;
+	e.key = s.key;
+	e.ok = true;
+	// acceleration from the previous usable estimate (compound_mc.py hook_pre): V at the cycle centres, 12..200 ms apart
+	e.tc = t / 1e6 - e.dt / 2;
+	const bool usable = e.corr >= m_p.mcMinCorr;
+	if (usable && m_estLast.ok && e.tc - m_estLast.tc >= 0.012 && e.tc - m_estLast.tc <= 0.2)
+	{
+		const double dtc = e.tc - m_estLast.tc;
+		for (int a = 0; a < 4; a++)
+		{
+			e.ax[a] = (px[a] / e.dt - m_estLast.px[a] / m_estLast.dt) / dtc;
+			e.az[a] = (pz[a] / e.dt - m_estLast.pz[a] / m_estLast.dt) / dtc;
+		}
+	}
+	m_estLast = e; m_estLast.ok = usable;
+	m_est = e;
+	m_mcCorr = e.corr; m_mcDx = px[0]; m_mcDz = pz[0]; m_mcDt = e.dt;
+	m_mcSpeed = e.dt > 0 ? hypot(px[0], pz[0]) / e.dt : 0.0;
+	m_cycleMs = e.dt * 1000.0;
+	for (int a = 0; a < 4; a++) { m_mcPar[a] = px[a]; m_mcPar[4 + a] = pz[a]; }
+}
+
+// previous L (10 lg(P + 1), native grid of its angle) moved by the estimate (compound_mc.py shift_prev, motion gate after the shift):
+// native (i, j) -> (z, x) on the 0 deg frame, D = model(zn, xn) act0 ramp(z), source (z - Dz, x - Dx) -> native, bilinear (clamped)
+void AciCompound::McShiftPrev(const Slot& s, const Slot& ref, double act0)
+{
+	const int S = m_geo.S, B = m_geo.B;
+	const double dz = m_geo.dz, th = s.th;
+	const double Zn = m_mgNz * kMcH, Xn = m_mgNx * kMcH;
+	const bool corr = m_p.geom == ACI_COMP_CORRECTED;
+	double d = 0;
+	if (corr && s.key != 0)
+	{
+		const bool freqOk = m_freqHz > 0 && fabs(m_freqHz - m_p.offsetsFreqHz) < 1000.0;
+		bool found = false; const double dOff = OffsetFor(s.key / 10.0, found);
+		if (freqOk && found) d = dOff;
+	}
+	const double step = (s.bx[B - 1] - s.bx[0]) / (B - 1), x00 = ref.bx[0];
+	const double ct = cos(th), tt = tan(th), st = sin(th);
+	const McEst& e = m_est;
+	m_mcLg.resize((size_t)S * B);
+	const float* Lp = s.Lg.data();
+	Par(S, [&](int r0, int r1)
+	{
+		for (int i = r0; i < r1; i++)
+		{
+			const double r = i * dz;
+			const double z = corr ? r * ct : r;
+			const double zn = z / Zn * 2 - 1;
+			const double ramp = (std::min)(1.0, (std::max)(0.0, (z - kTop0) / (kTop1 - kTop0)));
+			float* o = &m_mcLg[(size_t)i * B];
+			for (int j = 0; j < B; j++)
+			{
+				const double x = corr ? s.bx[j] + z * tt - d : s.bx[j] + z * st;
+				const double xn = (x - x00) / Xn * 2 - 1;
+				const double Dx = ModelEval(e.px, zn, xn) * act0 * ramp, Dz = ModelEval(e.pz, zn, xn) * act0 * ramp;
+				const double zs = z - Dz, xs = x - Dx;
+				double rs, xb;
+				if (corr) { rs = zs / ct; xb = xs - zs * tt + d; }
+				else { rs = zs; xb = xs - zs * st; }
+				const double ci = (std::min)((double)(S - 1), (std::max)(0.0, rs / dz)), cj = (std::min)((double)(B - 1), (std::max)(0.0, (xb - s.bx[0]) / step));
+				const int i0 = (std::min)((std::max)((int)floor(ci), 0), S - 2), j0 = (std::min)((std::max)((int)floor(cj), 0), B - 2);
+				const double a = (std::min)(1.0, (std::max)(0.0, ci - i0)), b = (std::min)(1.0, (std::max)(0.0, cj - j0));
+				const float* pa = Lp + (size_t)i0 * B + j0; const float* pb = pa + B;
+				o[j] = (float)(pa[0] * (1 - a) * (1 - b) + pb[0] * a * (1 - b) + pa[1] * (1 - a) * b + pb[1] * a * b);
+			}
+		}
+	});
+}
+
+namespace
+{
+	// compound_mc.py ref_match: displacement (mm) of N relative to A, rows 2..20 mm of N, +-4 mm lateral, +-1 mm axial
+	void RefMatch(const DI& A, const DI& N, double& rx, double& rz, double& rc)
+	{
+		const double h = kMcH;
+		const int nz = N.h, nx = N.w;
+		const int X = (int)(4 / h), Z = (int)(1 / h);
+		const int z0 = (std::max)((int)(2 / h), Z), z1 = (std::min)((int)(20 / h), nz - Z);
+		const int q = 2;
+		DI A2, N2; DownN(A, q, A2); DownN(N, q, N2);
+		std::vector<Tpl> Tc(1, MakeTpl(N2, z0 / q, X / q, z1 / q - z0 / q, (nx - X) / q - X / q));
+		const int Rzc = Z / q, Rxc = X / q;
+		std::vector<double> Rc((size_t)(2 * Rzc + 1) * (2 * Rxc + 1));
+		ScoreRows(Tc, A2, Rzc, Rxc, 0, 0, Rc, 0, 2 * Rzc + 1);
+		const Pk pc = Peak(Rc, Rzc, Rxc);
+		const int cz = (std::max)(-Z, (std::min)(Z, pc.iz * q)), cx = (std::max)(-X, (std::min)(X, pc.ix * q));
+		std::vector<Tpl> Tf(1, MakeTpl(N, z0, X, z1 - z0, nx - 2 * X));
+		std::vector<double> Rf(25);
+		ScoreRows(Tf, A, 2, 2, cz, cx, Rf, 0, 5);
+		const Pk pf = Peak(Rf, 2, 2);
+		rx = -(pf.sx + cx) * h; rz = -(pf.sz + cz) * h; rc = pf.v;
+	}
+}
+
+// output of the motion compensated compound (compound_mc.py mc_output); sl[0] - 0 deg, jn - index of the newest subframe in sl
+bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector<float>& L, std::vector<uint8_t>* nOut, std::wstring* why)
+{
+	const auto tA = std::chrono::steady_clock::now();
+	for (double& x : m_rt) x = 0;
+	const int S = m_geo.S, B = m_geo.B;
+	const Slot* ref = sl[0];
+	PrepMaps(sl);
+	LoPrep(S, B, m_geo.dz, (ref->bx[B - 1] - ref->bx[0]) / (B - 1));
+	L.resize((size_t)S * B);
+	if (nOut) nOut->assign((size_t)S * B, (uint8_t)sl.size());
+	const int rule = m_p.rule;
+	const bool pyr = rule != ACI_RULE_MEAN, sdk = rule == ACI_RULE_SDK_PYRAMID;
+	const bool center = m_gateUse && m_gg.S == S && m_gg.B == B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx
+		&& m_p.gateTarget == ACI_GT_CENTER && rule != ACI_RULE_SDK_PYRAMID;
+	m_ruleUsed = rule; m_centerUsed = center; m_ruleNote.clear();
+	if (m_mOut) m_mOut->assign((size_t)S * B, 0.0f);
+	const bool offOk = (int)m_offX.size() == S && (int)m_offG.size() == S;
+	if (!offOk && pyr) m_ruleNote = L"no P_cal / T profiles for the rule: row offsets 0";
+	const double* offX = offOk ? m_offX.data() : nullptr; const double* offG = offOk ? m_offG.data() : nullptr;
+	const float fl = m_floor;
+	const int ns = (int)sl.size(), nsH = ns + 1;     // + hole fill (the last 0 deg subframe, not moved)
+	const double dz = m_geo.dz, h = kMcH, dr = m_dr;
+	const int nzm = m_mgNz, nxm = m_mgNx;
+	const McEst& e = m_est;
+	const double act = (std::min)(1.0, (std::max)(0.0, (e.s - 0.1) / 0.3)), act0 = (std::min)(1.0, (std::max)(0.0, (e.s - 0.05) / 0.1));
+	double Vx[4], Vz[4]; for (int a = 0; a < 4; a++) { Vx[a] = e.px[a] / e.dt; Vz[a] = e.pz[a] / e.dt; }
+	const double step0 = (ref->bx[B - 1] - ref->bx[0]) / (B - 1);
+	const double Zn = nzm * h, Xn = nxm * h;
+	const long long tNow = sl[jn]->t;
+	const double sh = m_p.SensShift(), chi = kMcCHi + sh, clo = kMcCLo + sh, gmax = m_p.gateMax;
+	const bool corr = m_p.geom == ACI_COMP_CORRECTED;
+	const bool freqOk = m_freqHz > 0 && fabs(m_freqHz - m_p.offsetsFreqHz) < 1000.0;
+	const DI bN = Wrap(sl[jn]->b2, nzm, nxm);
+	// per subframe: time factor, refinement, misregistration map on the motion grid
+	std::vector<double> fk(ns), rxk(ns, 0.0), rzk(ns, 0.0), dk(ns, 0.0), sk(ns, 0.0), lk(ns, 0.0); std::vector<char> calk(ns, 0);
+	std::vector<DI> mzk(ns);
+	std::vector<double> Kx((size_t)ns * 4, 0.0), Kz((size_t)ns * 4, 0.0);     // model coefficients of the displacement of each subframe, mm
+	double mmSum = 0; int mmN = 0;
+	DI fi, fj; fi.Set(nzm, nxm); fj.Set(nzm, nxm);
+	std::vector<double> zcm(nzm), xcm(nxm), rampm(nzm);
+	for (int k = 0; k < nzm; k++) { zcm[k] = (k + 0.5) * h - dz / 2; rampm[k] = (std::min)(1.0, (std::max)(0.0, (zcm[k] - kTop0) / (kTop1 - kTop0))); }
+	for (int q = 0; q < nxm; q++) xcm[q] = (q + 0.5) * h - fabs(step0) / 2;
+	for (int k = 0; k < ns; k++)
+	{
+		const Slot* s = sl[k];
+		fk[k] = (tNow - s->t) / 1e6 * act0;
+		{	// displacement from the subframe time to now: age V + a (age (t - tc) - age^2 / 2), times act0 (compound_mc.py mc_output)
+			const double age = (tNow - s->t) / 1e6, qa = (age * (tNow / 1e6 - e.tc) - age * age / 2) * act0;
+			for (int a = 0; a < 4; a++) { Kx[(size_t)k * 4 + a] = Vx[a] * age * act0 + e.ax[a] * qa; Kz[(size_t)k * 4 + a] = Vz[a] * age * act0 + e.az[a] * qa; }
+		}
+		if (s->key != 0)
+		{
+			bool found = false; const double dOff = OffsetFor(s->key / 10.0, found);
+			calk[k] = corr && freqOk && found; dk[k] = calk[k] ? dOff : 0.0;
+			sk[k] = (s->bx[B - 1] - s->bx[0]) / (B - 1);
+		}
+		const DI b2 = Wrap(s->b2, nzm, nxm);
+		auto shiftGrid = [&](double rx, double rz, bool ramp)
+		{
+			for (int a = 0; a < nzm; a++)
+			{
+				const double zn = zcm[a] / Zn * 2 - 1, rm = ramp ? rampm[a] : 1.0;
+				for (int b = 0; b < nxm; b++)
+				{
+					const double xn = xcm[b] / Xn * 2 - 1;
+					const double Dx = (ModelEval(&Kx[(size_t)k * 4], zn, xn) + rx) * rm, Dz = (ModelEval(&Kz[(size_t)k * 4], zn, xn) + rz) * rm;
+					fi.R(a)[b] = a - Dz / h; fj.R(a)[b] = b - Dx / h;
+				}
+			}
+		};
+		if (k != jn && m_p.mcRefine && act > 0)
+		{
+			shiftGrid(0.0, 0.0, false);
+			DI A; BilDI(b2, fi, fj, A);
+			double rx, rz, rc; RefMatch(A, bN, rx, rz, rc);
+			if (rc >= 0.5) { rxk[k] = rx * act; rzk[k] = rz * act; }
+		}
+		if (k != jn && act > 0)
+		{
+			shiftGrid(rxk[k], rzk[k], true);
+			DI A, c2; BilDI(b2, fi, fj, A);
+			CorrBlk(A, bN, (int)(4.0 / h) | 1, c2);
+			DI mzr; mzr.Set(nzm, nxm);
+			for (size_t q = 0; q < c2.d.size(); q++) mzr.d[q] = (std::min)(1.0, (std::max)(0.0, (chi - c2.d[q]) / (chi - clo)));
+			std::vector<uint8_t> ones((size_t)nzm * nxm, 1);
+			NBlur(mzr, ones, 2.0 / h, mzk[k]);
+			double s_ = 0; for (double v : mzk[k].d) s_ += v;
+			mmSum += s_ / mzk[k].d.size() * act; mmN++;
+		}
+	}
+	m_mcMean = mmN ? mmSum / mmN : 0.0;
+	m_rt[0] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count();
+	// level correction factor: 10^((a0 + a1 (z0 + z)) / 10)
+	const double kl = log(10.0) / 10.0;
+	// lo sums per subframe (+ hole): u / gray on the coverage, coverage, weight
+	const int lnz = m_loNz, lnx = m_loNx, T = m_lxNT;
+	if (pyr)
+	{
+		m_mcLoU.resize(nsH); m_mcLoV.resize(nsH); m_mcLoW.resize(nsH);
+		for (int k = 0; k < nsH; k++) { m_mcLoU[k].Set(lnz, lnx); m_mcLoV[k].Set(lnz, lnx); m_mcLoW[k].Set(lnz, lnx); }
+		m_base.resize((size_t)S * B);
+	}
+	const int* tj = m_lxT.data(); const float* tw = m_lxTw.data();
+	const double xw0 = (B - 1) * step0;
+	auto L20 = [&](const float* p, float* o, int nn)
+	{
+		const __m128 vfl = _mm_set1_ps(fl);
+		int j = 0;
+		for (; j + 4 <= nn; j += 4) _mm_storeu_ps(o + j, Db20Sqrt4(_mm_max_ps(_mm_loadu_ps(p + j), _mm_setzero_ps()), vfl));
+		if (j < nn)
+		{
+			float t4[4] = { 0, 0, 0, 0 }, o4[4];
+			for (int q = 0; j + q < nn; q++) t4[q] = (std::max)(0.0f, p[j + q]);
+			_mm_storeu_ps(o4, Db20Sqrt4(_mm_loadu_ps(t4), vfl));
+			for (int q = 0; j + q < nn; q++) o[j + q] = o4[q];
+		}
+	};
+	auto job = [&](int r0, int r1, int o0, int o1, int c0, int c1)
+	{
+		std::vector<std::vector<float>> Ph(nsH, std::vector<float>(B)), C(nsH, std::vector<float>(B)), Wk(nsH, std::vector<float>(B));
+		std::vector<std::vector<uint8_t>> vh(nsH, std::vector<uint8_t>(B));
+		std::vector<float> mzr(B), lv(B), ur(B), acc(B), sw(B), mrow(B, 0.0f), rowM(m_gg.nbx > 0 ? m_gg.nbx : 1);
+		const int nc = (std::max)(0, c1 - c0);
+		std::vector<std::vector<float>> cU(nsH, std::vector<float>((size_t)nc * B, 0.0f)), cV(cU), cW(cU);
+		std::vector<double> xn(B);
+		for (int j = 0; j < B; j++) xn[j] = (ref->bx[j] - ref->bx[0]) / Xn * 2 - 1;
+		for (int i = r0; i < r1; i++)
+		{
+			const bool own = i >= o0 && i < o1;
+			const double z = i * dz, zn = z / Zn * 2 - 1;
+			const double ramp = (std::min)(1.0, (std::max)(0.0, (z - kTop0) / (kTop1 - kTop0)));
+			const double fade = (std::min)(1.0, (std::max)(0.0, (kFade1 - z) / (kFade1 - kFade0)));
+			for (int k = 0; k < ns; k++)
+			{
+				const Slot* s = sl[k];
+				const double* kx = &Kx[(size_t)k * 4]; const double* kz = &Kz[(size_t)k * 4];
+				const double ax = kx[0] + kx[1] * zn + kx[2] * zn * zn, bxs = kx[3];
+				const double az = kz[0] + kz[1] * zn + kz[2] * zn * zn, bzs = kz[3];
+				float* ph = Ph[k].data(); float* c = C[k].data(); uint8_t* v = vh[k].data();
+				const float* P = s->P.data();
+				for (int j = 0; j < B; j++)
+				{
+					const double Dx = (ax + bxs * xn[j] + rxk[k]) * ramp, Dz = (az + bzs * xn[j] + rzk[k]) * ramp;
+					const double zsrc = z - Dz;
+					double ci, cj, E = 0, Emc = 0, val = 0; bool ok;
+					if (s->key == 0)
+					{
+						ci = zsrc / dz; cj = j - Dx / step0;
+						ok = ci >= 0 && ci <= S - 1 && cj >= 0 && cj <= B - 1;
+						if (ok)
+						{
+							E = 1.0;
+							const double xr = cj * step0;
+							const double gL = (std::min)(1.0, (std::max)(0.0, Dx / kEdgeGrow)), gR = (std::min)(1.0, (std::max)(0.0, -Dx / kEdgeGrow));
+							const double eL = gL > 0 ? (std::min)(1.0, (std::max)(0.0, xr / (kRampMc * gL))) : 1.0;
+							const double eR = gR > 0 ? (std::min)(1.0, (std::max)(0.0, (xw0 - xr) / (kRampMc * gR))) : 1.0;
+							Emc = (std::min)(eL, eR);
+						}
+					}
+					else
+					{
+						const double th = s->th, xsrc = ref->bx[j] - Dx;
+						double xo, cl, cr;
+						if (corr) { ci = zsrc / cos(th) / dz; xo = xsrc - zsrc * tan(th) + dk[k]; cl = cos(th); cr = cos(th); }
+						else { ci = zsrc / dz; xo = xsrc - zsrc * sin(th); cl = 1.0 / sqrt(1.0 + sin(th) * sin(th)); cr = 1.0; }
+						cj = (xo - s->bx[0]) / sk[k];
+						ok = ci >= 0 && ci <= S - 1 && cj >= 0 && cj <= B - 1;
+						if (ok)
+						{
+							const double Dl = (std::min)(cj, (B - 1) - cj) * fabs(sk[k]) * cl;
+							if (rule == ACI_RULE_MEAN) E = 1.0;
+							else E = (std::min)(1.0, (std::max)(kWMin, (std::min)(Dl, ((S - 1) - ci) * dz * cr) / kRampMm));
+							Emc = (std::min)(1.0, (std::max)(0.0, Dl / kRampMc));
+						}
+					}
+					if (ok)
+					{
+						const int i0 = (std::min)((std::max)((int)floor(ci), 0), S - 2), j0 = (std::min)((std::max)((int)floor(cj), 0), B - 2);
+						const double a = (std::min)(1.0, (std::max)(0.0, ci - i0)), b = (std::min)(1.0, (std::max)(0.0, cj - j0));
+						const float* pa = P + (size_t)i0 * B + j0; const float* pb = pa + B;
+						val = pa[0] * (1 - a) * (1 - b) + pb[0] * a * (1 - b) + pa[1] * (1 - a) * b + pb[1] * a * b;
+						if (s->key != 0 && calk[k] && corr) val *= exp(kl * (m_p.a0 + m_p.a1 * (m_geo.z0 + zsrc)));
+					}
+					ph[j] = ok ? (float)val : 0.0f; v[j] = ok;
+					c[j] = ok ? (float)((1 - act) * E + act * Emc) : 0.0f;
+				}
+			}
+			if (center)
+			{	// motion gate after the shift, target - the last 0 deg subframe moved as well, only where both cover the pixel
+				const GateGrid& g = m_gg;
+				const int gi0 = g.pi0[i], gi1 = (std::min)(gi0 + 1, g.nbz - 1);
+				const double aa = g.pa[i];
+				const double* M0 = &m_gM[(size_t)gi0 * g.nbx]; const double* M1 = &m_gM[(size_t)gi1 * g.nbx];
+				for (int q = 0; q < g.nbx; q++) rowM[q] = (float)(M0[q] * (1 - aa) + M1[q] * aa);
+				const int last = g.nbx - 1;
+				for (int j = 0; j < B; j++)
+				{
+					const int j0 = g.pj0[j], j1 = j0 < last ? j0 + 1 : last;
+					float mv = rowM[j0] * (1.0f - g.pb[j]) + rowM[j1] * g.pb[j];
+					if (gmax < 1.0 && mv > (float)gmax) mv = (float)gmax;
+					mrow[j] = mv;
+				}
+				if (m_mOut && own) memcpy(&(*m_mOut)[(size_t)i * B], mrow.data(), (size_t)B * sizeof(float));
+				// in motion the gate fades with depth as the weights to the newest (full to 18 mm, 0 from 28 mm); at rest unchanged
+				const double gf = 1.0 - act * (1.0 - fade);
+				const float* p0 = Ph[0].data(); const uint8_t* v0 = vh[0].data();
+				for (int k = 1; k < ns; k++)
+				{
+					float* ph = Ph[k].data(); const uint8_t* v = vh[k].data();
+					for (int j = 0; j < B; j++) if (v[j] && v0[j]) { const double mg = mrow[j] * gf; ph[j] = (float)((1.0 - mg) * ph[j] + mg * p0[j]); }
+				}
+			}
+			// weights: misregistration of the moved subframes against the newest (surface layer, in motion), hole fill
+			const int mi0 = m_muI0[i], mi1 = (std::min)(mi0 + 1, nzm - 1); const double mti = m_muTi[i];
+			std::fill(sw.begin(), sw.end(), 0.0f);
+			for (int k = 0; k < ns; k++)
+			{
+				float* w = Wk[k].data(); const float* c = C[k].data();
+				if (k == jn || mzk[k].d.empty() || fade <= 0) { memcpy(w, c, (size_t)B * sizeof(float)); }
+				else
+				{
+					const double* M0 = mzk[k].R(mi0); const double* M1 = mzk[k].R(mi1);
+					const float* cn = C[jn].data();
+					for (int j = 0; j < B; j++)
+					{
+						const int q0 = m_muJ0[j], q1 = (std::min)(q0 + 1, nxm - 1); const double t = m_muTj[j];
+						const double mz = ((M0[q0] * (1 - t) + M0[q1] * t) * (1 - mti) + (M1[q0] * (1 - t) + M1[q1] * t) * mti) * act;
+						w[j] = (float)(c[j] * (1.0 - mz * cn[j] * gmax * fade));
+					}
+				}
+				for (int j = 0; j < B; j++) sw[j] += w[j];
+			}
+			{	// hole: the last 0 deg subframe not moved, weight clip(0.35 - tot, 0) / 0.35
+				float* w = Wk[ns].data(); float* ph = Ph[ns].data(); uint8_t* v = vh[ns].data();
+				const float* p0 = &ref->P[(size_t)i * B];
+				for (int j = 0; j < B; j++) { const double t = sw[j]; w[j] = (float)(t < kEpsHole ? (kEpsHole - t) / kEpsHole : 0.0); ph[j] = p0[j]; v[j] = 1; sw[j] += w[j]; }
+			}
+			// weighted mean of the intensities
+			for (int j = 0; j < B; j++) acc[j] = 0.0f;
+			for (int k = 0; k < nsH; k++) { const float* w = Wk[k].data(); const float* p = Ph[k].data(); for (int j = 0; j < B; j++) acc[j] += w[j] * p[j]; }
+			for (int j = 0; j < B; j++) acc[j] /= (std::max)(sw[j], 1e-6f);
+			if (!pyr) { if (own) L20(acc.data(), &L[(size_t)i * B], B); continue; }
+			if (own && !sdk) L20(acc.data(), &m_base[(size_t)i * B], B);
+			const double ox = offX ? offX[i] : 0.0, og = offG ? offG[i] : 0.0;
+			const float uk = (float)(256.0 / kUDr), ox_f = (float)ox, gk = (float)(256.0 / dr), og_f = (float)og;
+			if (own && sdk) std::fill(acc.begin(), acc.end(), 0.0f);
+			for (int k = 0; k < nsH; k++)
+			{
+				const float* p = Ph[k].data(); const uint8_t* v = vh[k].data(); const float* w = Wk[k].data();
+				L20(p, lv.data(), B);
+				if (!sdk) for (int j = 0; j < B; j++) { const float x = lv[j] + ox_f; ur[j] = v[j] ? (float)kPivot + uk * (x > (float)kUXMin ? x : (float)kUXMin) : 0.0f; }
+				else
+					for (int j = 0; j < B; j++)
+					{
+						if (!v[j]) { ur[j] = 0.0f; continue; }
+						const double y = floor(kPivot + 256.0 / dr * ((double)lv[j] + og) + 0.5);
+						ur[j] = (float)(std::max)(0.0, (std::min)(255.0, y));
+					}
+				if (own && sdk) for (int j = 0; j < B; j++) acc[j] += w[j] * ur[j];
+				for (int c = c0; c < c1; c++)
+				{
+					const int t = i - m_lzA[c];
+					if (t < 0) break;
+					if (t >= m_lzN[c]) continue;
+					const float wz = m_lzW[m_lzO[c] + t];
+					if (wz <= 0) continue;
+					float* su = &cU[k][(size_t)(c - c0) * B]; float* sv = &cV[k][(size_t)(c - c0) * B]; float* sww = &cW[k][(size_t)(c - c0) * B];
+					for (int j = 0; j < B; j++) { su[j] += wz * ur[j]; sv[j] += v[j] ? wz : 0.0f; sww[j] += wz * w[j]; }
+				}
+			}
+			if (own && sdk) { float* bs = &m_base[(size_t)i * B]; for (int j = 0; j < B; j++) bs[j] = acc[j] / (std::max)(sw[j], 1e-6f); }
+		}
+		for (int k = 0; k < nsH && nc > 0; k++)
+			for (int c = c0; c < c1; c++)
+			{
+				const float* su = &cU[k][(size_t)(c - c0) * B]; const float* sv = &cV[k][(size_t)(c - c0) * B]; const float* sww = &cW[k][(size_t)(c - c0) * B];
+				float* oU = m_mcLoU[k].Row(c); float* oV = m_mcLoV[k].Row(c); float* oW = m_mcLoW[k].Row(c);
+				for (int q = 0; q < lnx; q++)
+				{
+					float a = 0, b = 0, d = 0;
+					for (int t = 0; t < T; t++) { const float wx = tw[q * T + t]; const int jj = tj[q * T + t]; a += wx * su[jj]; b += wx * sv[jj]; d += wx * sww[jj]; }
+					oU[q] = a; oV[q] = b; oW[q] = d;
+				}
+			}
+	};
+	if (!pyr) Par(S, [&](int r0, int r1) { job(r0, r1, r0, r1, 0, 0); });
+	else
+		Par(lnz, [&](int c0, int c1)
+		{
+			if (c1 <= c0) return;
+			const int o0 = c0 == 0 ? 0 : m_lzA[c0], o1 = c1 == lnz ? S : m_lzA[c1];
+			const int r1 = (std::min)(S, (std::max)(o1, m_lzA[c1 - 1] + m_lzN[c1 - 1]));
+			job(o0, r1, o0, o1, c0, c1);
+		});
+	m_rt[1] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count() - m_rt[0];
+	m_mcUsed = true;
+	if (!pyr) { m_msRule = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count(); return true; }
+	// lo images (mean over the moved coverage), weights (area mean), weight pyramids (dynamic: not cached)
+	m_loA.resize(nsH); m_loV.resize(nsH); m_loWt.resize(nsH); m_WP.assign(nsH, {});
+	std::vector<std::pair<int, int>> szl; LevelSizes(lnz, lnx, szl);
+	for (int k = 0; k < nsH; k++)
+	{
+		m_loA[k].Set(lnz, lnx); m_loV[k].assign((size_t)lnz * lnx, 0); m_loWt[k].Set(lnz, lnx);
+		for (int r = 0; r < lnz; r++)
+		{
+			const float* su = m_mcLoU[k].Row(r); const float* sv = m_mcLoV[k].Row(r); const float* sww = m_mcLoW[k].Row(r);
+			float* a = m_loA[k].Row(r); float* wt = m_loWt[k].Row(r); uint8_t* vv = &m_loV[k][(size_t)r * lnx];
+			for (int q = 0; q < lnx; q++)
+			{
+				a[q] = sv[q] > 0 ? su[q] / (std::max)(sv[q], 1e-12f) : 0.0f; vv[q] = sv[q] > 0;
+				const double cc = m_lzS[r] * m_lxS[q];
+				wt[q] = cc > 0 ? (float)(sww[q] / cc) : 0.0f;
+			}
+		}
+		m_WP[k].resize(szl.size()); m_WP[k][0] = m_loWt[k];
+		for (size_t l = 1; l < szl.size(); l++) PyrReduce(m_WP[k][l - 1], m_WP[k][l]);
+	}
+	m_inv0.Set(lnz, lnx);
+	for (size_t o = 0; o < m_inv0.d.size(); o++) { double s = 0; for (int k = 0; k < nsH; k++) s += m_loWt[k].d[o]; m_inv0.d[o] = s > 1e-6 ? (float)(1.0 / s) : 0.0f; }
+	m_wpOk = false;      // the rules path rebuilds its cached weights
+	std::vector<Img*> subs(nsH);
+	for (int k = 0; k < nsH; k++) subs[k] = &m_loA[k];
+	if (sdk)
+	{
+		std::vector<Img*> s3(subs.begin(), subs.begin() + ns);
+		std::vector<std::vector<uint8_t>*> vals(ns); std::vector<int> keys(ns);
+		for (int k = 0; k < ns; k++) { vals[k] = &m_loV[k]; keys[k] = sl[k]->key; }
+		SdkGateApply(s3, vals, keys, 0);
+	}
+	else m_sgMean = 0;
+	Fuse(subs, m_F, m_fill);
+	for (size_t o = 0; o < m_F.d.size(); o++) m_F.d[o] -= m_fill.d[o];
+	const float* D = m_F.d.data();
+	Par(S, [&](int r0, int r1)
+	{
+		std::vector<float> c(B);
+		for (int i = r0; i < r1; i++)
+		{
+			const int ia = m_upI0[i], ib = (std::min)(ia + 1, lnz - 1); const float ti = m_upTi[i];
+			const float* Da = D + (size_t)ia * lnx; const float* Db = D + (size_t)ib * lnx;
+			for (int j = 0; j < B; j++)
+			{
+				const int a = m_upJ0[j], b = (std::min)(a + 1, lnx - 1); const float tj2 = m_upTj[j];
+				c[j] = (Da[a] * (1 - tj2) + Da[b] * tj2) * (1 - ti) + (Db[a] * (1 - tj2) + Db[b] * tj2) * ti;
+			}
+			float* Lr = &L[(size_t)i * B]; const float* bs = &m_base[(size_t)i * B];
+			if (sdk)
+			{
+				const double og = offG ? offG[i] : 0.0, det = m_p.pyrDetail;
+				for (int j = 0; j < B; j++) { const double g = (std::max)(0.0, (std::min)(255.0, (double)bs[j] + c[j] * det)); Lr[j] = (float)((g - kPivot) * dr / 256.0 - og); }
+				continue;
+			}
+			const float ku = (float)(kUDr / 256.0 * m_p.pyrDetail);
+			for (int j = 0; j < B; j++) Lr[j] = bs[j] + c[j] * ku;
+		}
+	});
 	m_msRule = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count();
 	return true;
 }

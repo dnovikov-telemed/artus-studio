@@ -359,6 +359,105 @@ int wmain(int argc, wchar_t** argv)
 			}
 		}
 	}
+	// 4) 22.12d motion compensation (TASK_artus_studio_compound_panel.md): C++ vs compound_mc.py (test_vectors_compound_mc), time
+	{
+		P("\n4) motion compensation (TASK_artus_studio_compound_panel.md): C++ vs Python (C:\\rx\\aci_chain\\compound_mc.py, vectors test_vectors_compound_mc),\n"
+			"   motion_comp = 1, mc_search_mm 10, mc_min_corr 0.35, mc_refine 1; outputs after subframes 5, 8, 11, 19; |dL| <= 0.1 dB in >= 99 %% of the points with gray 1..254\n");
+		const wchar_t* noiseFile = L"C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv";
+		std::vector<double> nz, nv;
+		{
+			FILE* f = nullptr;
+			if (!_wfopen_s(&f, noiseFile, L"r") && f)
+			{
+				char ln[512];
+				while (fgets(ln, sizeof ln, f)) { if (ln[0] == '#' || ln[0] == 'z') continue; double a, b; if (sscanf_s(ln, "%lf,%lf", &a, &b) == 2) { nz.push_back(a); nv.push_back(b); } }
+				fclose(f);
+			}
+		}
+		const std::wstring rv = L"C:\\rx\\aci_chain\\test_vectors_compound_mc\\";
+		struct Cfg { const char* tag; int rule, target; double gmax; } cfgs[3] = {
+			{ "tracking", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 1.0 }, { "mean_mc", ACI_RULE_MEAN, ACI_GT_CENTER, 1.0 }, { "sdk_mc", ACI_RULE_SDK_PYRAMID, ACI_GT_CENTER, 1.0 } };
+		struct Rec { const char* name; const wchar_t* path; int ncfg; } recs[2] = {
+			{ "vivo", L"C:\\rx\\recordings\\COMP1\\20.01.41_21-12-2026_L15-7H40-A5.bin", 3 },
+			{ "leeds", L"C:\\rx\\recordings\\COMP1\\ArtUs_20261217\\17.50.11_17-12-2026_L15-7H40-A5-a10.bin", 1 } };
+		const int idx[4] = { 5, 8, 11, 19 };
+		const double GAIN = 52, DRv = 68;
+		std::vector<Rf5Frame> vivoFr; std::vector<double> vivoOx, vivoOg;
+		for (const Rec& r : recs)
+		{
+			std::vector<Rf5Frame> fr2;
+			if (!ReadRf5(r.path, fr2, 20) || fr2.size() < 20) { P("   ERROR: cannot read 20 frames of %ls\n", r.path); g_fail++; continue; }
+			const int B2 = fr2[0].R;
+			std::vector<double> ox, og;
+			const std::wstring wn(r.name, r.name + strlen(r.name));
+			if (!ReadAll(rv + L"offx_" + wn + L".f64", ox) || !ReadAll(rv + L"offg_" + wn + L".f64", og) || (int)ox.size() != fr2[0].L || (int)og.size() != fr2[0].L)
+			{ P("   ERROR: row offsets of %s not read\n", r.name); g_fail++; continue; }
+			for (int ci = 0; ci < r.ncfg; ci++)
+			{
+				const Cfg& c = cfgs[ci];
+				AciCompParams pr; pr.rule = c.rule; pr.gateTarget = c.target; pr.gateMax = c.gmax; pr.motionComp = true;
+				AciCompound cc; cc.SetThreads(4); cc.Configure(pr, 10e6, 0.5f, 0.0f); cc.SetNoise(nz, nv); cc.SetRowOffsets(ox, og, DRv);
+				std::vector<float> L; std::wstring why;
+				int q = 0; double worst = 0, share = 1; long long over = 0, cnt = 0; bool okAll = true;
+				for (int k = 0; k < 20 && q < 4; k++)
+				{
+					const int res = cc.Add(SubOf(fr2[k], dz), 36000LL * k, L, nullptr, &why);
+					if (k != idx[q]) continue;
+					q++;
+					char base[64]; sprintf_s(base, "%s_%s_%02d", c.tag, r.name, k);
+					std::vector<float> Lr;
+					if (res != 1 || !ReadAll(rv + L"Lout_" + std::wstring(base, base + strlen(base)) + L".f32", Lr) || Lr.size() != L.size())
+					{ P("   %s: ERROR (result %d, vector %s, %ls)\n", base, res, Lr.empty() ? "not read" : "size", why.c_str()); okAll = false; continue; }
+					double mx = 0; size_t at = 0; long long ov = 0, n1 = 0;
+					for (size_t t = 0; t < L.size(); t++)
+					{
+						const double gr = floor(68.5 + 256.0 / DRv * (Lr[t] + ox[t / B2] + GAIN - 46.0) + 0.5);
+						if (gr < 1 || gr > 254) continue;
+						n1++;
+						const double d = fabs((double)L[t] - Lr[t]);
+						if (d > mx) { mx = d; at = t; }
+						if (d > 0.1) ov++;
+					}
+					worst = (std::max)(worst, mx); over += ov; cnt += n1;
+					P("   %-22s compensated %s, corr %.3f, shift %+.3f / %+.3f mm; max |dL| %.4f dB (row %zu, beam %zu), > 0.1 dB: %lld of %lld px (%.3f %%)\n",
+						base, cc.McActive() ? "yes" : "NO", cc.McCorr(), cc.McDxMm(), cc.McDzMm(), mx, at / B2, at % B2, ov, n1, n1 ? 100.0 * ov / n1 : 0.0);
+				}
+				share = cnt ? 1.0 - (double)over / cnt : 0.0;
+				char what[220]; sprintf_s(what, "%s %s: C++ = Python, |dL| <= 0.1 dB in >= 99 %% (gray 1..254): %.4f %% (max %.4f dB)", c.tag, r.name, 100.0 * share, worst);
+				Check(okAll && share >= 0.99, what);
+			}
+			if (!strcmp(r.name, "vivo")) { vivoFr.swap(fr2); vivoOx = ox; vivoOg = og; }
+		}
+		if (vivoFr.size() >= 20)
+		{
+			P("   time of one output with motion compensation (Tracking: pyramid_db, center, motion_comp 1), %d x %d, 4 threads, in vivo subframes 3..19 cyclic, 300 outputs:\n", vivoFr[0].L, vivoFr[0].R);
+			AciCompParams pr; pr.rule = ACI_RULE_PYRAMID_DB; pr.gateTarget = ACI_GT_CENTER; pr.motionComp = true;
+			AciCompound cc; cc.SetThreads(4); cc.Configure(pr, 10e6, 0.5f, 0.0f); cc.SetNoise(nz, nv); cc.SetRowOffsets(vivoOx, vivoOg, DRv);
+			std::vector<float> L; std::wstring why;
+			for (int k = 0; k < 6; k++) cc.Add(SubOf(vivoFr[k], dz), 36000LL * k, L, nullptr, &why);
+			double sum = 0, mx = 0, mcs = 0, r0 = 0, r1 = 0, ro = 0; int nmc = 0; const int N = 300;
+			for (int k = 0; k < N; k++)
+			{
+				const double t0 = NowMs();
+				cc.Add(SubOf(vivoFr[3 + (k % 17)], dz), 36000LL * (k + 6), L, nullptr, &why);
+				const double t = NowMs() - t0; sum += t; mx = (std::max)(mx, t); mcs += cc.McMs(); nmc += cc.McActive() ? 1 : 0;
+				if (cc.McActive()) { r0 += cc.RuleParts()[0]; r1 += cc.RuleParts()[1]; ro += cc.RuleMs() - cc.RuleParts()[0] - cc.RuleParts()[1]; }
+			}
+			P("   tracking   mean %.2f ms, max %.2f ms per subframe (motion part mean %.2f ms); compensated outputs %d of %d\n", sum / N, mx, mcs / N, nmc, N);
+			if (nmc)
+				P("   compensated output parts, mean ms: per subframe refinement + misregistration maps %.2f, row pass (source sampling, weights, lo sums) %.2f, "
+					"lo images + pyramid + output %.2f; the rest (P, gate after the shift, motion grid images, estimate) %.2f\n",
+					r0 / nmc, r1 / nmc, ro / nmc, sum / N - (r0 + r1 + ro) / nmc);
+			char what[160]; sprintf_s(what, "motion compensation: total <= 28 ms mean per subframe (%.2f ms)", sum / N);
+			Check(sum / N <= 28.0, what);
+			for (int th : { 1, 8 })
+			{
+				cc.SetThreads(th); double s2 = 0;
+				for (int k = 0; k < 40; k++) { const double t0 = NowMs(); cc.Add(SubOf(vivoFr[3 + (k % 17)], dz), 36000LL * (k + 400), L, nullptr, &why); s2 += NowMs() - t0; }
+				P("   (information) tracking with %d thread(s): mean %.2f ms\n", th, s2 / 40);
+			}
+		}
+	}
 	P("\nRESULT: %s (failures %d)\n", g_fail ? "FAILED" : "ALL CHECKS PASSED", g_fail);
 	if (g_rep) fclose(g_rep);
 	return g_fail ? 1 : 0;

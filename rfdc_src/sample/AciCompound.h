@@ -65,6 +65,19 @@ struct AciCompParams
 	int rule = ACI_RULE_MEAN;                  // ini rule
 	int gateTarget = ACI_GT_NEWEST;            // ini gate_target
 	double gateMax = 1.0;                      // ini gate_max: m = min(m, gate_max)
+	// 22.12d (TASK_artus_studio_compound_panel.md, reference C:\rx\aci_chain\compound_mc.py): motion compensation and the tuning
+	// of the Compound tab. Struct defaults = the behaviour of TASK_artus_studio_compound_rules (motion_comp off, constants as before);
+	// ini defaults: motion_comp=1 (or 0 if the time requirement is not met, see the report). None of these resets the buffer.
+	bool motionComp = false;                   // ini motion_comp: subframes moved to the time of the newest one
+	double mcSearchMm = 10.0;                  // ini mc_search_mm: global shift search +-mc_search_mm lateral, +-mc_search_mm/4 axial, per cycle
+	double mcMinCorr = 0.35;                   // ini mc_min_corr: global correlation below this -> no compensation (ordinary motion gate)
+	bool mcRefine = true;                      // ini mc_refine: each moved subframe registered to the newest one (one global dx, dz)
+	double gateSens = 50.0;                    // ini gate_sensitivity 0..100 (Sensitivity): c_hi, c_lo + (sens - 50) / 50 * 0.2
+	double pyrSpeckle = 0.20;                  // ini pyr_smoothing 0..1 (Smoothing / 100): SPECKLE_STRENGTH of the pyramid
+	double pyrEdge = 1.0;                      // ini pyr_edges 0..1 (Edges / 100): EDGE_STRENGTH
+	double pyrSelect = 1.0;                    // ini pyr_reflectors 0..1 (Reflectors / 100): SELECT_STRENGTH
+	double pyrDetail = 1.0;                    // ini pyr_detail 0..1.5 (Detail / 100): weight of the returned fine detail (F - fill)
+	double SensShift() const { return (gateSens - 50.0) / 50.0 * 0.2; }
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
 	std::wstring OffsetsText() const;          // "-10:0.234,10:-0.206"
@@ -155,9 +168,28 @@ public:
 	double SdkGateMean() const { return m_sgMean; }   // sdk_pyramid: mean (1 - g) of its motion detector in the last output
 	const double* RuleParts() const { return m_rt; }  // tests: ms of the last CalcRules: 0 row pass, 1 lo grid (vertical), 2 -, 3 SDK detector, 4 pyramid, 5 output
 
+	// 22.12d motion compensation (TASK_artus_studio_compound_panel.md; compound_mc.py). State of the last output:
+	bool McActive() const { return m_mcUsed; }          // the last output was motion compensated
+	double McCorr() const { return m_mcCorr; }          // global correlation of the last estimate (0..1; -1 none yet)
+	double McSpeedMmS() const { return m_mcSpeed; }     // speed of the last estimate at the frame centre, mm/s
+	double McDxMm() const { return m_mcDx; }            // last estimate: shift per cycle at the frame centre, lateral / axial, mm
+	double McDzMm() const { return m_mcDz; }
+	double McMs() const { return m_msMc; }              // last subframe: warp + estimate + shift + weights, ms (part of LastMs)
+	double McMean() const { return m_mcMean; }          // mean m of the last compensated output (gate after the shift and misregistration)
+	double CycleMs() const { return m_cycleMs; }        // time between the newest subframe and the previous one of its angle, ms
+	// Hold to compare: the output is the 0 deg subframe alone while on (no reset of the buffer; motion estimates go on)
+	void SetHoldZero(bool on) { m_holdZero = on; }
+	bool HoldZero() const { return m_holdZero; }
+	// tests: estimate of the last subframe (mm per cycle, model on the 0.16 mm grid: dx = p0 + p1 zn + p2 zn^2 + p3 xn, the same for dz)
+	const double* McModel() const { return m_mcPar; }   // [0..3] dx, [4..7] dz, mm over the interval m_mcDt
+
 private:
 	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
-	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg; };   // Lg: 10 lg(P + 1) (gate)
+	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg;   // Lg: 10 lg(P + 1) (gate)
+	              // 22.12d motion compensation: motion grid images of this subframe (b1, b2 bands, Lm level, vm coverage) and of the previous
+	              // subframe of the same angle (b1p, vmp at time tp)
+	              bool mcOk = false; std::vector<double> b1, b2, Lm; std::vector<uint8_t> vm;
+	              bool mcPrev = false; std::vector<double> b1p; std::vector<uint8_t> vmp; long long tp = 0; };
 	struct GateGrid
 	{
 		int S = 0, B = 0, nbz = 0, nbx = 0; double dz = 0, step = 0, blk = 0;
@@ -246,4 +278,25 @@ private:
 	std::vector<float> m_base, m_mpix, m_nwAll;    // base: L of the weighted mean (pyramid_db) or its gray (sdk_pyramid); m, P_newest (newest target)
 	Img m_F, m_fill, m_pyrT;
 	std::vector<std::pair<int, std::vector<double>>> m_sgG; int m_sgHb = 0, m_sgWb = 0, m_sgN = 0;   // SDK motion detector state per angle
+	// 22.12d motion compensation (state; the implementation is in AciCompound.cpp, section "22.12d")
+	bool m_mcUsed = false, m_holdZero = false;
+	double m_mcCorr = -1, m_mcSpeed = 0, m_mcDx = 0, m_mcDz = 0, m_msMc = 0, m_mcMean = 0, m_cycleMs = 0, m_mcDt = 0;
+	double m_mcPar[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	const std::vector<float>* m_gPrev = nullptr; bool m_gOv = false; double m_gChiOv = 0, m_gCloOv = 0;   // gate after the shift (GateUpdate)
+	std::vector<float> m_mcLg;                                    // previous L of the angle moved by the estimate
+	void McShiftPrev(const Slot& s, const Slot& ref, double act0);   // s.Lg -> m_mcLg (compound_mc.py shift_prev), ref - 0 deg slot
+	struct McEst { int key = 0; bool ok = false; double corr = 0, gdx = 0, gdz = 0, px[4] = { 0, 0, 0, 0 }, pz[4] = { 0, 0, 0, 0 }, dt = 0, s = 0; int nblk = 0;
+		double tc = 0, ax[4] = { 0, 0, 0, 0 }, az[4] = { 0, 0, 0, 0 }; };   // tc - cycle centre, s; ax / az - acceleration (model coefficients, mm/s^2)
+	McEst m_estLast;                                              // last usable estimate (for the acceleration); ok = false - none
+	McEst m_est;
+	// motion grid 0.16 mm (overlaps as the 0.08 mm lo grid), its up maps, noise at the cell centres
+	int m_mgS = 0, m_mgB = 0, m_mgNz = 0, m_mgNx = 0; double m_mgDz = 0, m_mgStep = 0;
+	std::vector<int> m_mzA, m_mzN, m_mzO, m_mxA, m_mxN, m_mxO; std::vector<double> m_mzW, m_mxW, m_mzS, m_mxS;
+	std::vector<int> m_muI0, m_muJ0; std::vector<double> m_muTi, m_muTj; std::vector<double> m_mgNoise;
+	void McGridPrep(int S, int B, double dz, double step);
+	void McPrepSlot(Slot& s, int mapIdx);                         // warp (row maps), motion grid images
+	void McEstimate(const Slot& s, long long t);                  // same-angle estimate -> m_est
+	bool CalcMc(const std::vector<const Slot*>& sl, int newest, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
+	std::vector<float> m_mcW; std::vector<uint8_t> m_mcV;          // scratch: warped subframe and its coverage (prep)
+	std::vector<Img> m_mcLoU, m_mcLoV, m_mcLoW;                    // lo sums of u / gray (on the coverage), coverage, weights
 };

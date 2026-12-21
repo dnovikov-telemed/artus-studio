@@ -1,0 +1,244 @@
+compound_page_layout (TASK_artus_studio_compound_panel.md 4.5): Compound tab offline, ArtUsStudio.exe not started; system dpi seen by this DPI-unaware process: 96 (ArtUs Studio is DPI-unaware too: at 125 % Windows scales its 96 dpi layout)
+=== static helpers ===
+PASS: slider position -> value -> position for every position of the 7 sliders
+PASS: struct defaults of AciCompParams = slider defaults (100, 50, 3, 20, 100, 100, 100)
+PASS: Smooth: Pyramid dB, motion comp off, Motion 60 %, Corrected; Sensitivity / Smoothing / Compound checkbox kept
+PASS: Tracking: motion comp on, Motion 100 %
+PASS: SDK original: SDK pyramid, Naive, motion comp off, Motion kept
+PASS: PresetMatches
+user preset text: geometry=naive;rule=mean;gate_target=newest;motion_comp=1;gate_max=0.37;gate_sensitivity=81;gate_release_cycles=6;pyr_smoothing=0.33;pyr_edges=0.5;pyr_reflectors=0.07;pyr_detail=1.45;show_motion=1
+PASS: User preset: PresetText -> PresetApply gives the same settings
+PASS: User preset matches after applying
+PASS: empty user preset -> "empty"
+PASS: invalid value -> error, nothing changed: gate_max=2 (0..1)
+PASS: unknown key -> error: unknown key "speed"
+PASS: preset names
+
+=== 96 dpi (100 %), rule Pyramid dB ===
+base units computed 6 x 13, MapDialogRect 6 x 13 (DLU 4 x 8)
+font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
+44 visible controls:
+  Static             10,  10 -  457,  50  Rolling spatial compound of the B Compound subfram...
+  Button             10,  54 -  170,  78  Compound (rolling)
+  Static            170,  54 -  309,  78  Geometry (Shift+F3):
+  ComboBox          317,  54 -  457,  75  Corrected
+  Static             10,  84 -  170, 108  Rule (Ctrl+F3):
+  ComboBox          170,  84 -  309, 105  Pyramid dB
+  ComboBox          317,  84 -  457, 105  Motion: Center
+  Static             10, 118 -  170, 138  Presets:
+  Static            170, 118 -  457, 138  Preset: Tracking
+  Button             10, 140 -   96, 166  Sharp
+  Button            100, 140 -  186, 166  Smooth
+  Button            190, 140 -  276, 166  Tracking
+  Button            280, 140 -  366, 166  SDK pyramid
+  Button            370, 140 -  457, 166  SDK original
+  Button             10, 170 -  116, 196  User 1
+  Button            120, 170 -  226, 196  Save
+  Button            238, 170 -  344, 196  User 2
+  Button            348, 170 -  457, 196  Save
+  Static             10, 200 -  457, 232  SDK original: approximation of the standard scan c...
+  Button             10, 236 -  233, 260  Motion compensation
+  Button            233, 236 -  457, 260  Show motion (tint where m > 0.5)
+  Static             10, 266 -  170, 296  Motion, %
+  msctls_trackbar32  170, 266 -  387, 296  
+  Static            387, 266 -  457, 296  100 %
+  Static             10, 298 -  170, 328  Sensitivity
+  msctls_trackbar32  170, 298 -  387, 328  
+  Static            387, 298 -  457, 328  50
+  Static             10, 330 -  170, 360  Release, cycles
+  msctls_trackbar32  170, 330 -  387, 360  
+  Static            387, 330 -  457, 360  3
+  Static             10, 362 -  170, 392  Smoothing
+  msctls_trackbar32  170, 362 -  387, 392  
+  Static            387, 362 -  457, 392  20
+  Static             10, 394 -  170, 424  Edges
+  msctls_trackbar32  170, 394 -  387, 424  
+  Static            387, 394 -  457, 424  100
+  Static             10, 426 -  170, 456  Reflectors
+  msctls_trackbar32  170, 426 -  387, 456  
+  Static            387, 426 -  457, 456  100
+  Static             10, 458 -  170, 488  Detail
+  msctls_trackbar32  170, 458 -  387, 488  
+  Static            387, 458 -  457, 488  100
+  Button             10, 494 -  233, 522  Hold to compare (0 deg only)
+  Static             10, 528 -  457, 694  Angles: -10, 0, +10 (3 per cycle), Corrected | cyc...
+PASS: 96 dpi: no overlapping controls (0 pairs overlap)
+PASS: 96 dpi: no control clipped by the page (0 clipped)
+  status line height 166 px (12 lines of 13 px)
+ScDarkUi::ClippedTexts: 0 of 34 texts do not fit their control
+PASS: 96 dpi: all texts fit their controls
+PASS: 96 dpi, rule Pyramid dB: 0 sliders disabled (expected 0)
+screenshot C:\rx\results\compound_panel\compound_page_96dpi.png: saved
+PASS: 96 dpi: screenshot saved
+
+=== 120 dpi (125 %), rule Pyramid dB ===
+font MS Shell Dlg 14 px; page = IDD_B_CONTROLS 311 x 433 DLU = 622 x 866 px
+44 visible controls:
+  Static             13,  13 -  609,  63  Rolling spatial compound of the B Compound subfram...
+  Button             13,  68 -  227,  98  Compound (rolling)
+  Static            227,  68 -  413,  98  Geometry (Shift+F3):
+  ComboBox          423,  68 -  609,  92  Corrected
+  Static             13, 106 -  227, 136  Rule (Ctrl+F3):
+  ComboBox          227, 106 -  413, 130  Pyramid dB
+  ComboBox          423, 106 -  609, 130  Motion: Center
+  Static             13, 149 -  227, 174  Presets:
+  Static            227, 149 -  609, 174  Preset: Tracking
+  Button             13, 177 -  128, 210  Sharp
+  Button            133, 177 -  248, 210  Smooth
+  Button            253, 177 -  368, 210  Tracking
+  Button            373, 177 -  488, 210  SDK pyramid
+  Button            493, 177 -  609, 210  SDK original
+  Button             13, 215 -  155, 248  User 1
+  Button            160, 215 -  302, 248  Save
+  Button            317, 215 -  459, 248  User 2
+  Button            464, 215 -  609, 248  Save
+  Static             13, 253 -  609, 293  SDK original: approximation of the standard scan c...
+  Button             13, 298 -  311, 328  Motion compensation
+  Button            311, 298 -  609, 328  Show motion (tint where m > 0.5)
+  Static             13, 336 -  227, 374  Motion, %
+  msctls_trackbar32  227, 336 -  521, 374  
+  Static            521, 336 -  609, 374  100 %
+  Static             13, 377 -  227, 415  Sensitivity
+  msctls_trackbar32  227, 377 -  521, 415  
+  Static            521, 377 -  609, 415  50
+  Static             13, 418 -  227, 456  Release, cycles
+  msctls_trackbar32  227, 418 -  521, 456  
+  Static            521, 418 -  609, 456  3
+  Static             13, 459 -  227, 497  Smoothing
+  msctls_trackbar32  227, 459 -  521, 497  
+  Static            521, 459 -  609, 497  20
+  Static             13, 500 -  227, 538  Edges
+  msctls_trackbar32  227, 500 -  521, 538  
+  Static            521, 500 -  609, 538  100
+  Static             13, 541 -  227, 579  Reflectors
+  msctls_trackbar32  227, 541 -  521, 579  
+  Static            521, 541 -  609, 579  100
+  Static             13, 582 -  227, 620  Detail
+  msctls_trackbar32  227, 582 -  521, 620  
+  Static            521, 582 -  609, 620  100
+  Button             13, 628 -  311, 663  Hold to compare (0 deg only)
+  Static             13, 671 -  609, 853  Angles: -10, 0, +10 (3 per cycle), Corrected | cyc...
+PASS: 120 dpi: no overlapping controls (0 pairs overlap)
+PASS: 120 dpi: no control clipped by the page (0 clipped)
+  status line height 182 px (11 lines of 16 px)
+ScDarkUi::ClippedTexts: 0 of 34 texts do not fit their control
+PASS: 120 dpi: all texts fit their controls
+PASS: 120 dpi, rule Pyramid dB: 0 sliders disabled (expected 0)
+screenshot C:\rx\results\compound_panel\compound_page_120dpi.png: saved
+PASS: 120 dpi: screenshot saved
+
+=== 96 dpi (100 %), rule Mean ===
+base units computed 6 x 13, MapDialogRect 6 x 13 (DLU 4 x 8)
+font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
+44 visible controls:
+  Static             10,  10 -  457,  50  Rolling spatial compound of the B Compound subfram...
+  Button             10,  54 -  170,  78  Compound (rolling)
+  Static            170,  54 -  309,  78  Geometry (Shift+F3):
+  ComboBox          317,  54 -  457,  75  Corrected
+  Static             10,  84 -  170, 108  Rule (Ctrl+F3):
+  ComboBox          170,  84 -  309, 105  Mean
+  ComboBox          317,  84 -  457, 105  Motion: Center
+  Static             10, 118 -  170, 138  Presets:
+  Static            170, 118 -  457, 138  Preset: Tracking
+  Button             10, 140 -   96, 166  Sharp
+  Button            100, 140 -  186, 166  Smooth
+  Button            190, 140 -  276, 166  Tracking
+  Button            280, 140 -  366, 166  SDK pyramid
+  Button            370, 140 -  457, 166  SDK original
+  Button             10, 170 -  116, 196  User 1
+  Button            120, 170 -  226, 196  Save
+  Button            238, 170 -  344, 196  User 2
+  Button            348, 170 -  457, 196  Save
+  Static             10, 200 -  457, 232  SDK original: approximation of the standard scan c...
+  Button             10, 236 -  233, 260  Motion compensation
+  Button            233, 236 -  457, 260  Show motion (tint where m > 0.5)
+  Static             10, 266 -  170, 296  Motion, %
+  msctls_trackbar32  170, 266 -  387, 296  
+  Static            387, 266 -  457, 296  100 %
+  Static             10, 298 -  170, 328  Sensitivity
+  msctls_trackbar32  170, 298 -  387, 328  
+  Static            387, 298 -  457, 328  50
+  Static             10, 330 -  170, 360  Release, cycles
+  msctls_trackbar32  170, 330 -  387, 360  
+  Static            387, 330 -  457, 360  3
+  Static             10, 362 -  170, 392  Smoothing
+  msctls_trackbar32  170, 362 -  387, 392  
+  Static            387, 362 -  457, 392  20
+  Static             10, 394 -  170, 424  Edges
+  msctls_trackbar32  170, 394 -  387, 424  
+  Static            387, 394 -  457, 424  100
+  Static             10, 426 -  170, 456  Reflectors
+  msctls_trackbar32  170, 426 -  387, 456  
+  Static            387, 426 -  457, 456  100
+  Static             10, 458 -  170, 488  Detail
+  msctls_trackbar32  170, 458 -  387, 488  
+  Static            387, 458 -  457, 488  100
+  Button             10, 494 -  233, 522  Hold to compare (0 deg only)
+  Static             10, 528 -  457, 694  Angles: -10, 0, +10 (3 per cycle), Corrected | cyc...
+PASS: 96 dpi: no overlapping controls (0 pairs overlap)
+PASS: 96 dpi: no control clipped by the page (0 clipped)
+  status line height 166 px (12 lines of 13 px)
+ScDarkUi::ClippedTexts: 0 of 34 texts do not fit their control
+PASS: 96 dpi: all texts fit their controls
+PASS: 96 dpi, rule Mean: 4 sliders disabled (expected 4)
+screenshot C:\rx\results\compound_panel\compound_page_96dpi_mean.png: saved
+PASS: 96 dpi: screenshot saved
+
+=== 96 dpi (100 %), rule SDK pyramid ===
+base units computed 6 x 13, MapDialogRect 6 x 13 (DLU 4 x 8)
+font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
+44 visible controls:
+  Static             10,  10 -  457,  50  Rolling spatial compound of the B Compound subfram...
+  Button             10,  54 -  170,  78  Compound (rolling)
+  Static            170,  54 -  309,  78  Geometry (Shift+F3):
+  ComboBox          317,  54 -  457,  75  Corrected
+  Static             10,  84 -  170, 108  Rule (Ctrl+F3):
+  ComboBox          170,  84 -  309, 105  SDK pyramid
+  ComboBox          317,  84 -  457, 105  Motion: Center
+  Static             10, 118 -  170, 138  Presets:
+  Static            170, 118 -  457, 138  Preset: Tracking
+  Button             10, 140 -   96, 166  Sharp
+  Button            100, 140 -  186, 166  Smooth
+  Button            190, 140 -  276, 166  Tracking
+  Button            280, 140 -  366, 166  SDK pyramid
+  Button            370, 140 -  457, 166  SDK original
+  Button             10, 170 -  116, 196  User 1
+  Button            120, 170 -  226, 196  Save
+  Button            238, 170 -  344, 196  User 2
+  Button            348, 170 -  457, 196  Save
+  Static             10, 200 -  457, 232  SDK original: approximation of the standard scan c...
+  Button             10, 236 -  233, 260  Motion compensation
+  Button            233, 236 -  457, 260  Show motion (tint where m > 0.5)
+  Static             10, 266 -  170, 296  Motion, %
+  msctls_trackbar32  170, 266 -  387, 296  
+  Static            387, 266 -  457, 296  100 %
+  Static             10, 298 -  170, 328  Sensitivity
+  msctls_trackbar32  170, 298 -  387, 328  
+  Static            387, 298 -  457, 328  50
+  Static             10, 330 -  170, 360  Release, cycles
+  msctls_trackbar32  170, 330 -  387, 360  
+  Static            387, 330 -  457, 360  3
+  Static             10, 362 -  170, 392  Smoothing
+  msctls_trackbar32  170, 362 -  387, 392  
+  Static            387, 362 -  457, 392  20
+  Static             10, 394 -  170, 424  Edges
+  msctls_trackbar32  170, 394 -  387, 424  
+  Static            387, 394 -  457, 424  100
+  Static             10, 426 -  170, 456  Reflectors
+  msctls_trackbar32  170, 426 -  387, 456  
+  Static            387, 426 -  457, 456  100
+  Static             10, 458 -  170, 488  Detail
+  msctls_trackbar32  170, 458 -  387, 488  
+  Static            387, 458 -  457, 488  100
+  Button             10, 494 -  233, 522  Hold to compare (0 deg only)
+  Static             10, 528 -  457, 694  Angles: -10, 0, +10 (3 per cycle), Corrected | cyc...
+PASS: 96 dpi: no overlapping controls (0 pairs overlap)
+PASS: 96 dpi: no control clipped by the page (0 clipped)
+  status line height 166 px (12 lines of 13 px)
+ScDarkUi::ClippedTexts: 0 of 34 texts do not fit their control
+PASS: 96 dpi: all texts fit their controls
+PASS: 96 dpi, rule SDK pyramid: 3 sliders disabled (expected 3)
+screenshot C:\rx\results\compound_panel\compound_page_96dpi_sdk.png: saved
+PASS: 96 dpi: screenshot saved
+
+RESULT: all checks passed (0 failed)
