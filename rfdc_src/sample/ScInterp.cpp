@@ -354,26 +354,61 @@ static long long ScNowUs()
 
 // --- колбэки (поток обработки SDK; SDK-контролы отсюда НЕ вызывать) --------------------------
 
+// 21.12 (TASK_artus_studio_compound_live_fix.md): GUIDs of usgfw.h:111-122 (local copies, no DEFINE_GUID linkage needed)
+static const GUID kScFormatInfo2D = { 0x958be04d, 0xa92c, 0x4fe7, { 0x8f, 0x7b, 0xf9, 0x37, 0x15, 0x06, 0x63, 0x23 } };   // FORMAT_UltrasoundInfo2D
+static const GUID kScSubCompound2D = { 0x1a81084a, 0xf70d, 0x4804, { 0x88, 0xca, 0x9e, 0x65, 0xba, 0x4e, 0x3c, 0xb0 } };  // MEDIASUBTYPE_Compound2D
+
+// input format of the scan converter: FORMAT_BUltrasoundInfo -> BULTRASOUND_INFOHEADER (Guide 6.6.0, p. 139-140);
+// FORMAT_UltrasoundInfo2D (B Compound / Steering / Virtual Convex) -> ULTRASOUND2D_INFO (as the SDK sample b_auto\usg_ext1\Bext1.cpp:163-188)
+bool ScParseInputFormat(const AM_MEDIA_TYPE* pmt, ScFormat& f)
+{
+	if (!pmt || !pmt->pbFormat) return false;
+	if (IsEqualGUID(pmt->formattype, kScFormatInfo2D))
+	{
+		if (pmt->cbFormat < sizeof(ULTRASOUND2D_INFOHEADER)) return false;
+		const ULTRASOUND2D_INFO* fi = (const ULTRASOUND2D_INFO*)pmt->pbFormat;
+		f.beams = (int)fi->UsgFrameInfoHeader.BeamsPerFrame;
+		f.points = (int)fi->UsgFrameInfoHeader.PointsPerBeam;
+		f.pitch = (int)fi->UsgFrameInfoHeader.Pitch;
+		f.bits = (int)fi->UsgFrameInfoHeader.BitCount;
+		f.pointTime = fi->PointTime;
+		f.rcSource = fi->rcSource;
+		f.rcTarget = fi->rcTarget;
+		f.scan2D = true;
+		f.compound = IsEqualGUID(pmt->subtype, kScSubCompound2D) != FALSE;
+		f.scanningFlags = fi->ScanningFlags;
+		const size_t off = offsetof(ULTRASOUND2D_INFO, UsgBeamVector);
+		const size_t nv = pmt->cbFormat > off ? (pmt->cbFormat - off) / sizeof(USGBEAM_VECTOR) : 0;
+		f.subFrames = f.beams > 0 ? (std::max)(1, (int)(nv / (size_t)f.beams)) : 1;
+		f.subAngleRad.clear();
+		for (int s = 0; s < f.subFrames && f.beams > 0 && (size_t)(s + 1) * f.beams <= nv; s++)
+		{
+			const USGBEAM_VECTOR& v = fi->UsgBeamVector[(size_t)s * f.beams];
+			const double den = (double)v.Direction.ScaleFactor.Denominator;
+			f.subAngleRad.push_back(den != 0 ? (double)v.Direction.value * (double)v.Direction.ScaleFactor.Numerator / den : 0.0);
+		}
+		return true;
+	}
+	if (pmt->cbFormat < sizeof(BULTRASOUND_INFOHEADER)) return false;
+	const BULTRASOUND_INFOHEADER* fi = (const BULTRASOUND_INFOHEADER*)pmt->pbFormat;
+	f.beams = (int)fi->UsgFrameInfoHeader.BeamsPerFrame;
+	f.points = (int)fi->UsgFrameInfoHeader.PointsPerBeam;
+	f.pitch = (int)fi->UsgFrameInfoHeader.Pitch;
+	f.bits = (int)fi->UsgFrameInfoHeader.BitCount;
+	f.pointTime = fi->PointTime;
+	f.rcSource = fi->rcSource;
+	f.rcTarget = fi->rcTarget;
+	f.scan2D = false; f.compound = false; f.scanningFlags = 0; f.subFrames = 1; f.subAngleRad.clear();
+	return true;
+}
+
 STDMETHODIMP ScInterpCallback::MediaTypeCB(AM_MEDIA_TYPE* pmt, BOOL bOutputPin)
 {
 	if (!pmt || !pmt->pbFormat) return S_OK;
 	{
 		std::lock_guard<std::mutex> g(m_lock);
 		if (!bOutputPin)
-		{
-			// вход B: FORMAT_BUltrasoundInfo -> BULTRASOUND_INFOHEADER (Guide 6.6.0, с. 139–140)
-			if (pmt->cbFormat >= sizeof(BULTRASOUND_INFOHEADER))
-			{
-				PBULTRASOUND_INFOHEADER fi = (PBULTRASOUND_INFOHEADER)pmt->pbFormat;
-				m_fmt.beams = (int)fi->UsgFrameInfoHeader.BeamsPerFrame;
-				m_fmt.points = (int)fi->UsgFrameInfoHeader.PointsPerBeam;
-				m_fmt.pitch = (int)fi->UsgFrameInfoHeader.Pitch;
-				m_fmt.bits = (int)fi->UsgFrameInfoHeader.BitCount;
-				m_fmt.pointTime = fi->PointTime;
-				m_fmt.rcSource = fi->rcSource;
-				m_fmt.rcTarget = fi->rcTarget;
-			}
-		}
+			ScParseInputFormat(pmt, m_fmt);   // 21.12: B or 2D (compound) input
 		else if (pmt->formattype == FORMAT_VideoInfo && pmt->cbFormat >= sizeof(VIDEOINFOHEADER))
 		{
 			VIDEOINFOHEADER* vi = (VIDEOINFOHEADER*)pmt->pbFormat;
@@ -385,8 +420,16 @@ STDMETHODIMP ScInterpCallback::MediaTypeCB(AM_MEDIA_TYPE* pmt, BOOL bOutputPin)
 	}
 	{
 		ScFormat f = GetFormat();
-		ScLog(L"CB2 MediaTypeCB(output=%d): input beams=%d points=%d pitch=%d bits=%d pointTime=%lu; output %dx%d %d бит (источник %d)",
-			(int)bOutputPin, f.beams, f.points, f.pitch, f.bits, (unsigned long)f.pointTime, f.outW, f.outH, f.outBits, f.outSrc);
+		std::wstring sub;
+		if (f.scan2D)
+		{	// 21.12: 2D format (compound): subframes and their angles
+			wchar_t b[96]; swprintf_s(b, L"; 2D format (%s), flags 0x%lX, subframes %d, angles", f.compound ? L"Compound" : L"Steering / Virtual Convex", (unsigned long)f.scanningFlags, f.subFrames);
+			sub = b;
+			for (double a : f.subAngleRad) { swprintf_s(b, L" %+.2f", a * 57.29577951308232); sub += b; }
+			sub += L" deg";
+		}
+		ScLog(L"CB2 MediaTypeCB(output=%d): input beams=%d points=%d pitch=%d bits=%d pointTime=%lu; output %dx%d %d бит (источник %d)%s",
+			(int)bOutputPin, f.beams, f.points, f.pitch, f.bits, (unsigned long)f.pointTime, f.outW, f.outH, f.outBits, f.outSrc, sub.c_str());
 	}
 	if (m_notifyWnd) ::PostMessage(m_notifyWnd, WM_MESSAGE_SC_REBUILD, 0, 0);
 	return S_OK;
@@ -507,9 +550,12 @@ STDMETHODIMP ScInterpCallback::InInterimBufferCB(PBYTE pIn, int nIn, PBYTE pInte
 	ScFrameSink* sink = m_sink.load();
 	if (sink && pIn && nIn > 0)
 	{
-		int b, p, pt, bits;
-		{ std::lock_guard<std::mutex> g(m_lock); b = m_fmt.beams; p = m_fmt.points; pt = m_fmt.pitch; bits = m_fmt.bits; }
-		sink->OnInputFrame(pIn, nIn, b, p, pt, bits, callNo, tFrameUs);
+		int b, p, pt, bits; bool s2d;
+		{ std::lock_guard<std::mutex> g(m_lock); b = m_fmt.beams; p = m_fmt.points; pt = m_fmt.pitch; bits = m_fmt.bits; s2d = m_fmt.scan2D; }
+		// 21.12: 2D format (B Compound): one input = one steered subframe, the compounding is inside Usgfw2 - the own ScInterp output
+		// does not draw it (the window shows the Usgfw2 picture, message "Own display: compound not supported"); FA of 8-bit lines - neither
+		if (!s2d) sink->OnInputFrame(pIn, nIn, b, p, pt, bits, callNo, tFrameUs);
+		else m_n2D++;
 	}
 	// C:\rx 25.11: длинная запись входа (ArtUs Studio): только копия в очередь, на диск пишет поток записи
 	if (ScFrameSink* rs = m_recSink.load())
@@ -927,13 +973,22 @@ std::shared_ptr<ScMap> BuildScMap(IUsgImageProperties* ip, IUsgScanLinePropertie
 		if (nl != m->beams)
 			L << L"ВНИМАНИЕ: строк в геометрии " << (l1 - l0 + 1) << L", во входе " << m->beams << L". ";
 		std::vector<float> lx(nl), ldx(nl);
+		// 21.12 compound: lines of the subframe with the smallest angle (0 deg if it is in the set); before 21.12 always subframe 0
+		// (in B Compound 10 deg / 3 it is -10 deg - steered lines, the "fit" layout was refused)
+		int sf = 0;
+		if (fmt.scan2D && fmt.subAngleRad.size() > 1)
+			for (int s = 1; s < (int)fmt.subAngleRad.size(); s++) if (std::fabs(fmt.subAngleRad[s]) < std::fabs(fmt.subAngleRad[sf])) sf = s;
 		for (int i = 0; i < nl; i++)
 		{
-			FLOAT x1, y1, x2, y2;
-			slp->GetCoordinates4(l0 + i, 0, &x1, &y1, &x2, &y2, 0.0f, 0.01f);   // метры
+			FLOAT x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+			HRESULT hc = slp->GetCoordinates4(l0 + i, sf, &x1, &y1, &x2, &y2, 0.0f, 0.01f);   // метры
+			if (FAILED(hc) && sf != 0) { sf = 0; i = -1; continue; }                          // subframe index not accepted -> 0, anew
 			lx[i] = x1;
 			ldx[i] = x2 - x1;                                                 // наклон луча (для проверки «линейный»)
 		}
+		if (fmt.scan2D)
+			L << L"2D format (" << (fmt.compound ? L"Compound" : L"Steering / Virtual Convex") << L", subframes " << fmt.subFrames
+			  << L"): line geometry of subframe " << sf << L" (" << (sf < (int)fmt.subAngleRad.size() ? fmt.subAngleRad[sf] * 57.29577951308232 : 0.0) << L" deg). ";
 		bool inc = nl > 1 && lx[nl - 1] > lx[0];
 
 		// ряд y -> глубина: dz, d0 — общие для обеих раскладок
@@ -948,7 +1003,9 @@ std::shared_ptr<ScMap> BuildScMap(IUsgImageProperties* ip, IUsgScanLinePropertie
 		// C:\rx 25.11: раскладка «по габариту» (TASK_scinterp_layout_kernels.md п.2), [map] fit=1
 		const bool wantFit = forceFit >= 0 ? forceFit != 0 : GetPrivateProfileIntW(L"map", L"fit", 0, ini.c_str()) != 0;
 		bool linear = true;
-		for (int i = 0; i < nl; i++) if (std::fabs(ldx[i] - ldx[0]) > 1e-5f || std::fabs(ldx[i]) > 1e-4f) { linear = false; break; }
+		// 21.12: compound without a 0 deg subframe - parallel steered lines of a linear probe: start points on the array, layout by them
+		const bool steerOk = fmt.compound;
+		for (int i = 0; i < nl; i++) if (std::fabs(ldx[i] - ldx[0]) > 1e-5f || (!steerOk && std::fabs(ldx[i]) > 1e-4f)) { linear = false; break; }
 		if (wantFit && !linear)
 		{
 			m->layoutNote = L"раскладка по габариту: только линейные датчики, оставлено SDK";

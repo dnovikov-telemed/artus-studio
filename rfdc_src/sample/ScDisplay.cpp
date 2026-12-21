@@ -4,12 +4,53 @@
 #include "ScRecorder.h"
 #include <chrono>
 #include <cmath>
+#include <climits>
 
 BEGIN_MESSAGE_MAP(ScOwnDisplay, CWnd)
 	ON_WM_PAINT()
 	ON_WM_ERASEBKGND()
 	ON_WM_NCHITTEST()
 END_MESSAGE_MAP()
+
+// 21.12 (TASK_artus_studio_compound_live_fix.md): moved from CsampleDlg::ProcessSample (11.12 / 18.12 code) + subframe index
+bool AciIqGeomFromRf(const ULTRASOUNDRF_INFO* fi, int sub, AciIqGeom& g)
+{
+	g = AciIqGeom();
+	if (!fi) return false;
+	const int subN = fi->SubFramesNumber > 0 ? (int)fi->SubFramesNumber : 1;
+	if (sub < 0 || sub >= subN) return false;
+	const RFUSGFRAMEINFOHEADER& fh = fi->UsgFrameInfoHeader;
+	const size_t vb = (size_t)sub * fh.BeamsPerFrame;                 // first beam vector of this subframe
+	g.beams = (fh.ChannelsPerBeam > 1 || fh.SubBeamsNumber > 1) ? 0 : (int)fh.BeamsPerFrame;   // только обычный B-кадр
+	g.samples = (int)fh.SamplesPerChannel - 2;                 // 2 отсчёта (4 байта) в начале строки — метка времени
+	g.pitchBytes = (int)fh.Pitch;
+	g.dzMm = fi->SamplingTime * 1e-9 * 1540.0 / 2.0 * 1000.0;   // SamplingTime в нс (25 нс -> 0,01925 мм)
+	g.z0Mm = 0;
+	g.subIndex = sub; g.subFrames = subN;
+	if (g.beams >= 2)
+	{
+		const double xa = fi->UsgBeamVector[vb].rpVector.StartPoint.x / 1000.0;           // мкм -> мм (запись 10.12: шаг 100 = 0,1 мм)
+		const double xb = fi->UsgBeamVector[vb + g.beams - 1].rpVector.StartPoint.x / 1000.0;
+		g.x0Mm = xa; g.xStepMm = (xb - xa) / (g.beams - 1); g.dxMm = fabs(g.xStepMm);
+		if (g.dxMm < 0.01 || g.dxMm > 2.0) { g.xStepMm = 0; g.dxMm = 0.1; }   // координаты лучей неправдоподобны: шаг 0,1 мм, привязка по долям поля
+		// 18.12 compound: steering angle of this subframe = Direction of its beam vectors (value * Num / Den, rad, as the RF recorder);
+		// different angles in one frame (WideView, trapezoid) -> angleOk = false: treated as 0 deg, as before
+		auto bx = std::make_shared<std::vector<double>>(g.beams);
+		double amin = 1e9, amax = -1e9;
+		for (int k = 0; k < g.beams; k++)
+		{
+			const auto& v = fi->UsgBeamVector[vb + k].rpVector;
+			const double den = (double)v.Direction.ScaleFactor.Denominator;
+			const double a = den != 0 ? (double)v.Direction.value * (double)v.Direction.ScaleFactor.Numerator / den : 0.0;
+			amin = (std::min)(amin, a); amax = (std::max)(amax, a);
+			(*bx)[k] = v.StartPoint.x / 1000.0;
+		}
+		g.angleOk = amax - amin <= 1e-6;
+		g.angleRad = g.angleOk ? 0.5 * (amin + amax) : 0.0;
+		g.beamX = bx;
+	}
+	return true;
+}
 
 static long long DispNowUs()
 {
@@ -27,6 +68,7 @@ ScOwnDisplay::ScOwnDisplay()
 	m_bmi.h.biClrUsed = 256;
 	for (int i = 0; i < 256; i++)               // линейная серая шкала 0..255 (как в окне «Сравнение»)
 		m_bmi.pal[i].rgbRed = m_bmi.pal[i].rgbGreen = m_bmi.pal[i].rgbBlue = (BYTE)i;
+	for (auto& a : m_subAngleMdeg) a = INT_MIN;     // 21.12
 }
 
 ScOwnDisplay::~ScOwnDisplay() { Shutdown(); }
@@ -852,6 +894,40 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 	return s;
 }
 
+// 21.12 (TASK_artus_studio_compound_live_fix.md)
+std::wstring ScOwnDisplay::SubAnglesStr()
+{
+	std::wstring s;
+	for (int i = 0; i < 8; i++)
+	{
+		const int a = m_subAngleMdeg[i].load();
+		if (a == INT_MIN) continue;
+		wchar_t b[48];
+		if (a == INT_MAX) swprintf_s(b, L"%s%d:mixed", s.empty() ? L"" : L" ", i);
+		else swprintf_s(b, L"%s%d:%+.1f", s.empty() ? L"" : L" ", i, a / 1000.0);
+		s += b;
+	}
+	return s.empty() ? L"-" : s;
+}
+
+std::wstring ScOwnDisplay::StallHint()
+{
+	{ std::lock_guard<std::mutex> g(m_cntLock); if (!m_problem.empty()) return m_problem; }
+	if (m_aciOn.load())
+	{
+		if (m_iqIn.load() == 0) return L"no Hilbert I+Q frames";
+		if (m_compActive.load())
+		{
+			std::lock_guard<std::mutex> a(m_avgLock);
+			if (!m_compPub.problem.empty()) return L"compound: " + m_compPub.problem;
+			return L"compound gives no frame (waiting for the set of angles or buffer reset)";   // stable text: compared by the watchdog
+		}
+		if (m_faThOn.load()) return L"FA thread gives no frame";
+		return L"no ACI frame computed";
+	}
+	return L"no input frames drawn";
+}
+
 void ScOwnDisplay::SetAciFa(const AciFaParams& p)
 {
 	{
@@ -914,8 +990,12 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 	if (len < need) return;
 	m_iqIn++;
 	m_iqLastTick = EdNowTick();
+	const bool steeredSub = g.angleOk && fabs(g.angleRad) > 1e-4;     // 21.12: steered compound subframe
+	if (g.subIndex >= 0 && g.subIndex < 8) m_subAngleMdeg[g.subIndex] = g.angleOk ? (int)std::lround(g.angleRad * 57295.77951308232) : INT_MAX;
+	// 21.12: calibration and raw capture take only unsteered frames (all subframes of B Compound reach this point now)
+	if (steeredSub && (m_grabLeft.load() > 0 || m_calibLeft.load() > 0)) m_calibSteerSkip++;
 	// 18.12: raw capture for the Calibration tab
-	if (m_grabLeft.load() > 0)
+	if (m_grabLeft.load() > 0 && !steeredSub)
 	{
 		std::lock_guard<std::mutex> gl(m_grabLock);
 		if (m_grabLeft.load() > 0)
@@ -936,7 +1016,7 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 		}
 	}
 	// калибровка: n кадров подряд (копии), затем расчёт в отдельном потоке
-	if (m_calibLeft.load() > 0)
+	if (m_calibLeft.load() > 0 && !steeredSub)
 	{
 		std::lock_guard<std::mutex> gl(m_calibLock);
 		if (m_calibLeft.load() > 0)
@@ -986,7 +1066,7 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 	// 18.12 compound: a steered subframe (angle known, not 0). Compound off -> only 0 deg frames are used, steered ones thrown away.
 	// Compound on -> while steered subframes arrive (last within 1.5 s) every I+Q frame goes to the FA thread (compound before L).
 	{
-		const bool steered = g.angleOk && fabs(g.angleRad) > 1e-4;
+		const bool steered = steeredSub;
 		if (steered) { m_compSteerIn++; m_compSteerUs = DispNowUs(); }
 		if (steered && !m_compEnabled.load()) { m_compIgnored++; return; }
 		const long long su = m_compSteerUs.load();

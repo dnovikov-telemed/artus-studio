@@ -17,6 +17,7 @@
 #include "FrameAvg.h"   // ArtUs Studio шаг 2: адаптивное усреднение кадров
 #include "AciChain.h"  // ACI-цепочка (11.12): тракт «как reference» поверх Hilbert I+Q
 #include "AciCompound.h"  // 18.12 (TASK_artus_studio_compound.md): rolling spatial compound before L
+#include "usgdatarf.h"    // 21.12: ULTRASOUNDRF_INFO (AciIqGeomFromRf)
 #include <memory>
 class ScInputRecorder;
 
@@ -31,9 +32,14 @@ struct AciIqGeom
 	// and the raster map do not see a new geometry on every subframe; angleOk false: beams of different angles (WideView) -> as 0 deg
 	double angleRad = 0; bool angleOk = true;
 	std::shared_ptr<const std::vector<double>> beamX;   // x of every beam, mm (UsgBeamVector StartPoint.x)
+	int subIndex = 0, subFrames = 1;    // 21.12: nSubFrameIndex of the sample and SubFramesNumber of the format (log only, not part of ==)
 	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm; }
 	bool operator!=(const AciIqGeom& o) const { return !(*this == o); }
 };
+// 21.12 (TASK_artus_studio_compound_live_fix.md): geometry of one Hilbert I+Q sample from the RF format (ProcessSample and tools\compound_live):
+// sub = nSubFrameIndex of the sample (dwTypeSpecificFlags bits 7:4); beam vectors of subframe sub = UsgBeamVector[sub * BeamsPerFrame + k].
+// false: sub outside 0..SubFramesNumber-1 (frame not for the ACI chain)
+bool AciIqGeomFromRf(const ULTRASOUNDRF_INFO* fi, int sub, AciIqGeom& g);
 // 18.12: compound state for the status line, header.json and the log
 struct AciCompStatus
 {
@@ -137,6 +143,12 @@ public:
 	void SetCompoundFreq(double hz);
 	AciCompStatus GetCompStatus(int slot);                 // slot 0 - status line, 1 - log every 5 s (timing since the last call of that slot)
 	long long IqIn() const { return m_iqIn.load(); }
+	// 21.12 (TASK_artus_studio_compound_live_fix.md): "index:angle" of the subframes seen (nSubFrameIndex -> deg), for the log
+	std::wstring SubAnglesStr();
+	// 21.12: why the own output draws nothing (problem of the output thread, else state of the compound / FA thread); no counters reset
+	std::wstring StallHint();
+	long long Drawn() { std::lock_guard<std::mutex> g(m_cntLock); return m_cnt.drawn; }
+	long long CalibSteeredSkipped() const { return m_calibSteerSkip.load(); }
 	long long FaQueued() const { return m_faQueued.load(); }
 	// 15.12b
 	void SetAciFa(const AciFaParams& p);                  // frame averaging in the ACI chain
@@ -279,6 +291,8 @@ private:
 	std::atomic<bool> m_compEnabled{ true }, m_compActive{ false };
 	std::atomic<long long> m_compSteerUs{ 0 }, m_compSteerIn{ 0 }, m_compIgnored{ 0 };
 	AciCompStatus m_compPub;               // under m_avgLock (outputs, set, note ...)
+	std::atomic<int> m_subAngleMdeg[8];    // 21.12: last angle (millidegrees) of subframe index 0..7; INT_MIN - not seen
+	std::atomic<long long> m_calibSteerSkip{ 0 };   // 21.12: steered subframes not taken by the calibration / raw capture
 	double m_compSum[2] = { 0, 0 }, m_compMax[2] = { 0, 0 }, m_compPSum[2] = { 0, 0 }; long long m_compCnt[2] = { 0, 0 };
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };

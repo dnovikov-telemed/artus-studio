@@ -74,6 +74,14 @@ struct ScFormat                     // форматы, пойманные в Med
 	int outW = 0, outH = 0;                            // VIDEOINFOHEADER output (interim того же размера)
 	int outBits = 0;                                   // C:\rx: биты на пиксель выхода (0 — неизвестно)
 	int outSrc = 0;                                    // C:\rx: откуда outW/outH: 0 нет, 1 MediaTypeCB, 2 GetCurrentMediaType, 3 SetOutputRect
+	// 21.12 (TASK_artus_studio_compound_live_fix.md): B Compound / Steering / Virtual Convex come as FORMAT_UltrasoundInfo2D
+	// (ULTRASOUND2D_INFO: + ViewAngle, ScanningFlags, the header 8 bytes further) - before 21.12 it was read as BULTRASOUND_INFOHEADER
+	// (beams=32 points=0 bits=897) and no output map was built. One input frame = one subframe; its index - sample flags bits 7:4.
+	bool scan2D = false;                               // FORMAT_UltrasoundInfo2D
+	bool compound = false;                             // subtype MEDIASUBTYPE_Compound2D
+	ULONG scanningFlags = 0;                           // ULTRASOUND2D_INFO::ScanningFlags (COMPOUND_SLOPLEFT 1 / SLOPRIGHT 2 / SLOPNONE 4)
+	int subFrames = 1;                                 // beam vectors in the format / BeamsPerFrame
+	std::vector<double> subAngleRad;                   // angle of each subframe (Direction of its first beam vector, value * Num / Den)
 };
 
 struct ScMap                        // соответствие пиксель interim -> данные input; строится в UI-потоке
@@ -164,6 +172,7 @@ public:
 		{ { std::lock_guard<std::mutex> g(m_lock); m_reqMeta = extraMeta; } m_reqFrames = frames; m_dumpRequested = true; }
 	bool SeriesBusy() const { return m_dumpRequested.load() || m_seriesBusy.load() || m_seriesWriting.load(); }
 	long FramesIn() const { return m_framesIn.load(); }
+	long Frames2D() const { return m_n2D.load(); }          // 21.12: compound subframes not given to the own output
 	std::wstring DumpDir() const { return m_dumpDir; }
 	ScSeriesInfo LastSeries() { std::lock_guard<std::mutex> g(m_lock); return m_lastSeries; }
 	void SetFrameSink(ScFrameSink* s) { m_sink = s; }   // C:\rx 25.11: вывод ScInterp в главном окне (NULL — нет)
@@ -259,6 +268,7 @@ private:
 	void CheckInterimSize(const wchar_t* who, LONG n);   // сверка размера буфера с outW x outH (лог один раз)
 	std::atomic<int> m_bestSrc{ SC_SRC_NONE };
 	std::atomic<long> m_nInterim{ 0 }, m_nInInterim{ 0 }, m_nInterimOut{ 0 }, m_nOutput{ 0 };
+	std::atomic<long> m_n2D{ 0 };            // 21.12: input frames of the 2D format (compound) not given to the own output
 	std::atomic<bool> m_loggedOutput{ false }, m_loggedInInterim{ false }, m_loggedInterimOut{ false };
 	std::atomic<bool> m_cmpOn{ false };
 	std::atomic<ScMode> m_cmpOwnMode{ SC_OWN_BILINEAR };
@@ -286,3 +296,5 @@ bool ScLogLockBusy();          // сторож (BUGS п.3): занят ли за
 std::shared_ptr<ScMap> BuildScMap(IUsgImageProperties* ip, IUsgScanLineProperties2* slp,
                                   const ScFormat& fmt, const std::wstring& iniPath, std::wstring* log, int forceFit = -1);
 // forceFit: -1 — [map] fit из ini; 1 — всегда «по габариту» (вывод ScInterp в главном окне, TASK_rfdc_own_display.md п.1.2)
+// 21.12: input format of the scan converter from a media type: FORMAT_BUltrasoundInfo or FORMAT_UltrasoundInfo2D (compound); false - too short
+bool ScParseInputFormat(const AM_MEDIA_TYPE* pmt, ScFormat& f);

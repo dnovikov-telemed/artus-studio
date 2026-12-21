@@ -614,8 +614,18 @@ private:
 	std::wstring ScCompStatusLine(const AciCompStatus& s);
 	std::string ScCompJson();						// block compound for header.json
 	std::string m_comp_meta_json;					// under m_aci_meta_lock
-	std::atomic<long long> m_aci_sub_other{ 0 };	// Hilbert I+Q frames with nSubFrameIndex != 0 (not given to the ACI chain)
+	std::atomic<long long> m_aci_sub_other{ 0 };	// Hilbert I+Q frames with nSubFrameIndex != 0 (21.12: given to the ACI chain with their own beam vectors)
 	std::atomic<int> m_aci_sub_last{ 0 };
+	std::atomic<long long> m_aci_sub_bad{ 0 };		// 21.12: nSubFrameIndex >= SubFramesNumber of the format (not given)
+	std::atomic<int> m_aci_sub_n{ 1 };				// 21.12: SubFramesNumber of the last I+Q frame
+	// 21.12 (TASK_artus_studio_compound_live_fix.md): own output watchdog - no output > 0.5 s while frames arrive -> Usgfw2 picture shown
+	void ScOwnWatchdog(ULONGLONG now);
+	bool m_own_fallback = false;					// own window hidden, Usgfw2 picture (full) shown until the own output draws again
+	ULONGLONG m_own_fallback_t = 0;					// when the Usgfw2 picture was switched on
+	std::wstring m_own_fallback_why;				// reason shown in the status line / title
+	long long m_wd_drawn = -1; ULONGLONG m_wd_drawn_t = 0;	// last own output counter and when it changed
+	long long m_wd_in = -1; ULONGLONG m_wd_in_t = 0;		// last input counter (I+Q or ScInterp input) and when it changed
+	bool m_wd_aci = false;							// mode of the counters above (ACI / ScInterp)
 	ULONGLONG m_comp_log_t = 0;
 	std::string m_aci_fa_meta_json;				// under m_aci_meta_lock
 	std::wstring ScViewLoadIni();	// 15.12d: returns palette changes / errors for the F9 message							// ini [display] dark_ui, tint_enabled, tint_rgb

@@ -2189,9 +2189,10 @@ void CsampleDlg::ScQueryMediaTypes()
 			}
 			else if (mt.pbFormat && mt.cbFormat >= sizeof(BULTRASOUND_INFOHEADER) && mt.formattype != FORMAT_VideoInfo)
 			{
-				PBULTRASOUND_INFOHEADER fi = (PBULTRASOUND_INFOHEADER)mt.pbFormat;
-				swprintf_s(extra, L" (как BULTRASOUND_INFOHEADER: beams=%lu points=%lu bits=%lu)",
-					fi->UsgFrameInfoHeader.BeamsPerFrame, fi->UsgFrameInfoHeader.PointsPerBeam, fi->UsgFrameInfoHeader.BitCount);
+				ScFormat pf;              // 21.12: B (BULTRASOUND_INFOHEADER) or 2D compound (ULTRASOUND2D_INFO) - as MediaTypeCB
+				if (ScParseInputFormat(&mt, pf))
+					swprintf_s(extra, L" (%s: beams=%d points=%d pitch=%d bits=%d%s)", pf.scan2D ? L"ULTRASOUND2D_INFO" : L"BULTRASOUND_INFOHEADER",
+						pf.beams, pf.points, pf.pitch, pf.bits, pf.compound ? L", Compound" : L"");
 			}
 			swprintf_s(line, L"  pin %d: hr=0 formattype=%s subtype=%s cbFormat=%lu%s", pin, ft, st, mt.cbFormat, extra);
 			FreeMediaType(mt);
@@ -3578,7 +3579,7 @@ void CsampleDlg::ScOwnBuildMap(const wchar_t* why)
 void CsampleDlg::ScApplyMixerRect(const wchar_t* why)
 {
 	if (mixer_control == NULL) return;
-	const bool tiny = m_own_on && m_own_tiny;
+	const bool tiny = m_own_on && m_own_tiny && !m_own_fallback;   // 21.12: own output gives nothing -> full Usgfw2 picture
 	tagRECT r;
 	if (tiny) r = m_tiny_rc;
 	else { r.left = img_x; r.top = img_y; r.right = img_x + img_w; r.bottom = img_y + img_h; }
@@ -3599,7 +3600,9 @@ void CsampleDlg::ScOwnApply(const wchar_t* why)
 	if (m_own.GetSafeHwnd()) m_own.MoveWindow(img_x, img_y, img_w, img_h, FALSE);
 	ScOwnSyncKernel();
 	ScOwnBuildMap(why);
+	if (!m_own_on) { m_own_fallback = false; m_own_fallback_why.clear(); m_wd_drawn = -1; m_wd_in = -1; }   // 21.12
 	m_own.SetEnabled(m_own_on);
+	if (m_own_on && m_own_fallback && m_own.GetSafeHwnd()) m_own.ShowWindow(SW_HIDE);       // 21.12: Usgfw2 picture until the own output draws
 	ScApplyMixerRect(why);
 	if (!m_own_on) InvalidateRect(CRect(img_x, img_y, img_x + img_w, img_y + img_h), TRUE);
 	ScLog(L"Вывод ScInterp [%s]: %s; ядро %s; картинка Usgfw2 %s; max_fps %d", why, m_own_on ? L"ВКЛЮЧЁН" : L"выключен",
@@ -11034,43 +11037,22 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 		data_view->get_ScanMode(&mode);
 		// ACI-цепочка (11.12): кадр Hilbert I+Q (B, 32 бита на отсчёт) -> вывод ScInterp / калибровка.
 		// Здесь только копия кадра (try_lock, без ожиданий); расчёт — в потоке вывода ScInterp.
-		if (mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && nSubFrameIndex != 0 && m_own.WantsIq())
-		{	// 18.12 compound: frames with another subframe index are not given to the ACI chain - counted for the log
-			m_aci_sub_other++; m_aci_sub_last = nSubFrameIndex;
-		}
-		if (mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && nSubFrameIndex == 0 && m_own.WantsIq())
+		// 21.12 (TASK_artus_studio_compound_live_fix.md): B Compound - one sample (callback) = one subframe; nSubFrameIndex =
+		// AM_SAMPLE2_PROPERTIES::dwTypeSpecificFlags bits 7:4 (SampleCB / BufferCB below); the format (pFrameInfo) is common for all subframes,
+		// beam vectors of subframe s: UsgBeamVector[s * BeamsPerFrame + k] (as SetRFDataI32_full_frame and the SDK sample Bext1.cpp:187-188).
+		// Before 21.12 only nSubFrameIndex == 0 went to the ACI chain (with the vectors of subframe 0) - the compound got one angle.
+		// Now every subframe s < SubFramesNumber goes, with its own vectors; an index outside SubFramesNumber - not given (counted).
+		const bool aciIq = mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && m_own.WantsIq();
+		const int subN = pFrameInfo->SubFramesNumber > 0 ? (int)pFrameInfo->SubFramesNumber : 1;
+		m_aci_sub_n = subN;
+		if (aciIq && nSubFrameIndex != 0)
 		{
-			const RFUSGFRAMEINFOHEADER& fh = pFrameInfo->UsgFrameInfoHeader;
-			AciIqGeom g;
-			g.beams = (fh.ChannelsPerBeam > 1 || fh.SubBeamsNumber > 1) ? 0 : (int)fh.BeamsPerFrame;   // только обычный B-кадр
-			g.samples = (int)fh.SamplesPerChannel - 2;                 // 2 отсчёта (4 байта) в начале строки — метка времени
-			g.pitchBytes = (int)fh.Pitch;
-			g.dzMm = pFrameInfo->SamplingTime * 1e-9 * 1540.0 / 2.0 * 1000.0;   // SamplingTime в нс (25 нс -> 0,01925 мм)
-			g.z0Mm = 0;
-			if (g.beams >= 2)
-			{
-				const double xa = pFrameInfo->UsgBeamVector[0].rpVector.StartPoint.x / 1000.0;           // мкм -> мм (запись 10.12: шаг 100 = 0,1 мм)
-				const double xb = pFrameInfo->UsgBeamVector[g.beams - 1].rpVector.StartPoint.x / 1000.0;
-				g.x0Mm = xa; g.xStepMm = (xb - xa) / (g.beams - 1); g.dxMm = fabs(g.xStepMm);
-				if (g.dxMm < 0.01 || g.dxMm > 2.0) { g.xStepMm = 0; g.dxMm = 0.1; }   // координаты лучей неправдоподобны: шаг 0,1 мм, привязка по долям поля
-				// 18.12 compound: steering angle of this subframe = Direction of its beam vectors (value * Num / Den, rad, as the RF recorder);
-				// different angles in one frame (WideView, trapezoid) -> angleOk = false: treated as 0 deg, as before
-				auto bx = std::make_shared<std::vector<double>>(g.beams);
-				double amin = 1e9, amax = -1e9;
-				for (int k = 0; k < g.beams; k++)
-				{
-					const auto& v = pFrameInfo->UsgBeamVector[k].rpVector;
-					const double den = (double)v.Direction.ScaleFactor.Denominator;
-					const double a = den != 0 ? (double)v.Direction.value * (double)v.Direction.ScaleFactor.Numerator / den : 0.0;
-					amin = min(amin, a); amax = max(amax, a);
-					(*bx)[k] = v.StartPoint.x / 1000.0;
-				}
-				g.angleOk = amax - amin <= 1e-6;
-				g.angleRad = g.angleOk ? 0.5 * (amin + amax) : 0.0;
-				g.beamX = bx;
-			}
-			m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
+			if (nSubFrameIndex < subN) { m_aci_sub_other++; m_aci_sub_last = nSubFrameIndex; }
+			else m_aci_sub_bad++;
 		}
+		AciIqGeom g;
+		if (aciIq && AciIqGeomFromRf(pFrameInfo, nSubFrameIndex, g))     // 21.12: geometry of this subframe (ScDisplay.cpp, same code as before + index)
+			m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
 		int nOffset = 0;
 		if (mode == SCAN_MODE_B)
 		{
@@ -14170,6 +14152,7 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 	if (s.g.dzMm > 0 && s.g.dxMm > 0) { m_lcc_geom_dz = s.g.dzMm; m_lcc_geom_dx = s.g.dxMm; }
 	std::wstring t = m_aci_on ? L"ACI chain: ON" : L"ACI chain: off (F2)";
 	if (m_aci_on && !m_own_on) t += L" - ScInterp output is off (F4), no image";
+	if (m_own_fallback) t += L"\n" + m_own_fallback_why;     // 21.12: "ACI: no output (reason ...)" / "Own display: compound not supported ..."
 	t += L"; " + ScLccStr(m_aci.lcc);
 	if (m_aci.lcc.on && s.lccWz > 0) { wchar_t bx[48]; swprintf_s(bx, L", box %dx%d", s.lccWz, s.lccWx); t += bx; }
 	// 15.12b: frame averaging / frozen frame
@@ -14215,11 +14198,74 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 	return t;
 }
 
+// 21.12 (TASK_artus_studio_compound_live_fix.md, item 3-4): own output watchdog, every PlanTick (200 ms), main thread.
+// Own output (ScInterp window, ACI or ScInterp lines) draws nothing for > 0.5 s while frames arrive (I+Q for ACI, scan converter input
+// otherwise) and not frozen -> own window hidden, full Usgfw2 picture, title + status line "ACI: no output (reason ...)", one beep.
+// ScInterp lines in the 2D format (B Compound) -> at once "Own display: compound not supported, Usgfw2 picture shown".
+// Back to the own picture when the own output has drawn again (it keeps computing into the hidden window).
+void CsampleDlg::ScOwnWatchdog(ULONGLONG now)
+{
+	if (!m_own_on || m_sc == NULL || data_view == NULL || !m_own.GetSafeHwnd())
+	{
+		m_wd_drawn = -1; m_wd_in = -1;
+		return;
+	}
+	const bool aci = m_aci_on;
+	if (aci != m_wd_aci) { m_wd_aci = aci; m_wd_drawn = -1; m_wd_in = -1; }
+	const long long drawn = m_own.Drawn();
+	const long long in = aci ? m_own.IqIn() : (long long)m_sc->FramesIn();
+	if (drawn != m_wd_drawn) { m_wd_drawn = drawn; m_wd_drawn_t = now; }
+	if (in != m_wd_in) { m_wd_in = in; m_wd_in_t = now; }
+	const bool acq = !IsFreeze() && now - m_wd_in_t < 500;
+	const ScFormat f = m_sc->GetFormat();
+	std::wstring why;
+	if (!aci && f.scan2D)
+		why = f.compound ? L"Own display: compound not supported, Usgfw2 picture shown"
+		                 : L"Own display: steering / virtual convex not supported, Usgfw2 picture shown";
+	else if (acq && now - m_wd_drawn_t > 500)
+		why = std::wstring(aci ? L"ACI: no output (reason: " : L"Own display: no output (reason: ") + m_own.StallHint() + L") - Usgfw2 picture shown";
+	if (!m_own_fallback)
+	{
+		if (why.empty()) return;
+		m_own_fallback = true; m_own_fallback_why = why; m_own_fallback_t = now;
+		m_own.ShowWindow(SW_HIDE);
+		ScApplyMixerRect(L"own output gives nothing");
+		SetWindowText(ScStudioTitle(why.c_str()));
+		m_sc_title_hold = now + 6000;
+		MessageBeep(MB_ICONEXCLAMATION);
+		ScLog(L"[OWN] %s; ACI %s, I/Q received %lld, scan converter input %ld, own frames drawn %lld; subframe angles (index:deg) %s",
+			why.c_str(), aci ? L"on" : L"off", m_own.IqIn(), m_sc->FramesIn(), drawn, m_own.SubAnglesStr().c_str());
+		return;
+	}
+	if (why.empty() && m_wd_drawn_t > m_own_fallback_t && now - m_wd_drawn_t < 500)
+	{	// the own output draws again
+		const std::wstring was = m_own_fallback_why;
+		m_own_fallback = false; m_own_fallback_why.clear();
+		m_own.ShowWindow(SW_SHOWNOACTIVATE);
+		m_own.SetWindowPos(&CWnd::wndTop, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		m_own.Invalidate(FALSE);
+		ScApplyMixerRect(L"own output draws again");
+		const std::wstring msg = std::wstring(aci ? L"ACI output restored - own picture shown" : L"Own display restored - own picture shown");
+		SetWindowText(ScStudioTitle(msg.c_str()));
+		m_sc_title_hold = now + 4000;
+		ScLog(L"[OWN] %s (was: %s); %.1f s on the Usgfw2 picture", msg.c_str(), was.c_str(), (now - m_own_fallback_t) / 1000.0);
+		return;
+	}
+	if (!why.empty() && why != m_own_fallback_why)
+	{	// other reason while the Usgfw2 picture is shown: text only, no new beep
+		m_own_fallback_why = why;
+		SetWindowText(ScStudioTitle(why.c_str()));
+		m_sc_title_hold = now + 6000;
+		ScLog(L"[OWN] %s (still on the Usgfw2 picture)", why.c_str());
+	}
+}
+
 void CsampleDlg::ScAciTick()
 {
 	if (!m_aci_page.GetSafeHwnd()) return;
 	ScWdScope wd_(L"ScAciTick (ACI chain)");
 	const ULONGLONG now = GetTickCount64();
+	ScOwnWatchdog(now);     // 21.12: every 200 ms
 	// калибровка: ход сбора и тайм-аут
 	if (m_own.CalibBusy())
 	{
@@ -14313,12 +14359,14 @@ void CsampleDlg::ScAciTick()
 		m_comp_log_t = now;
 		const AciCompStatus c = m_own.GetCompStatus(1);
 		{ const std::string cj = ScCompJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_comp_meta_json = cj; }
-		if (c.steeredIn > 0 || m_aci_sub_other.load() > 0)
+		if (c.steeredIn > 0 || m_aci_sub_other.load() > 0 || m_aci_sub_bad.load() > 0)
 			ScLog(L"[COMPOUND] %s; compound %.2f / max %.2f ms per output (P of the new subframe %.2f ms), %lld outputs in 5 s; since start: outputs %lld, waiting for the full set %lld, "
 				L"set without 0 deg %lld, buffer resets %lld (last: %s); steered subframes received %lld, ignored (compound off) %lld; I/Q received %lld (to FA thread %lld); "
-				L"frames with nSubFrameIndex != 0 (not used) %lld (last index %d)",
+				L"subframes with nSubFrameIndex != 0 (21.12: given to the ACI chain) %lld (last index %d), index >= SubFramesNumber %d (not used) %lld; subframe angles (index:deg) %s; "
+				L"calibration / capture: steered subframes skipped %lld; own output: %s",
 				ScCompStatusLine(c).c_str(), c.msAvg, c.msMax, c.pMsAvg, c.msN, c.outputs, c.waiting, c.noZero, c.resets, c.lastReset.empty() ? L"-" : c.lastReset.c_str(),
-				c.steeredIn, c.ignored, m_own.IqIn(), m_own.FaQueued(), m_aci_sub_other.load(), m_aci_sub_last.load());
+				c.steeredIn, c.ignored, m_own.IqIn(), m_own.FaQueued(), m_aci_sub_other.load(), m_aci_sub_last.load(), m_aci_sub_n.load(), m_aci_sub_bad.load(),
+				m_own.SubAnglesStr().c_str(), m_own.CalibSteeredSkipped(), m_own_fallback ? m_own_fallback_why.c_str() : L"own picture");
 	}
 }
 
