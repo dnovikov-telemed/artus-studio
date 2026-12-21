@@ -21,7 +21,7 @@ struct ScCalGridUi
 	struct Item { std::wstring text; bool on = true; bool enabled = true; };
 	std::vector<Item> freq, focus, power, dens;
 	std::wstring depthText;
-	int positions = 3;          // 1..4
+	int positions = 3;          // 1..8 (21.12)
 	int rawFrames = 5;          // 0 = do not save
 };
 

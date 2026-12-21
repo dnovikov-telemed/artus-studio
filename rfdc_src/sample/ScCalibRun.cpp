@@ -166,7 +166,7 @@ void CsampleDlg::ScCalLoadIni()
 {
 	const std::wstring& f = m_sc_ini;
 	m_cal_root = CalIniStr(f, L"dir", L"C:\\rx\\calib");
-	m_cal.npos = (std::max)(1, (std::min)(4, (int)CalIniD(f, L"positions", 3)));
+	m_cal.npos = (std::max)(1, (std::min)(8, (int)CalIniD(f, L"positions", 3)));	// 21.12: 1..8
 	m_cal.raw = (std::max)(0, (std::min)(20, (int)CalIniD(f, L"raw_frames", 5)));
 	m_cal.skip = (std::max)(0, (int)CalIniD(f, L"skip_frames", 10));
 	m_cal.frames = (std::max)(2, (int)CalIniD(f, L"frames", 20));

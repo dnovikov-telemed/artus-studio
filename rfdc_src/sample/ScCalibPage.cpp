@@ -72,9 +72,9 @@ BOOL CScCalibPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CF
 	firstBelow = m_lDepth.GetSafeHwnd();
 	y += lh + S(4);
 	mk(m_lPos, L"Positions:", M, lw, lh, font, SS_LEFT | SS_CENTERIMAGE);
-	m_cbPos.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + S(48), y + S(140)), this, 3232);
+	m_cbPos.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + S(48), y + S(220)), this, 3232);
 	m_cbPos.SetFont(font);
-	for (auto t : { L"1", L"2", L"3", L"4" }) m_cbPos.AddString(t);
+	for (auto t : { L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" }) m_cbPos.AddString(t);	// 21.12: 1..8
 	const int xr = M + lw + S(64), wr = M + W - S(52) - xr;
 	mk(m_lRaw, L"Raw I+Q frames per point and position:", xr, wr, lh, font, SS_RIGHT | SS_CENTERIMAGE);
 	m_cbRaw.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + W - S(48), y, M + W, y + S(180)), this, 3233);
@@ -173,7 +173,7 @@ void CScCalibPage::SetGrid(const ScCalGridUi& g)
 	put(m_cF, kMaxFreq, g.freq); put(m_cFo, kMaxFocus, g.focus); put(m_cP, kMaxPower, g.power); put(m_cD, kMaxDens, g.dens);
 	Layout((int)g.freq.size(), (int)g.focus.size(), (int)g.power.size(), (int)g.dens.size());
 	m_lDepth.SetWindowText(g.depthText.c_str());
-	m_cbPos.SetCurSel((std::max)(0, (std::min)(3, g.positions - 1)));
+	m_cbPos.SetCurSel((std::max)(0, (std::min)(7, g.positions - 1)));
 	const int raws[] = { 0, 1, 2, 5, 10, 20 }; int ri = 3;
 	for (int i = 0; i < 6; i++) if (raws[i] == g.rawFrames) ri = i;
 	m_cbRaw.SetCurSel(ri);
