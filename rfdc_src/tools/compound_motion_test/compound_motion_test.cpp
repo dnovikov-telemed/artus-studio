@@ -1,4 +1,6 @@
 // compound_motion_test.cpp - offline checks of the AciCompound motion gate (C:\rx\tasks\...\TASK_artus_studio_compound_motion_gate.md, section 3).
+// 22.12 (TASK_artus_studio_compound_gate_fill.md): 1) with the new defaults (gate_fill 1, 4 mm, gate_edge_mm 2) vs test_vectors_compound_gate_fill;
+//   2) gate_fill 0, gate_edge_mm 0 vs the b652378 vectors (test_vectors_compound_motion); 3) time <= 2.5 ms.
 // compound_motion_test.exe <out dir>
 //  1) C++ vs Python reference (C:\rx\aci_chain\compound_motion.py, vectors C:\rx\aci_chain\test_vectors_compound_motion):
 //     rolling buffer from subframe 0, outputs after subframes 5, 8, 11 of the rest (COMP1 a10, Leeds) and in vivo (COMP1 20.01.41) recordings:
@@ -79,21 +81,27 @@ int wmain(int argc, wchar_t** argv)
 	const std::wstring out = argc > 1 ? argv[1] : L"C:\\rx\\results\\compound_motion";
 	CreateDirectoryW(out.c_str(), NULL);
 	_wfopen_s(&g_rep, (out + L"\\compound_motion_test.txt").c_str(), L"w");
-	P("compound_motion_test - offline checks of the AciCompound motion gate (TASK_artus_studio_compound_motion_gate.md, section 3)\n\n");
+	P("compound_motion_test - offline checks of the AciCompound motion gate (TASK_artus_studio_compound_motion_gate.md, section 3; 22.12 TASK_artus_studio_compound_gate_fill.md)\n\n");
 	const wchar_t* noiseFile = L"C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv";
 	std::vector<double> nz, nv;
 	if (!ReadNoise(noiseFile, nz, nv)) { P("ERROR: cannot read the noise profile %ls\n", noiseFile); return 2; }
-	const std::wstring vec = L"C:\\rx\\aci_chain\\test_vectors_compound_motion\\";
 	const double dz = 0.01925;
 	struct Rec { const char* name; const wchar_t* path; } recs[2] = {
 		{ "rest", L"C:\\rx\\recordings\\COMP1\\ArtUs_20261217\\17.50.11_17-12-2026_L15-7H40-A5-a10.bin" },
 		{ "vivo", L"C:\\rx\\recordings\\COMP1\\20.01.41_21-12-2026_L15-7H40-A5.bin" } };
 	const int idx[3] = { 5, 8, 11 };
-	AciCompParams cp;     // defaults: gate on, block 2 mm, c 0.90 / 0.60, release 3 cycles, snr 16 dB = compound_motion.py DEFAULTS
-	P("parameters: motion_gate %d, block %g mm, c_hi %g, c_lo %g, release %g cycles, snr %g dB; noise %ls (%d points)\n\n",
-		cp.gate ? 1 : 0, cp.gateBlockMm, cp.gateCHi, cp.gateCLo, cp.gateReleaseCycles, cp.gateSnrDb, noiseFile, (int)nz.size());
+	AciCompParams cpNew;  // defaults: gate on, block 2 mm, c 0.90 / 0.60, release 3 cycles, snr 16 dB, 22.12 fill 1, fill 4 mm, edge 2 mm = compound_motion.py DEFAULTS
+	AciCompParams cpOld = cpNew; cpOld.gateFill = false; cpOld.gateEdgeMm = 0;   // = b652378 (DEFAULTS_B652378)
 	std::vector<Rf5Frame> vivoFr;
-	P("1) C++ vs Python (compound_motion.py), outputs after subframes 5, 8, 11 (rolling buffer from subframe 0, 36 ms apart)\n");
+	for (int pass = 0; pass < 2; pass++)
+	{
+	const AciCompParams& cp = pass == 0 ? cpNew : cpOld;
+	const std::wstring vec = pass == 0 ? L"C:\\rx\\aci_chain\\test_vectors_compound_gate_fill\\" : L"C:\\rx\\aci_chain\\test_vectors_compound_motion\\";
+	P("%s parameters: motion_gate %d, block %g mm, c_hi %g, c_lo %g, release %g cycles, snr %g dB, gate_fill %d, gate_fill_mm %g, gate_edge_mm %g; noise %ls (%d points); vectors %ls\n",
+		pass == 0 ? "1)" : "\n2)", cp.gate ? 1 : 0, cp.gateBlockMm, cp.gateCHi, cp.gateCLo, cp.gateReleaseCycles, cp.gateSnrDb, cp.gateFill ? 1 : 0, cp.gateFillMm, cp.gateEdgeMm,
+		noiseFile, (int)nz.size(), vec.c_str());
+	P("   C++ vs Python (compound_motion.py%s), outputs after subframes 5, 8, 11 (rolling buffer from subframe 0, 36 ms apart)\n",
+		pass == 0 ? ", new defaults" : " with fill=0, edge_mm=0: the b652378 vectors");
 	for (const Rec& r : recs)
 	{
 		std::vector<Rf5Frame> fr;
@@ -128,18 +136,20 @@ int wmain(int argc, wchar_t** argv)
 					if (mpix[t] == 0.0f) { zero++; if (L[t] == L0[t]) same++; }
 				}
 				mmean /= L.size(); mpy /= L.size();
-				P("   %s subframe %2d (%+.0f deg): max |dL| C++ - Python %.5f dB (row %zu, beam %zu); max |dm| %.5f; mean m C++ %.4f / Python %.4f; gate %.2f ms, noise blocks %d / %d;\n"
+				P("   %s subframe %2d (%+.0f deg): max |dL| C++ - Python %.5f dB (row %zu, beam %zu); max |dm| %.5f; mean m C++ %.4f / Python %.4f; gate %.2f ms, noise blocks %d / %d (median fill %d);\n"
 					"      gate off: max |dL| vs Python L_compound %.5f dB; where m = 0 (%lld px) gate on == gate off bitwise: %lld px\n",
-					r.name, k, fr[k].pos[2] / 1e6 * 57.29577951, dl, at / B, at % B, dm, mmean, mpy, c.GateMs(), c.GateNoiseBlocks(), c.GateBlocks(), dl0, zero, same);
+					r.name, k, fr[k].pos[2] / 1e6 * 57.29577951, dl, at / B, at % B, dm, mmean, mpy, c.GateMs(), c.GateNoiseBlocks(), c.GateBlocks(), c.GateFillMedianBlocks(), dl0, zero, same);
 				Check(dl <= 0.05 && dm <= 0.01, "C++ = Python: max |dL| <= 0.05 dB, max |dm| <= 0.01");
 				Check(dl0 <= 0.01 && same == zero, "gate off = compound without the gate (<= 0.01 dB); m = 0 -> the same output bitwise");
 			}
 		}
 		(void)S;
-		if (!strcmp(r.name, "vivo")) vivoFr.swap(fr);
+		if (!strcmp(r.name, "vivo") && vivoFr.empty()) vivoFr.swap(fr);
+	}
 	}
 	// 3) timing on the in vivo frames (the gate works there): one output with gate - without gate
-	P("\n3) time of the gate, 2595 x 384, 4 threads, in vivo subframes (cyclic 3..11), 300 outputs each\n");
+	P("\n3) time of the gate (new defaults: fill + edge), 2595 x 384, 4 threads, in vivo subframes (cyclic 3..11), 300 outputs each\n");
+	const AciCompParams& cp = cpNew;
 	if (vivoFr.size() >= 12)
 	{
 		double meanOn = 0, meanOff = 0, gms = 0, gmx = 0, mxOn = 0;
@@ -165,7 +175,7 @@ int wmain(int argc, wchar_t** argv)
 			if (mode == 0) P("   gate part in Add (L + block correlation + map): mean %.2f ms, max %.2f ms; gate active %s\n", gms, gmx, c.GateActive() ? "yes" : "NO");
 		}
 		P("   gate cost per subframe = (with) - (without) = %.2f ms\n", meanOn - meanOff);
-		Check(meanOn - meanOff <= 2.0, "motion gate <= 2 ms per subframe");
+		Check(meanOn - meanOff <= 2.5, "motion gate (with fill and edge) <= 2.5 ms per subframe");
 	}
 	else { P("   ERROR: no in vivo frames\n"); g_fail++; }
 	P("\nRESULT: %s (failures %d)\n", g_fail ? "FAILED" : "ALL CHECKS PASSED", g_fail);

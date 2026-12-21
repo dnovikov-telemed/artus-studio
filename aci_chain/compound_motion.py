@@ -15,6 +15,16 @@
 #  4) pixel map m(i, j): bilinear on the 0 deg block centres (clamped); output P_out = (1 - m) P_compound + m P_newest,
 #     P_newest - the newest subframe covering the pixel, on the 0 deg grid with the compound geometry (cos th, offset, level correction);
 #     L_out = 20 lg(sqrt(P_out) + level_floor).
+# 22.12 (TASK_artus_studio_compound_gate_fill.md):
+#  5) fill (fill=1): noise blocks are not "stationary" any more - their raw m = normalized Gaussian convolution over the reliable
+#     (non-noise) blocks of the same subframe: sum(w m) / sum(w), w = exp(-d^2 / (2 fill_mm^2)), d - distance of block centres in mm,
+#     only blocks with d <= 2 fill_mm (8 mm); no reliable block within 2 fill_mm -> median m of all reliable blocks of the subframe;
+#     no reliable block at all -> 0 (as before). Then the same Gaussian sigma = block_mm, 0 deg grid, time as in 2), 3).
+#  6) edge (edge_mm > 0): P_newest near the coverage edge of a steered subframe goes smoothly to the next newest subframe covering the
+#     point (in the end the 0 deg one): layers in the order of time, newest = newest + w (W - newest),
+#     w = clip(min(lateral distance to the beam edge, depth distance to the last sample) / edge_mm, 0, 1) inside the coverage, 0 outside;
+#     lateral distance = min(cj, B-1-cj) * |step| (mm), depth distance = (S-1-ci) * dz. edge_mm = 0: hard switch (as b652378).
+#  fill=0 and edge_mm=0 give the b652378 output exactly.
 import numpy as np
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +32,8 @@ from compound import warp
 
 # snr_db: the task gives 6 dB; on the static Leeds recording (17.12) blocks 9..17 dB above the noise (40..49 mm) have c 0.77..0.87
 # (dark speckle points are in the noise) -> 22 % of the image "moving". 16 dB: 0 % (results\artus_studio_compound_motion_gate.md, sweep)
-DEFAULTS = dict(block_mm=2.0, c_hi=0.90, c_lo=0.60, release_cycles=3.0, snr_db=16.0)
+DEFAULTS = dict(block_mm=2.0, c_hi=0.90, c_lo=0.60, release_cycles=3.0, snr_db=16.0, fill=1, fill_mm=4.0, edge_mm=2.0)
+DEFAULTS_B652378 = dict(DEFAULTS, fill=0, edge_mm=0.0)
 
 
 def rnd(v):
@@ -108,6 +119,53 @@ def block_corr(Ln, Lp, Pn, grid, dz, z0, noise, p):
     return c, nz, m, lev
 
 
+def fill_noise(m, nz, grid, dz, step, fill_mm):
+    """22.12: raw m of noise blocks from the reliable blocks (normalized Gaussian, radius 2 fill_mm; else median of reliable)."""
+    ok = ~nz
+    if not nz.any() or not ok.any():
+        return m, 0
+    Z = grid.cz * dz; X = grid.cx * abs(step)
+    zi, xi = np.nonzero(nz); zr, xr = np.nonzero(ok)
+    mr = m[zr, xr]
+    sig = float(fill_mm); rad2 = (2.0 * sig) ** 2
+    dzm = Z[zi][:, None] - Z[zr][None, :]; dxm = X[xi][:, None] - X[xr][None, :]
+    d2 = dzm * dzm + dxm * dxm
+    w = np.where(d2 <= rad2, np.exp(-0.5 * d2 / (sig * sig)), 0.0) if sig > 0 else (d2 == 0).astype(np.float64)
+    sw = w.sum(axis=1)
+    med = float(np.median(mr))
+    out = m.copy()
+    out[zi, xi] = np.where(sw > 0, (w * mr[None, :]).sum(axis=1) / np.where(sw > 0, sw, 1.0), med)
+    return out, int((sw <= 0).sum())
+
+
+def edge_weight(xb, th, dz, xg, zg, d, geom, S, B, edge_mm):
+    """22.12: weight of a steered subframe in P_newest on the grid zg x xg (as warp): 0 outside, ramps to 1 over edge_mm inside."""
+    Z = zg[:, None].astype(np.float64); X = xg[None, :].astype(np.float64)
+    if geom == 'corrected':
+        r = Z / np.cos(th); xo = X - Z * np.tan(th) + d
+    else:
+        r = Z + 0 * X; xo = X - Z * np.sin(th)
+    ci = r / dz
+    step = (xb[-1] - xb[0]) / (len(xb) - 1)
+    cj = (xo - xb[0]) / step
+    valid = (ci >= 0) & (ci <= S - 1) & (cj >= 0) & (cj <= B - 1)
+    if edge_mm <= 0:
+        return valid.astype(np.float64)
+    dl = np.minimum(cj, (B - 1) - cj) * abs(step)
+    dr = ((S - 1) - ci) * dz
+    w = np.clip(np.minimum(dl, dr) / edge_mm, 0.0, 1.0)
+    return np.where(valid, w, 0.0)
+
+
+def signed_edge_mm(xb, th, dz, xg, zg, d, geom, B):
+    """signed lateral distance (mm) to the beam edge of a steered subframe on the 0 deg grid: > 0 inside, < 0 outside (checks)."""
+    Z = zg[:, None].astype(np.float64); X = xg[None, :].astype(np.float64)
+    xo = (X - Z * np.tan(th) + d) if geom == 'corrected' else (X - Z * np.sin(th))
+    step = (xb[-1] - xb[0]) / (len(xb) - 1)
+    cj = (xo - xb[0]) / step
+    return np.minimum(cj, (B - 1) - cj) * abs(step)
+
+
 class MotionGate:
     def __init__(self, p=None, noise=None):
         self.p = dict(DEFAULTS); self.p.update(p or {})
@@ -127,6 +185,10 @@ class MotionGate:
         prev = self.prevL.get(key)
         if prev is not None and prev.shape == L.shape:
             c, nz, m, lev = block_corr(L, prev, P, g, dz, z0, self.noise, self.p)
+            m_reliable = m
+            nmed = 0
+            if self.p.get('fill', 0):
+                m, nmed = fill_noise(m, nz, g, dz, step, self.p['fill_mm'])
             ms = smooth(m, g.sig_z, g.sig_x)
             # onto the 0 deg block grid
             step0 = (ref_bx[-1] - ref_bx[0]) / (B - 1)
@@ -141,7 +203,7 @@ class MotionGate:
             mm = bilin(ms, np.broadcast_to(fz, (g.nbz, g.nbx)), np.broadcast_to(fx, (g.nbz, g.nbx)))
             a = np.exp(-1.0 / (self.p['release_cycles'] * n_angles))
             self.M = np.where(mm >= self.M, mm, mm + (self.M - mm) * a)
-            info = dict(c=c, noise=nz, m_raw=m, m_smooth=ms, m_map=mm, key=key)
+            info = dict(c=c, noise=nz, m_raw=m_reliable, m_filled=m, fill_median_blocks=nmed, m_smooth=ms, m_map=mm, key=key)
         self.prevL[key] = L
         self.grid = g
         self.last = info
@@ -188,7 +250,13 @@ def run(frames, dz, offsets, level=(0.417, 0.05657), floor=0.5, gate_p=None, noi
             if geom == 'corrected' and level is not None:
                 W = W * (10.0 ** ((level[0] + level[1] * zg) / 10.0))[:, None]
             acc += W; n += v
-            if tk > t0: newest = np.where(v, W, newest)
+            if tk > t0:
+                em = gm.p.get('edge_mm', 0.0) if gate else 0.0
+                if em > 0:
+                    wgt = edge_weight(xbk, thk, dz, xg, zg, d, geom, S, B, em)
+                    newest = newest + wgt * (W - newest)
+                else:
+                    newest = np.where(v, W, newest)
         Pc = acc / np.maximum(n, 1)
         if gate:
             m = gm.pixel_map(S, B).astype(np.float64)

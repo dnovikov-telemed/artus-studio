@@ -8,6 +8,8 @@
 //   Pc = sum(P) / n, n - subframes covering the point; L = 20 lg(sqrt(Pc) + level_floor).
 // 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md, reference C:\rx\aci_chain\compound_motion.py): block correlation of each
 //   subframe with the previous one of its angle -> map m on the 0 deg grid -> P_out = (1 - m) P_compound + m P_newest (tools\compound_motion_test).
+// 22.12 (TASK_artus_studio_compound_gate_fill.md): noise blocks get m from the reliable ones (gate_fill), P_newest blends smoothly at the
+//   coverage edge of the newest steered subframe (gate_edge_mm). gate_fill = 0 and gate_edge_mm = 0 -> the b652378 output.
 // No UI / SDK dependencies: the same file is built into ArtUs Studio and tools\compound_test.
 #pragma once
 #include <vector>
@@ -40,6 +42,10 @@ struct AciCompParams
 	double gateReleaseCycles = 3.0;            // gate_release_cycles: release time constant, cycles
 	double gateSnrDb = 16.0;                   // gate_snr_db: blocks below noise + this are stationary (task: 6; 16 - see the report)
 	bool showMotion = false;                   // show_motion: tint of blocks with m > 0.5 (display only)
+	// 22.12 (TASK_artus_studio_compound_gate_fill.md; compound_motion.py fill_noise / edge_weight)
+	bool gateFill = true;                      // gate_fill: noise blocks get m from the reliable blocks around (0 - stationary, as b652378)
+	double gateFillMm = 4.0;                   // gate_fill_mm: Gaussian sigma of that fill, radius 2 sigma; none there -> median of reliable
+	double gateEdgeMm = 2.0;                   // gate_edge_mm: P_newest goes smoothly to the next subframe over this width at the coverage edge (0 - hard)
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
 	std::wstring OffsetsText() const;          // "-10:0.234,10:-0.206"
@@ -112,6 +118,7 @@ public:
 	double GateMs() const { return m_msGate; }             // last subframe: L + block correlation + map update (the blend is in LastWarpMs)
 	double GateMean() const;                               // mean of the block map M (share of the image in motion)
 	int GateNoiseBlocks() const { return m_gNoise; }       // blocks of the last update below noise + gate_snr_db
+	int GateFillMedianBlocks() const { return m_gFillMed; } // 22.12: noise blocks of the last update filled with the median (no reliable block within 2 gate_fill_mm)
 	int GateBlocks() const { return m_gg.nbz * m_gg.nbx; }
 	void GetGateMap(AciGateMap& m) const;
 	void SetPixelMapOut(std::vector<float>* p) { m_mOut = p; }   // tests: pixel map m [S][B] of every output (0 without the gate)
@@ -132,7 +139,7 @@ private:
 	void GateUpdate(const Slot& sl, const std::vector<float>& Lnew, const Slot* ref);
 	static double FracIdx(const std::vector<double>& c, double f);
 	double NoiseAt(double r) const;
-	struct RowMap { int i0; float fi; double shift; float lev; bool ok; };   // per output row of one steered subframe
+	struct RowMap { int i0; float fi; double shift; float lev; bool ok; float wr; };   // per output row of one steered subframe; wr - 22.12 edge weight of the depth edge
 	void ToP(const AciCompSub& s, std::vector<float>& P);
 	bool Calc(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 	void PrepMaps(const std::vector<const Slot*>& sl);
@@ -167,7 +174,8 @@ private:
 	std::vector<double> m_gM;                  // block map on the 0 deg grid [nbz][nbx]
 	std::vector<double> m_gC;                  // last block correlations
 	std::vector<double> m_gS;                  // block sums [7][nbz*nbx] (scratch)
-	int m_gNoise = 0;
+	int m_gNoise = 0, m_gFillMed = 0;
+	std::vector<double> m_mapStep;             // 22.12: |beam step| mm of each steered subframe of m_maps (edge weight)
 	bool m_gateUse = false;
 	double m_msGate = 0;
 	std::vector<float> m_Lnew;

@@ -14708,8 +14708,14 @@ static const char* kCompIniBlock =
 	"gate_c_lo=0.60\r\n"
 	"; release of m, cycles of subframes (attack at once)\r\n"
 	"gate_release_cycles=3\r\n"
-	"; blocks below noise + gate_snr_db (noise_*.csv of the active set) are stationary (task: 6; 16 = no false motion on the static Leeds phantom)\r\n"
+	"; blocks below noise + gate_snr_db (noise_*.csv of the active set) are noise blocks: no own correlation (task: 6; 16 = no false motion on the static Leeds phantom)\r\n"
 	"gate_snr_db=16\r\n"
+	"; 22.12 (TASK_artus_studio_compound_gate_fill.md): 1 - noise blocks take m from the reliable blocks around (Gaussian gate_fill_mm,\r\n"
+	"; radius 2 gate_fill_mm; none there - median of the frame); 0 - noise blocks are stationary (as on 21.12)\r\n"
+	"gate_fill=1\r\n"
+	"gate_fill_mm=4\r\n"
+	"; width of the smooth transition of the newest subframe at its coverage edge, mm (0 - hard switch, as on 21.12)\r\n"
+	"gate_edge_mm=2\r\n"
 	"; 1 - tint blocks with m > 0.5 (light amber) to see where the gate works\r\n"
 	"show_motion=0\r\n";
 
@@ -14779,6 +14785,9 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		ScIni::PutDefault(L"compound", L"gate_release_cycles", L"3");
 		ScIni::PutDefault(L"compound", L"gate_snr_db", L"16");
 		ScIni::PutDefault(L"compound", L"show_motion", L"0");
+		ScIni::PutDefault(L"compound", L"gate_fill", L"1");          // 22.12 TASK_artus_studio_compound_gate_fill.md
+		ScIni::PutDefault(L"compound", L"gate_fill_mm", L"4");
+		ScIni::PutDefault(L"compound", L"gate_edge_mm", L"2");
 		auto flag = [&](const wchar_t* key, bool def, bool& dst)
 		{
 			GetPrivateProfileStringW(L"compound", key, def ? L"1" : L"0", b, 512, f);
@@ -14787,11 +14796,14 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		};
 		flag(L"motion_gate", def.gate, c.gate);
 		flag(L"show_motion", def.showMotion, c.showMotion);
-		const K gk[5] = { { L"gate_block_mm", def.gateBlockMm, 0.5, 10, &c.gateBlockMm },
+		flag(L"gate_fill", def.gateFill, c.gateFill);
+		const K gk[7] = { { L"gate_block_mm", def.gateBlockMm, 0.5, 10, &c.gateBlockMm },
 		                  { L"gate_c_hi", def.gateCHi, 0.05, 1, &c.gateCHi },
 		                  { L"gate_c_lo", def.gateCLo, -1, 0.99, &c.gateCLo },
 		                  { L"gate_release_cycles", def.gateReleaseCycles, 0.1, 50, &c.gateReleaseCycles },
-		                  { L"gate_snr_db", def.gateSnrDb, 0, 40, &c.gateSnrDb } };
+		                  { L"gate_snr_db", def.gateSnrDb, 0, 40, &c.gateSnrDb },
+		                  { L"gate_fill_mm", def.gateFillMm, 0.5, 20, &c.gateFillMm },
+		                  { L"gate_edge_mm", def.gateEdgeMm, 0, 10, &c.gateEdgeMm } };
 		for (const K& k : gk)
 		{
 			GetPrivateProfileStringW(L"compound", k.k, L"", b, 512, f);
@@ -14826,10 +14838,13 @@ void CsampleDlg::ScCompSaveIni()
 std::wstring CsampleDlg::ScCompParamStr()
 {
 	wchar_t b[600];
-	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s; motion gate %s (block %g mm, c %.2f..%.2f, release %g cycles, snr %g dB)%s",
+	wchar_t fe[120];     // 22.12 gate_fill / gate_edge_mm
+	if (m_comp.gateFill) swprintf_s(fe, L", fill %g mm", m_comp.gateFillMm); else wcscpy_s(fe, L", fill off");
+	{ const size_t n = wcslen(fe); if (m_comp.gateEdgeMm > 0) swprintf_s(fe + n, 120 - n, L", edge %g mm", m_comp.gateEdgeMm); else wcscat_s(fe, L", edge off"); }
+	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s; motion gate %s (block %g mm, c %.2f..%.2f, release %g cycles, snr %g dB%s)%s",
 		m_comp.enabled ? L"ON" : L"off", AciCompGeomTitle(m_comp.geom),
 		m_comp.OffsetsText().c_str(), m_comp.offsetsFreqHz / 1e6, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS,
-		m_comp.gate ? L"ON" : L"off", m_comp.gateBlockMm, m_comp.gateCLo, m_comp.gateCHi, m_comp.gateReleaseCycles, m_comp.gateSnrDb,
+		m_comp.gate ? L"ON" : L"off", m_comp.gateBlockMm, m_comp.gateCLo, m_comp.gateCHi, m_comp.gateReleaseCycles, m_comp.gateSnrDb, fe,
 		m_comp.showMotion ? L", show_motion 1" : L"");
 	return b;
 }
@@ -14916,10 +14931,14 @@ std::string CsampleDlg::ScCompJson()
 		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored);
 	j += b;
 	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md)
-	sprintf_s(b, ", \"motion_gate\": {\"on\": %s, \"active\": %s, \"block_mm\": %g, \"c_hi\": %g, \"c_lo\": %g, \"release_cycles\": %g, \"snr_db\": %g, \"show_motion\": %s, "
+	// 22.12 (TASK_artus_studio_compound_gate_fill.md): fill, fill_mm, edge_mm and the rule
+	sprintf_s(b, ", \"motion_gate\": {\"on\": %s, \"active\": %s, \"block_mm\": %g, \"c_hi\": %g, \"c_lo\": %g, \"release_cycles\": %g, \"snr_db\": %g, \"fill\": %s, \"fill_mm\": %g, \"edge_mm\": %g, \"show_motion\": %s, "
 		"\"noise_profile\": %s, \"motion_mean_5s\": %.4f, \"motion_last\": %.4f, \"noise_blocks\": %d, \"blocks\": %d, "
-		"\"rule\": \"P_out = (1 - m) P_compound + m P_newest; m = clip((c_hi - c) / (c_hi - c_lo), 0, 1), c - correlation of L = 10 lg(P + 1) of the subframe and the previous one of its angle in blocks; blocks below noise + snr_db: m = 0; Gaussian sigma block_mm; attack at once, release release_cycles cycles\"}}",
+		"\"rule\": \"P_out = (1 - m) P_compound + m P_newest; m = clip((c_hi - c) / (c_hi - c_lo), 0, 1), c - correlation of L = 10 lg(P + 1) of the subframe and the previous one of its angle in blocks; "
+		"blocks below noise + snr_db: fill ? sum(w m) / sum(w) over the other blocks within 2 fill_mm (Gaussian fill_mm; none - median) : m = 0; Gaussian sigma block_mm; attack at once, release release_cycles cycles; "
+		"P_newest: newest subframe covering the pixel, blended to the next one over edge_mm at its coverage edge\"}}",
 		m_comp.gate ? "true" : "false", applied && m_comp.gate && s.gateActive ? "true" : "false", m_comp.gateBlockMm, m_comp.gateCHi, m_comp.gateCLo, m_comp.gateReleaseCycles, m_comp.gateSnrDb,
+		m_comp.gateFill ? "true" : "false", m_comp.gateFillMm, m_comp.gateEdgeMm,
 		m_comp.showMotion ? "true" : "false", s.gateNoise ? "true" : "false", s.gateMean5s, s.gateMeanLast, s.gateNoiseBlocks, s.gateBlocks);
 	j += b;
 	return j;
