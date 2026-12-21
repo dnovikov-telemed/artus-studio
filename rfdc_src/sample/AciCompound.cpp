@@ -25,6 +25,21 @@ static inline __m128 Db20Sqrt4(__m128 p, __m128 fl)
 	return _mm_mul_ps(_mm_add_ps(e, _mm_mul_ps(t, pl)), _mm_set1_ps(6.020599913279624f));
 }
 
+// 21.12 motion gate: 10 lg(x) for 4 values x > 0 (the same series as Db20Sqrt4)
+static inline __m128 Db10_4(__m128 x)
+{
+	const __m128i b = _mm_castps_si128(x);
+	const __m128 e = _mm_cvtepi32_ps(_mm_sub_epi32(_mm_srli_epi32(b, 23), _mm_set1_epi32(127)));
+	const __m128 m = _mm_castsi128_ps(_mm_or_si128(_mm_and_si128(b, _mm_set1_epi32(0x007FFFFF)), _mm_set1_epi32(0x3F800000)));
+	const __m128 one = _mm_set1_ps(1.0f);
+	const __m128 t = _mm_div_ps(_mm_sub_ps(m, one), _mm_add_ps(m, one)), t2 = _mm_mul_ps(t, t);
+	__m128 pl = _mm_add_ps(_mm_set1_ps(0.4121985831111324f), _mm_mul_ps(t2, _mm_set1_ps(0.3205989f)));
+	pl = _mm_add_ps(_mm_set1_ps(0.5770780163555854f), _mm_mul_ps(t2, pl));
+	pl = _mm_add_ps(_mm_set1_ps(0.9617966939259756f), _mm_mul_ps(t2, pl));
+	pl = _mm_add_ps(_mm_set1_ps(2.8853900817779268f), _mm_mul_ps(t2, pl));
+	return _mm_mul_ps(_mm_add_ps(e, _mm_mul_ps(t, pl)), _mm_set1_ps(3.010299956639812f));
+}
+
 const wchar_t* AciCompGeomName(int g) { return g == ACI_COMP_NAIVE ? L"naive" : L"corrected"; }
 const wchar_t* AciCompGeomTitle(int g) { return g == ACI_COMP_NAIVE ? L"Naive" : L"Corrected"; }
 int AciCompGeomFromName(const wchar_t* s)
@@ -37,7 +52,9 @@ int AciCompGeomFromName(const wchar_t* s)
 
 bool AciCompParams::operator==(const AciCompParams& o) const
 {
-	return enabled == o.enabled && geom == o.geom && offsets == o.offsets && offsetsFreqHz == o.offsetsFreqHz && a0 == o.a0 && a1 == o.a1 && cycleTimeoutS == o.cycleTimeoutS;
+	// show_motion is display only: not compared (changing it does not reset the buffer)
+	return enabled == o.enabled && geom == o.geom && offsets == o.offsets && offsetsFreqHz == o.offsetsFreqHz && a0 == o.a0 && a1 == o.a1 && cycleTimeoutS == o.cycleTimeoutS
+		&& gate == o.gate && gateBlockMm == o.gateBlockMm && gateCHi == o.gateCHi && gateCLo == o.gateCLo && gateReleaseCycles == o.gateReleaseCycles && gateSnrDb == o.gateSnrDb;
 }
 
 std::wstring AciCompParams::OffsetsText() const
@@ -126,6 +143,7 @@ AciCompound::~AciCompound() { StopPool(); }
 
 void AciCompound::Configure(const AciCompParams& p, double freqHz, float levelFloor, float bias)
 {
+	m_p.showMotion = p.showMotion;
 	if (p == m_p && freqHz == m_freqHz && levelFloor == m_floor && bias == m_bias) return;
 	const bool first = m_slots.empty() && !m_setKnown;
 	m_p = p; m_freqHz = freqHz; m_floor = levelFloor; m_bias = bias;
@@ -136,8 +154,221 @@ void AciCompound::Configure(const AciCompParams& p, double freqHz, float levelFl
 void AciCompound::Reset(const wchar_t* why)
 {
 	m_slots.clear(); m_set.clear(); m_setKnown = false; m_geoSet = false;
+	m_gM.clear(); m_gC.clear(); m_ggOk = false; m_gateUse = false; m_gNoise = 0;    // 21.12 motion gate
 	m_resets++;
 	m_lastReset = why ? why : L"";
+}
+
+// =================================================================================================
+// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md) = C:\rx\aci_chain\compound_motion.py
+// =================================================================================================
+void AciCompound::SetNoise(const std::vector<double>& z, const std::vector<double>& v)
+{
+	if (z == m_nz && v == m_nv) return;
+	m_nz = z; m_nv = v;
+	if (m_nz.size() != m_nv.size()) { m_nz.clear(); m_nv.clear(); }
+	std::fill(m_gM.begin(), m_gM.end(), 0.0);
+}
+
+double AciCompound::NoiseAt(double r) const
+{	// np.interp: linear, the end values outside
+	const size_t n = m_nz.size();
+	if (r <= m_nz[0]) return m_nv[0];
+	if (r >= m_nz[n - 1]) return m_nv[n - 1];
+	const size_t k = (size_t)(std::upper_bound(m_nz.begin(), m_nz.end(), r) - m_nz.begin()) - 1;
+	const double dz = m_nz[k + 1] - m_nz[k];
+	return dz > 0 ? m_nv[k] + (m_nv[k + 1] - m_nv[k]) * (r - m_nz[k]) / dz : m_nv[k];
+}
+
+// np.interp(f, c, 0..n-1): fractional index on the block centres, clamped to [0, n-1]
+double AciCompound::FracIdx(const std::vector<double>& c, double f)
+{
+	const size_t n = c.size();
+	if (n < 2 || f <= c[0]) return 0.0;
+	if (f >= c[n - 1]) return (double)(n - 1);
+	const size_t k = (size_t)(std::upper_bound(c.begin(), c.end(), f) - c.begin()) - 1;
+	return k + (f - c[k]) / (c[k + 1] - c[k]);
+}
+
+void AciCompound::GateGridFor(int S, int B, double dz, double step, GateGrid& g) const
+{
+	const double blk = m_p.gateBlockMm;
+	if (g.nbz > 0 && g.S == S && g.B == B && g.dz == dz && g.step == step && g.blk == blk) return;
+	g = GateGrid();
+	g.S = S; g.B = B; g.dz = dz; g.step = step; g.blk = blk;
+	g.nbz = (std::max)(1, (int)floor(S * dz / blk + 0.5));
+	g.nbx = step != 0 ? (std::max)(1, (int)floor(B * fabs(step) / blk + 0.5)) : 1;
+	g.ez.resize(g.nbz + 1); g.ex.resize(g.nbx + 1);
+	for (int k = 0; k <= g.nbz; k++) g.ez[k] = (int)((long long)k * S / g.nbz);
+	for (int k = 0; k <= g.nbx; k++) g.ex[k] = (int)((long long)k * B / g.nbx);
+	g.cz.resize(g.nbz); g.cx.resize(g.nbx);
+	for (int k = 0; k < g.nbz; k++) g.cz[k] = (g.ez[k] + g.ez[k + 1] - 1) / 2.0;
+	for (int k = 0; k < g.nbx; k++) g.cx[k] = (g.ex[k] + g.ex[k + 1] - 1) / 2.0;
+	g.bj.resize(B);
+	for (int q = 0; q < g.nbx; q++) for (int j = g.ex[q]; j < g.ex[q + 1]; j++) g.bj[j] = q;
+	g.sigZ = blk / (dz * S / g.nbz);
+	g.sigX = step != 0 ? blk / (fabs(step) * B / g.nbx) : 0.0;
+	g.pi0.resize(S); g.pa.resize(S); g.pj0.resize(B); g.pb.resize(B);
+	for (int i = 0; i < S; i++)
+	{
+		const double f = FracIdx(g.cz, i);
+		const int i0 = g.nbz > 1 ? (std::min)((int)floor(f), g.nbz - 2) : 0;
+		g.pi0[i] = i0; g.pa[i] = g.nbz > 1 ? (float)(f - i0) : 0.0f;
+	}
+	for (int j = 0; j < B; j++)
+	{
+		const double f = FracIdx(g.cx, j);
+		const int j0 = g.nbx > 1 ? (std::min)((int)floor(f), g.nbx - 2) : 0;
+		g.pj0[j] = j0; g.pb[j] = g.nbx > 1 ? (float)(f - j0) : 0.0f;
+	}
+}
+
+static void GaussKernel(double sig, std::vector<double>& w)
+{
+	if (sig <= 0) { w.assign(1, 1.0); return; }
+	const int R = (int)ceil(3.0 * sig);
+	w.resize(2 * R + 1);
+	double s = 0;
+	for (int k = -R; k <= R; k++) { w[k + R] = exp(-0.5 * (k / sig) * (k / sig)); s += w[k + R]; }
+	for (double& x : w) x /= s;
+}
+
+// bilinear on a block map G [nz][nx] at fractional block indices (already clamped), compound_motion.py bilin
+static double Bilin(const std::vector<double>& G, int nz, int nx, double fz, double fx)
+{
+	int i0 = 0, j0 = 0; double a = 0, b = 0;
+	if (nz > 1) { i0 = (std::min)((int)floor(fz), nz - 2); a = fz - i0; }
+	if (nx > 1) { j0 = (std::min)((int)floor(fx), nx - 2); b = fx - j0; }
+	const int i1 = (std::min)(i0 + 1, nz - 1), j1 = (std::min)(j0 + 1, nx - 1);
+	return G[(size_t)i0 * nx + j0] * (1 - a) * (1 - b) + G[(size_t)i1 * nx + j0] * a * (1 - b) + G[(size_t)i0 * nx + j1] * (1 - a) * b + G[(size_t)i1 * nx + j1] * a * b;
+}
+
+// one new subframe of angle sl.th (P and bx already of the new subframe, Lg - L of the previous subframe of this angle)
+void AciCompound::GateUpdate(const Slot& sl, const std::vector<float>& Lnew, const Slot* ref)
+{
+	const int S = m_geo.S, B = m_geo.B;
+	const double dz = m_geo.dz;
+	const std::vector<double>& bx = sl.bx;
+	const double step = (bx[B - 1] - bx[0]) / (B - 1);
+	GateGridFor(S, B, dz, step, m_gg);
+	const GateGrid& g = m_gg;
+	const int nbz = g.nbz, nbx = g.nbx, nb = nbz * nbx;
+	if ((int)m_gM.size() != nb) m_gM.assign(nb, 0.0);
+	m_ggOk = true;
+	if (sl.Lg.size() != Lnew.size() || sl.P.size() != Lnew.size()) return;     // no previous subframe of this angle
+	// block sums of L_new, L_prev, their squares and product, P_new (double; threads by block rows)
+	m_gS.assign((size_t)6 * nb, 0.0);
+	double* SA = m_gS.data(); double* SB = SA + nb; double* SAA = SB + nb; double* SBB = SAA + nb; double* SAB = SBB + nb; double* SP = SAB + nb;
+	Par(nbz, [&](int k0, int k1)
+	{
+		for (int k = k0; k < k1; k++)
+			for (int i = g.ez[k]; i < g.ez[k + 1]; i++)
+			{
+				const float* a = &Lnew[(size_t)i * B]; const float* b = &sl.Lg[(size_t)i * B]; const float* p = &sl.P[(size_t)i * B];
+				for (int q = 0; q < nbx; q++)
+				{
+					double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, sp = 0;
+					for (int j = g.ex[q]; j < g.ex[q + 1]; j++)
+					{
+						const double x = a[j], y = b[j];
+						sa += x; sb += y; saa += x * x; sbb += y * y; sab += x * y; sp += p[j];
+					}
+					const size_t o = (size_t)k * nbx + q;
+					SA[o] += sa; SB[o] += sb; SAA[o] += saa; SBB[o] += sbb; SAB[o] += sab; SP[o] += sp;
+				}
+			}
+	});
+	// correlation, noise, raw m
+	std::vector<double> m(nb);
+	m_gC.assign(nb, 1.0);
+	m_gNoise = 0;
+	const bool noiseOn = NoiseOn();
+	const double chi = m_p.gateCHi, clo = m_p.gateCLo;
+	for (int k = 0; k < nbz; k++)
+	{
+		const double Nk = noiseOn ? NoiseAt(m_geo.z0 + g.cz[k] * dz) : 0.0;
+		for (int q = 0; q < nbx; q++)
+		{
+			const size_t o = (size_t)k * nbx + q;
+			const double n = (double)(g.ez[k + 1] - g.ez[k]) * (g.ex[q + 1] - g.ex[q]);
+			const double va = SAA[o] - SA[o] * SA[o] / n, vb = SBB[o] - SB[o] * SB[o] / n, cv = SAB[o] - SA[o] * SB[o] / n;
+			const double den = va * vb;
+			double c = den > 1e-12 ? cv / sqrt(den) : 1.0;
+			if (noiseOn)
+			{
+				const double lev = 10.0 * log10((std::max)(SP[o] / n, 1e-30));
+				if (lev < Nk + m_p.gateSnrDb) { c = 1.0; m_gNoise++; }
+			}
+			m_gC[o] = c;
+			m[o] = (std::min)(1.0, (std::max)(0.0, (chi - c) / (chi - clo)));
+		}
+	}
+	// Gaussian sigma = gate_block_mm (separable, z then x, edge = nearest block)
+	{
+		std::vector<double> w, t(nb);
+		GaussKernel(g.sigZ, w);
+		int R = ((int)w.size() - 1) / 2;
+		for (int k = 0; k < nbz; k++)
+			for (int q = 0; q < nbx; q++)
+			{
+				double s = 0;
+				for (int d = -R; d <= R; d++) { const int kk = (std::min)(nbz - 1, (std::max)(0, k + d)); s += w[d + R] * m[(size_t)kk * nbx + q]; }
+				t[(size_t)k * nbx + q] = s;
+			}
+		GaussKernel(g.sigX, w);
+		R = ((int)w.size() - 1) / 2;
+		for (int k = 0; k < nbz; k++)
+			for (int q = 0; q < nbx; q++)
+			{
+				double s = 0;
+				for (int d = -R; d <= R; d++) { const int qq = (std::min)(nbx - 1, (std::max)(0, q + d)); s += w[d + R] * t[(size_t)k * nbx + qq]; }
+				m[(size_t)k * nbx + q] = s;
+			}
+	}
+	// onto the block grid of the 0 deg subframe: centre (x, z) -> r = z / cos(th), x_beam = x - z tan(th) + d (naive: r = z, x - z sin(th))
+	const std::vector<double>& rbx = ref ? ref->bx : bx;
+	const double step0 = (rbx[B - 1] - rbx[0]) / (B - 1);
+	const double th = sl.th;
+	const bool corr = m_p.geom == ACI_COMP_CORRECTED;
+	double d = 0;
+	if (corr)
+	{
+		const bool freqOk = m_freqHz > 0 && fabs(m_freqHz - m_p.offsetsFreqHz) < 1000.0;
+		bool found = false;
+		const double dOff = OffsetFor(sl.key / 10.0, found);
+		if (freqOk && found) d = dOff;
+	}
+	const double a = exp(-1.0 / ((std::max)(0.01, m_p.gateReleaseCycles) * (std::max)((size_t)1, m_set.size())));
+	for (int k = 0; k < nbz; k++)
+	{
+		const double Z = g.cz[k] * dz;
+		const double r = corr ? Z / cos(th) : Z;
+		const double fz = FracIdx(g.cz, r / dz);
+		for (int q = 0; q < nbx; q++)
+		{
+			const double X = rbx[0] + g.cx[q] * step0;
+			const double xo = corr ? X - Z * tan(th) + d : X - Z * sin(th);
+			const double fx = FracIdx(g.cx, step != 0 ? (xo - bx[0]) / step : 0.0);
+			const double mm = Bilin(m, nbz, nbx, fz, fx);
+			double& M = m_gM[(size_t)k * nbx + q];
+			M = mm >= M ? mm : mm + (M - mm) * a;       // attack at once, release exp(-1 / (release_cycles * n_angles)) per subframe
+		}
+	}
+}
+
+double AciCompound::GateMean() const
+{
+	if (m_gM.empty()) return 0.0;
+	double s = 0; for (double v : m_gM) s += v;
+	return s / m_gM.size();
+}
+
+void AciCompound::GetGateMap(AciGateMap& o) const
+{
+	o.S = m_gg.S; o.B = m_gg.B; o.nbz = m_gg.nbz; o.nbx = m_gg.nbx; o.ez = m_gg.ez; o.ex = m_gg.ex;
+	o.M.resize(m_gM.size());
+	for (size_t k = 0; k < m_gM.size(); k++) o.M[k] = (float)m_gM[k];
+	if (!m_ggOk) o.nbz = o.nbx = 0;
 }
 
 double AciCompound::OffsetFor(double deg, bool& found) const
@@ -257,20 +488,36 @@ bool AciCompound::Calc(const std::vector<const Slot*>& sl, std::vector<float>& L
 	if (nOut) nOut->resize((size_t)S * B);
 	const float fl = m_floor;
 	const double* u = m_u.data();
+	// 21.12 motion gate: P_out = (1 - m) P_compound + m P_newest (P_newest - the newest subframe covering the pixel, warped as in the compound)
+	const bool gate = m_gateUse && m_gg.S == S && m_gg.B == B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx;
+	const long long tRef = ref->t;
+	// steered subframes newer than the 0 deg one, in the order of time: buffer b = rank (nwBuf[k] = b, -1 - not newer)
+	std::vector<size_t> nwOrd; std::vector<int> nwBuf(sl.size(), -1);
+	if (gate)
+	{
+		for (size_t k = 0; k < sl.size(); k++) if (sl[k]->key != 0 && sl[k]->t > tRef) nwOrd.push_back(k);
+		std::stable_sort(nwOrd.begin(), nwOrd.end(), [&](size_t a, size_t b) { return sl[a]->t < sl[b]->t; });
+		for (size_t b = 0; b < nwOrd.size(); b++) nwBuf[nwOrd[b]] = (int)b;
+	}
+	if (m_mOut) m_mOut->assign((size_t)S * B, 0.0f);
 	Par(S, [&](int r0, int r1)
 	{
 		std::vector<float> acc(B), inv(4);
 		std::vector<uint8_t> n(B);
+		std::vector<float> nw, wv, mr, rowM; std::vector<int> wja, wjb;
+		if (gate) { nw.resize(B); wv.resize((nwOrd.size() + 1) * (size_t)B); mr.resize(B); rowM.resize(m_gg.nbx); wja.resize(nwOrd.size() + 1); wjb.resize(nwOrd.size() + 1); }
 		inv[1] = 1.0f; inv[2] = 0.5f; inv[3] = 1.0f / 3.0f;
 		for (int i = r0; i < r1; i++)
 		{
 			const float* p0 = &ref->P[(size_t)i * B];
 			for (int j = 0; j < B; j++) { acc[j] = p0[j]; n[j] = 1; }
+			if (gate) for (size_t b = 0; b < wja.size(); b++) { wja[b] = -1; wjb[b] = -2; }
 			for (size_t k = 0; k < sl.size(); k++)
 			{
 				if (sl[k]->key == 0) continue;
 				const RowMap& m = m_maps[k][i];
 				if (!m.ok) continue;
+				const bool newer = gate && nwBuf[k] >= 0;
 				const float* Pa = &sl[k]->P[(size_t)m.i0 * B];
 				const float* Pb = Pa + B;
 				const float fi = m.fi, gi = 1.0f - m.fi, lev = m.lev;
@@ -290,24 +537,63 @@ bool AciCompound::Calc(const std::vector<const Slot*>& sl, std::vector<float>& L
 					const float* A = Pa + kk; const float* Bq = Pb + kk; const float* e = m_e.data();
 					float* ac = acc.data();
 					const float frf = (float)fr;
+					if (!newer)
+					{
+						for (int j = ja; j <= jb; j++)
+						{
+							const float fj = frf + e[j], gj = 1.0f - fj;
+							ac[j] += ((A[j] * gi + Bq[j] * fi) * gj + (A[j + 1] * gi + Bq[j + 1] * fi) * fj) * lev;
+						}
+						continue;
+					}
+					float* w = &wv[(size_t)nwBuf[k] * B];
 					for (int j = ja; j <= jb; j++)
 					{
 						const float fj = frf + e[j], gj = 1.0f - fj;
-						ac[j] += ((A[j] * gi + Bq[j] * fi) * gj + (A[j + 1] * gi + Bq[j + 1] * fi) * fj) * lev;
+						w[j] = ((A[j] * gi + Bq[j] * fi) * gj + (A[j + 1] * gi + Bq[j + 1] * fi) * fj) * lev;
 					}
+					for (int j = ja; j <= jb; j++) ac[j] += w[j];
+					wja[nwBuf[k]] = ja; wjb[nwBuf[k]] = jb;
 					continue;
 				}
+				float* w = newer ? &wv[(size_t)nwBuf[k] * B] : nullptr;
 				for (int j = ja; j <= jb; j++)
 				{
 					const double cj = u[j] + s;
 					int j0 = (int)cj; if (j0 > B - 2) j0 = B - 2;
 					const float fj = (float)(cj - j0), gj = 1.0f - fj;
-					const float w = (Pa[j0] * gi + Pb[j0] * fi) * gj + (Pa[j0 + 1] * gi + Pb[j0 + 1] * fi) * fj;
-					acc[j] += w * lev;
+					const float wj = (Pa[j0] * gi + Pb[j0] * fi) * gj + (Pa[j0 + 1] * gi + Pb[j0 + 1] * fi) * fj;
+					acc[j] += wj * lev;
+					if (w) w[j] = wj * lev;
 				}
+				if (w) { wja[nwBuf[k]] = ja; wjb[nwBuf[k]] = jb; }
 			}
 			float* Lr = &L[(size_t)i * B];
 			for (int j = 0; j < B; j++) acc[j] = n[j] < 4 ? acc[j] * inv[n[j]] : acc[j] / n[j];
+			if (gate)
+			{
+				// P_newest: the 0 deg subframe, then the newer steered ones in the order of time (the newest covering the pixel wins)
+				memcpy(nw.data(), p0, (size_t)B * sizeof(float));
+				for (size_t b = 0; b < nwOrd.size(); b++)
+					if (wja[b] >= 0 && wjb[b] >= wja[b]) memcpy(&nw[wja[b]], &wv[b * B + wja[b]], (size_t)(wjb[b] - wja[b] + 1) * sizeof(float));
+				// pixel map m: bilinear on the 0 deg block centres (compound_motion.py pixel_map)
+				const GateGrid& g = m_gg;
+				const int i0 = g.pi0[i], i1 = (std::min)(i0 + 1, g.nbz - 1);
+				const double a = g.pa[i];
+				const double* M0 = &m_gM[(size_t)i0 * g.nbx]; const double* M1 = &m_gM[(size_t)i1 * g.nbx];
+				bool any = false;
+				for (int q = 0; q < g.nbx; q++) { rowM[q] = (float)(M0[q] * (1 - a) + M1[q] * a); if (rowM[q] != 0.0f) any = true; }
+				if (any)
+				{
+					const int* pj0 = g.pj0.data(); const float* pb = g.pb.data(); const float* rm = rowM.data(); float* m = mr.data();
+					const int last = g.nbx - 1;
+					for (int j = 0; j < B; j++) { const int j0 = pj0[j], j1 = j0 < last ? j0 + 1 : last; m[j] = rm[j0] * (1.0f - pb[j]) + rm[j1] * pb[j]; }
+					float* ac = acc.data(); const float* nwp = nw.data();
+					for (int j = 0; j < B; j++) ac[j] = ac[j] * (1.0f - m[j]) + m[j] * nwp[j];
+				}
+				else std::fill(mr.begin(), mr.end(), 0.0f);
+				if (m_mOut) memcpy(&(*m_mOut)[(size_t)i * B], mr.data(), (size_t)B * sizeof(float));
+			}
 			const __m128 vfl = _mm_set1_ps(fl);
 			int j = 0;
 			for (; j + 4 <= B; j += 4) _mm_storeu_ps(Lr + j, Db20Sqrt4(_mm_loadu_ps(&acc[j]), vfl));
@@ -360,8 +646,41 @@ int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, 
 	sl->th = s.angleRad; sl->t = tUs;
 	BeamX(s, sl->bx);
 	ToP(s, sl->P);
+	const auto tp = std::chrono::steady_clock::now();
+	m_msP = std::chrono::duration<double, std::milli>(tp - t0).count();
+	// 21.12 motion gate: L = 10 lg(P + 1) of the new subframe; with the previous one of this angle -> block map (compound_motion.py update)
+	m_msGate = 0;
+	if (m_p.gate)
+	{
+		const int S = s.S, B = s.B;
+		m_Lnew.resize((size_t)S * B);
+		Par(S, [&](int l0, int l1)
+		{
+			const __m128 one = _mm_set1_ps(1.0f);
+			const size_t a = (size_t)l0 * B, e = (size_t)l1 * B;
+			size_t k = a;
+			const float* P = sl->P.data(); float* Lo = m_Lnew.data();
+			for (; k + 4 <= e; k += 4) _mm_storeu_ps(Lo + k, Db10_4(_mm_add_ps(_mm_loadu_ps(P + k), one)));
+			if (k < e)
+			{
+				float t4[4] = { 0, 0, 0, 0 }, o4[4];
+				for (size_t q = 0; k + q < e; q++) t4[q] = P[k + q];
+				_mm_storeu_ps(o4, Db10_4(_mm_add_ps(_mm_loadu_ps(t4), one)));
+				for (size_t q = 0; k + q < e; q++) Lo[k + q] = o4[q];
+			}
+		});
+		if (m_setKnown)
+		{
+			const Slot* ref = nullptr;
+			for (const Slot& x : m_slots) if (x.key == 0) { ref = &x; break; }
+			GateUpdate(*sl, m_Lnew, ref);
+		}
+		sl->Lg.swap(m_Lnew);
+		m_msGate = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
+	}
+	else { sl->Lg.clear(); m_gM.clear(); m_ggOk = false; }
+	m_gateUse = m_p.gate && m_ggOk && m_gg.S == s.S && m_gg.B == s.B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx;
 	const auto t1 = std::chrono::steady_clock::now();
-	m_msP = std::chrono::duration<double, std::milli>(t1 - t0).count();
 	if (!m_setKnown) { m_waiting++; return 0; }
 	if (std::find(m_set.begin(), m_set.end(), 0) == m_set.end()) return 2;
 	if (m_slots.size() < m_set.size()) { m_waiting++; return 0; }
@@ -393,6 +712,7 @@ bool AciCompound::Compute(const std::vector<AciCompSub>& subs, std::vector<float
 		ToP(s, tmp[k].P);
 	}
 	m_geo = g; m_geoSet = true;
+	m_gateUse = false;      // 21.12: one-shot - no history, no motion gate
 	std::vector<const Slot*> v;
 	for (const Slot& x : tmp) if (x.key == 0) { v.push_back(&x); break; }
 	for (const Slot& x : tmp) if (x.key != 0) v.push_back(&x);

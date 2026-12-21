@@ -57,6 +57,14 @@ struct AciCompStatus
 	long long msN = 0;
 	std::wstring problem;               // last error of the compound
 	double steerAgoS = -1;              // time since the last steered subframe, s (-1: none yet)
+	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md)
+	bool gateOn = false;                // ini motion_gate
+	bool gateActive = false;            // the last output was blended with the motion map
+	bool gateNoise = false;             // noise profile given (blocks below noise + gate_snr_db are stationary)
+	double gateMean5s = 0;              // mean m (share of the image in motion), outputs of the last 5 s
+	double gateMeanLast = 0;            // mean m of the last output
+	double gateMsAvg = 0, gateMsMax = 0;   // gate part of Add (slot)
+	int gateNoiseBlocks = 0, gateBlocks = 0;
 };
 struct AciStatus
 {
@@ -141,7 +149,9 @@ public:
 	// 18.12 compound (TASK_artus_studio_compound.md): parameters ([compound]) and transmit frequency (Hz, frequency control of the SDK)
 	void SetCompound(const AciCompParams& p);
 	void SetCompoundFreq(double hz);
-	AciCompStatus GetCompStatus(int slot);                 // slot 0 - status line, 1 - log every 5 s (timing since the last call of that slot)
+	// 21.12 motion gate: noise profile N(r) of the active set (noise_*.csv, dB); empty - none
+	void SetCompoundNoise(const std::vector<double>& z, const std::vector<double>& v);
+	AciCompStatus GetCompStatus(int slot);                // slot 0 - status line, 1 - log every 5 s (timing since the last call of that slot)
 	long long IqIn() const { return m_iqIn.load(); }
 	// 21.12 (TASK_artus_studio_compound_live_fix.md): "index:angle" of the subframes seen (nSubFrameIndex -> deg), for the log
 	std::wstring SubAnglesStr();
@@ -294,6 +304,12 @@ private:
 	std::atomic<int> m_subAngleMdeg[8];    // 21.12: last angle (millidegrees) of subframe index 0..7; INT_MIN - not seen
 	std::atomic<long long> m_calibSteerSkip{ 0 };   // 21.12: steered subframes not taken by the calibration / raw capture
 	double m_compSum[2] = { 0, 0 }, m_compMax[2] = { 0, 0 }, m_compPSum[2] = { 0, 0 }; long long m_compCnt[2] = { 0, 0 };
+	// 21.12 motion gate: noise profile (under m_aciLock); mean m of the last 5 s, gate time (under m_avgLock);
+	// block map of the frame in m_avgL for the show_motion tint (under m_avgLock, taken with the frame)
+	std::vector<double> m_compNoiseZ, m_compNoiseV;
+	std::deque<std::pair<long long, double>> m_gateHist;   // (t us, mean m)
+	double m_gateSum[2] = { 0, 0 }, m_gateMax[2] = { 0, 0 }; long long m_gateCnt[2] = { 0, 0 };
+	AciGateMap m_avgGate; bool m_avgGateOn = false;
 	std::mutex m_palLock;                   // m_bmi palette: written by SetTint (main thread), copied by the output thread
 	std::atomic<int> m_palVer{ 0 };
 	// banner (15.12)

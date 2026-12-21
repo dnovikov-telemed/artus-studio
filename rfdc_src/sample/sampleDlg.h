@@ -612,6 +612,8 @@ private:
 	void ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep = true);	// to the display, tab, ini, header.json; message + beep
 	std::wstring ScCompParamStr();
 	std::wstring ScCompStatusLine(const AciCompStatus& s);
+	std::wstring ScCompGateStr(const AciCompStatus& s);	// 21.12 motion gate: status part
+	std::wstring m_gate_noise_file = L"?";				// 21.12 motion gate: noise_*.csv given to m_own ("" - none, "?" - not chosen yet)
 	std::string ScCompJson();						// block compound for header.json
 	std::string m_comp_meta_json;					// under m_aci_meta_lock
 	std::atomic<long long> m_aci_sub_other{ 0 };	// Hilbert I+Q frames with nSubFrameIndex != 0 (21.12: given to the ACI chain with their own beam vectors)

@@ -13750,6 +13750,21 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 		}
 		m_aci_noise_note = nn;
 	}
+	// 21.12 (TASK_artus_studio_compound_motion_gate.md): noise profile for the compound motion gate (blocks below noise + gate_snr_db are
+	// stationary) - the same noise_*.csv of the active set, independent of noise_margin_db; loaded only when the file changes
+	{
+		std::wstring gp, gn;
+		if (!(m_cal_active_ok && ScCal::FindNoise(m_cal_active.dir, (long)std::lround(a.freqMHz * 1e6), ScPlanDensityName(densNow), gp, gn))) gp.clear();
+		if (gp != m_gate_noise_file)
+		{
+			AciProfile gnp; std::wstring ge;
+			const bool gok = !gp.empty() && gnp.Load(gp, &ge);
+			m_own.SetCompoundNoise(gok ? gnp.z : std::vector<double>(), gok ? gnp.v : std::vector<double>());
+			ScLog(L"[COMPOUND] [%s] motion gate noise profile: %s%s%s", why, gok ? gp.c_str() : L"none - no noise mask (all blocks are tested)",
+				gn.empty() ? L"" : L"; ", (gok ? gn : (ge.empty() ? gn : ge)).c_str());
+			m_gate_noise_file = gp;     // the file tried (a failed load is not retried every second)
+		}
+	}
 	const bool changed = chosen != m_aci_calib_file || ok != m_aci_profiles_ok;
 	m_aci_calib_file = chosen; m_aci_calib_note = note; m_aci_profiles_ok = ok;
 	m_own.SetAciProfiles(ok ? cal : AciProfile(), ok ? tgt : AciProfile());
@@ -14682,7 +14697,21 @@ static const char* kCompIniBlock =
 	"; level correction of steered subframes, dB = level_a0_db + level_a1_db_per_mm * z (valid at offsets_freq_hz, |angle| = 10)\r\n"
 	"level_a0_db=0.417\r\n"
 	"level_a1_db_per_mm=0.05657\r\n"
-	"cycle_timeout_s=0.5\r\n";
+	"cycle_timeout_s=0.5\r\n"
+	"; 21.12 (TASK_artus_studio_compound_motion_gate.md): motion gate - where the subframes of one angle (one cycle apart) do not correlate,\r\n"
+	"; the output takes the newest subframe instead of the compound: P = (1 - m) P_compound + m P_newest; F9 after editing\r\n"
+	"motion_gate=1\r\n"
+	"; correlation blocks, mm (also the Gaussian sigma of the map)\r\n"
+	"gate_block_mm=2\r\n"
+	"; m = clip((c_hi - c) / (c_hi - c_lo), 0, 1)\r\n"
+	"gate_c_hi=0.90\r\n"
+	"gate_c_lo=0.60\r\n"
+	"; release of m, cycles of subframes (attack at once)\r\n"
+	"gate_release_cycles=3\r\n"
+	"; blocks below noise + gate_snr_db (noise_*.csv of the active set) are stationary (task: 6; 16 = no false motion on the static Leeds phantom)\r\n"
+	"gate_snr_db=16\r\n"
+	"; 1 - tint blocks with m > 0.5 (light amber) to see where the gate works\r\n"
+	"show_motion=0\r\n";
 
 std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 {
@@ -14741,8 +14770,49 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		}
 		else *k.dst = v;
 	}
+	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md): keys missing in an older [compound] -> written with the defaults
+	{
+		ScIni::PutDefault(L"compound", L"motion_gate", L"1");
+		ScIni::PutDefault(L"compound", L"gate_block_mm", L"2");
+		ScIni::PutDefault(L"compound", L"gate_c_hi", L"0.90");
+		ScIni::PutDefault(L"compound", L"gate_c_lo", L"0.60");
+		ScIni::PutDefault(L"compound", L"gate_release_cycles", L"3");
+		ScIni::PutDefault(L"compound", L"gate_snr_db", L"16");
+		ScIni::PutDefault(L"compound", L"show_motion", L"0");
+		auto flag = [&](const wchar_t* key, bool def, bool& dst)
+		{
+			GetPrivateProfileStringW(L"compound", key, def ? L"1" : L"0", b, 512, f);
+			if (wcscmp(b, L"0") && wcscmp(b, L"1")) { err(std::wstring(L"ERROR in ini [compound]: ") + key + L"=" + b + L" (0 | 1) - " + (def ? L"1" : L"0") + L" used"); dst = def; }
+			else dst = b[0] == L'1';
+		};
+		flag(L"motion_gate", def.gate, c.gate);
+		flag(L"show_motion", def.showMotion, c.showMotion);
+		const K gk[5] = { { L"gate_block_mm", def.gateBlockMm, 0.5, 10, &c.gateBlockMm },
+		                  { L"gate_c_hi", def.gateCHi, 0.05, 1, &c.gateCHi },
+		                  { L"gate_c_lo", def.gateCLo, -1, 0.99, &c.gateCLo },
+		                  { L"gate_release_cycles", def.gateReleaseCycles, 0.1, 50, &c.gateReleaseCycles },
+		                  { L"gate_snr_db", def.gateSnrDb, 0, 40, &c.gateSnrDb } };
+		for (const K& k : gk)
+		{
+			GetPrivateProfileStringW(L"compound", k.k, L"", b, 512, f);
+			wchar_t* e = nullptr;
+			const double v = b[0] ? wcstod(b, &e) : k.def;
+			if (b[0] && (!e || *e != 0 || !(v >= k.lo && v <= k.hi)))
+			{
+				wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: %s=%s must be %g..%g - %g used", k.k, b, k.lo, k.hi, k.def);
+				err(m); *k.dst = k.def;
+			}
+			else *k.dst = v;
+		}
+		if (!(c.gateCHi - c.gateCLo >= 0.01))
+		{
+			wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: gate_c_lo=%g must be below gate_c_hi=%g by 0.01 or more - %g / %g used", c.gateCLo, c.gateCHi, def.gateCHi, def.gateCLo);
+			err(m); c.gateCHi = def.gateCHi; c.gateCLo = def.gateCLo;
+		}
+	}
 	m_comp = c;
 	if (res.empty() && m_comp != old && wcscmp(why, L"startup") != 0) res = L"changed: " + ScCompParamStr();
+	if (res.empty() && m_comp.showMotion != old.showMotion && wcscmp(why, L"startup") != 0) res = std::wstring(L"changed: show_motion ") + (m_comp.showMotion ? L"1" : L"0");
 	ScLog(L"[COMPOUND] [%s] ini [compound]: %s%s%s", why, ScCompParamStr().c_str(), res.empty() ? L"" : L"; ", res.c_str());
 	return res;
 }
@@ -14755,9 +14825,12 @@ void CsampleDlg::ScCompSaveIni()
 
 std::wstring CsampleDlg::ScCompParamStr()
 {
-	wchar_t b[400];
-	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s", m_comp.enabled ? L"ON" : L"off", AciCompGeomTitle(m_comp.geom),
-		m_comp.OffsetsText().c_str(), m_comp.offsetsFreqHz / 1e6, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS);
+	wchar_t b[600];
+	swprintf_s(b, L"%s, %s, offsets %s mm at %g MHz, level %+.3f %+.5f*z dB, cycle_timeout %.2f s; motion gate %s (block %g mm, c %.2f..%.2f, release %g cycles, snr %g dB)%s",
+		m_comp.enabled ? L"ON" : L"off", AciCompGeomTitle(m_comp.geom),
+		m_comp.OffsetsText().c_str(), m_comp.offsetsFreqHz / 1e6, m_comp.a0, m_comp.a1, m_comp.cycleTimeoutS,
+		m_comp.gate ? L"ON" : L"off", m_comp.gateBlockMm, m_comp.gateCLo, m_comp.gateCHi, m_comp.gateReleaseCycles, m_comp.gateSnrDb,
+		m_comp.showMotion ? L", show_motion 1" : L"");
 	return b;
 }
 
@@ -14798,6 +14871,16 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, %s (d = 0, level off), %.1f ms", (int)s.angles.size(), a.c_str(), s.note.c_str(), s.msAvg);
 	else
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, offsets %g MHz, level %s, %.1f ms", (int)s.angles.size(), a.c_str(), m_comp.offsetsFreqHz / 1e6, s.levelOn ? L"on" : L"off", s.msAvg);
+	return std::wstring(b) + L"; " + ScCompGateStr(s);
+}
+
+// 21.12 (TASK_artus_studio_compound_motion_gate.md): "gate on: motion 23 % (5 s), 0.9 ms" / "gate off" / "gate on: no noise profile ..."
+std::wstring CsampleDlg::ScCompGateStr(const AciCompStatus& s)
+{
+	if (!m_comp.gate) return L"motion gate off";
+	wchar_t b[300];
+	swprintf_s(b, L"motion gate on: motion %.0f %% (mean m, 5 s), %.1f ms%s%s", 100.0 * s.gateMean5s, s.gateMsAvg,
+		s.gateNoise ? L"" : L", NO noise profile (no noise mask)", m_comp.showMotion ? L", show_motion" : L"");
 	return b;
 }
 
@@ -14805,7 +14888,7 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 std::string CsampleDlg::ScCompJson()
 {
 	const AciCompStatus s = m_own.GetCompStatus(0);
-	char b[512];
+	char b[1536];      // 21.12: motion_gate block with its rule
 	std::string j = "{";
 	sprintf_s(b, "\"enabled\": %s, \"geometry\": \"%s\", \"angles_deg\": [", m_comp.enabled ? "true" : "false", ScUtf8(AciCompGeomName(m_comp.geom)).c_str());
 	j += b;
@@ -14829,8 +14912,15 @@ std::string CsampleDlg::ScCompJson()
 	else why = L"no compound output yet";
 	sprintf_s(b, "\"applied\": %s, \"applied_reason\": ", applied ? "true" : "false");
 	j += b + ScJsonStr(why);
-	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld}",
+	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld",
 		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored);
+	j += b;
+	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md)
+	sprintf_s(b, ", \"motion_gate\": {\"on\": %s, \"active\": %s, \"block_mm\": %g, \"c_hi\": %g, \"c_lo\": %g, \"release_cycles\": %g, \"snr_db\": %g, \"show_motion\": %s, "
+		"\"noise_profile\": %s, \"motion_mean_5s\": %.4f, \"motion_last\": %.4f, \"noise_blocks\": %d, \"blocks\": %d, "
+		"\"rule\": \"P_out = (1 - m) P_compound + m P_newest; m = clip((c_hi - c) / (c_hi - c_lo), 0, 1), c - correlation of L = 10 lg(P + 1) of the subframe and the previous one of its angle in blocks; blocks below noise + snr_db: m = 0; Gaussian sigma block_mm; attack at once, release release_cycles cycles\"}}",
+		m_comp.gate ? "true" : "false", applied && m_comp.gate && s.gateActive ? "true" : "false", m_comp.gateBlockMm, m_comp.gateCHi, m_comp.gateCLo, m_comp.gateReleaseCycles, m_comp.gateSnrDb,
+		m_comp.showMotion ? "true" : "false", s.gateNoise ? "true" : "false", s.gateMean5s, s.gateMeanLast, s.gateNoiseBlocks, s.gateBlocks);
 	j += b;
 	return j;
 }

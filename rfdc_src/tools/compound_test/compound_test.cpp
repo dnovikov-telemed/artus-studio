@@ -106,6 +106,7 @@ int wmain(int argc, wchar_t** argv)
 		P("   beam x positions vs x0 + j * step: max deviation %.6f mm\n", mx);
 	}
 	AciCompParams cp;     // ini defaults = the parameters of the vectors (offsets -10:+0.234, +10:-0.206, level 0.417 + 0.05657 z, 10 MHz)
+	cp.gate = false;      // 21.12: the compound itself (motion gate - tools\compound_motion_test)
 	for (int g = 0; g < 2; g++)
 	{
 		cp.geom = g;

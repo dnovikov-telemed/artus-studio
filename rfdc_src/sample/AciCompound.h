@@ -6,6 +6,8 @@
 //   bilinear interpolation of the intensity P = I^2 + Q^2 (I, Q + 0.5 with iq_bias_fix); outside the beams / samples - not used;
 //   level correction of steered subframes (corrected, calibrated frequency): P *= 10^((a0 + a1 z) / 10);
 //   Pc = sum(P) / n, n - subframes covering the point; L = 20 lg(sqrt(Pc) + level_floor).
+// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md, reference C:\rx\aci_chain\compound_motion.py): block correlation of each
+//   subframe with the previous one of its angle -> map m on the 0 deg grid -> P_out = (1 - m) P_compound + m P_newest (tools\compound_motion_test).
 // No UI / SDK dependencies: the same file is built into ArtUs Studio and tools\compound_test.
 #pragma once
 #include <vector>
@@ -31,6 +33,13 @@ struct AciCompParams
 	double offsetsFreqHz = 10000000;           // offsets and level correction are valid at this frequency only
 	double a0 = 0.417, a1 = 0.05657;          // level correction of steered subframes, dB = a0 + a1 * z (mm)
 	double cycleTimeoutS = 0.5;                // gap between the newest and the oldest subframe -> buffer reset
+	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md; reference C:\rx\aci_chain\compound_motion.py)
+	bool gate = true;                          // ini motion_gate
+	double gateBlockMm = 2.0;                  // gate_block_mm: correlation blocks and Gaussian sigma of the map
+	double gateCHi = 0.90, gateCLo = 0.60;     // gate_c_hi / gate_c_lo: m = clip((c_hi - c) / (c_hi - c_lo), 0, 1)
+	double gateReleaseCycles = 3.0;            // gate_release_cycles: release time constant, cycles
+	double gateSnrDb = 16.0;                   // gate_snr_db: blocks below noise + this are stationary (task: 6; 16 - see the report)
+	bool showMotion = false;                   // show_motion: tint of blocks with m > 0.5 (display only)
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
 	std::wstring OffsetsText() const;          // "-10:0.234,10:-0.206"
@@ -48,6 +57,15 @@ struct AciCompSub
 	double angleRad = 0;
 	const double* beamX = nullptr;             // x of each beam, mm (B values; the device gives them per beam, they are not exactly
 	                                           // uniform: up to 0.001 mm); null - x0 + j * xStep
+};
+
+// 21.12 motion gate: block map M on the block grid of the 0 deg subframe (for the display tint and the status)
+struct AciGateMap
+{
+	int S = 0, B = 0, nbz = 0, nbx = 0;        // grid of the subframe, blocks
+	std::vector<float> M;                      // [nbz][nbx]
+	std::vector<int> ez, ex;                   // block edges in samples / beams (nbz + 1, nbx + 1)
+	bool Valid() const { return nbz > 0 && nbx > 0 && (int)M.size() == nbz * nbx && (int)ez.size() == nbz + 1 && (int)ex.size() == nbx + 1; }
 };
 
 class AciCompound
@@ -86,9 +104,34 @@ public:
 	const AciCompParams& Params() const { return m_p; }
 	double FreqHz() const { return m_freqHz; }
 
+	// 21.12 motion gate. Noise profile N(r) (dB of 10 lg(I^2 + Q^2), r - depth along the beam, mm; noise_*.csv of the active set);
+	// empty - no noise mask. A change resets the gate map.
+	void SetNoise(const std::vector<double>& z, const std::vector<double>& v);
+	bool NoiseOn() const { return m_nz.size() >= 2 && m_nz.size() == m_nv.size(); }
+	bool GateActive() const { return m_gateUse; }          // the last output was blended with the motion map
+	double GateMs() const { return m_msGate; }             // last subframe: L + block correlation + map update (the blend is in LastWarpMs)
+	double GateMean() const;                               // mean of the block map M (share of the image in motion)
+	int GateNoiseBlocks() const { return m_gNoise; }       // blocks of the last update below noise + gate_snr_db
+	int GateBlocks() const { return m_gg.nbz * m_gg.nbx; }
+	void GetGateMap(AciGateMap& m) const;
+	void SetPixelMapOut(std::vector<float>* p) { m_mOut = p; }   // tests: pixel map m [S][B] of every output (0 without the gate)
+	const std::vector<double>& GateLastC() const { return m_gC; }   // tests: block correlations of the last update (1 in noise)
+
 private:
 	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
-	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; };
+	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg; };   // Lg: 10 lg(P + 1) (gate)
+	struct GateGrid
+	{
+		int S = 0, B = 0, nbz = 0, nbx = 0; double dz = 0, step = 0, blk = 0;
+		std::vector<int> ez, ex, bj;           // edges; block column of every beam
+		std::vector<double> cz, cx;            // block centres (fractional sample / beam index)
+		double sigZ = 0, sigX = 0;
+		std::vector<int> pi0, pj0; std::vector<float> pa, pb;   // pixel map: block row / column and weights of every sample / beam
+	};
+	void GateGridFor(int S, int B, double dz, double step, GateGrid& g) const;
+	void GateUpdate(const Slot& sl, const std::vector<float>& Lnew, const Slot* ref);
+	static double FracIdx(const std::vector<double>& c, double f);
+	double NoiseAt(double r) const;
 	struct RowMap { int i0; float fi; double shift; float lev; bool ok; };   // per output row of one steered subframe
 	void ToP(const AciCompSub& s, std::vector<float>& P);
 	bool Calc(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
@@ -118,4 +161,15 @@ private:
 	std::vector<float> m_e; double m_eMax = 0; // e_j = u_j - j (beam positions not exactly uniform), its max |e_j|
 	long long m_outputs = 0, m_waiting = 0, m_resets = 0;
 	std::wstring m_lastReset;
+	// 21.12 motion gate
+	std::vector<double> m_nz, m_nv;            // noise profile
+	GateGrid m_gg; bool m_ggOk = false;
+	std::vector<double> m_gM;                  // block map on the 0 deg grid [nbz][nbx]
+	std::vector<double> m_gC;                  // last block correlations
+	std::vector<double> m_gS;                  // block sums [7][nbz*nbx] (scratch)
+	int m_gNoise = 0;
+	bool m_gateUse = false;
+	double m_msGate = 0;
+	std::vector<float> m_Lnew;
+	std::vector<float>* m_mOut = nullptr;
 };

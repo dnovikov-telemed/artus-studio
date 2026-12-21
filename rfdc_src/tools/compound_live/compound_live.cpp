@@ -96,7 +96,8 @@ int wmain(int argc, wchar_t** argv)
 	AciParams p; p.lcc.on = true; p.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; p.lcc.kneeDb = 14; p.lcc.detailDr = 86; p.lcc.windowMm = 2.5; p.lcc.k = p.lcc.c.KFor(p.dr, p.lcc.detailDr);
 	disp.SetAciParams(p);
 	AciFaParams fap; disp.SetAciFa(fap);
-	AciCompParams cp; disp.SetCompound(cp); disp.SetCompoundFreq(10e6);
+	AciCompParams cp; cp.gate = false;     // 21.12: checks A..K - the compound without the motion gate (gate: check L and tools\compound_motion_test)
+	disp.SetCompound(cp); disp.SetCompoundFreq(10e6);
 	disp.SetAciThreads(4); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
 
 	auto feed = [&](int k0, int n, bool onlyZero = false)
@@ -440,6 +441,58 @@ int wmain(int argc, wchar_t** argv)
 		P(L"K) compound off, 18 device-like subframes: ignored +%lld, displayed +%lld; raster vs Render of the last 0 deg subframe (k %d): %lld different pixels\n",
 			c1.ignored - c0.ignored, s1.displayed - s0.displayed, last0, d);
 		Check(c1.ignored - c0.ignored == 12 && s1.displayed - s0.displayed >= 5 && d == 0, L"K: compound off - 0 deg subframes shown, steered ignored, bitwise");
+		disp.SetCompound(cp);
+	}
+	// L) 21.12 motion gate in the live path (TASK_artus_studio_compound_motion_gate.md): motion_gate 1, show_motion 1, noise profile of the active set;
+	// 30 device-like subframes -> outputs continue, gate active, status filled; last raster = offline rolling AciCompound (gate on, the same
+	// subframes in the same order) + Render, bitwise (when the FA thread dropped nothing)
+	{
+		AciProfile np; std::wstring ne;
+		const bool nok = np.Load(L"C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv", &ne);
+		AciCompParams gp = cp; gp.gate = true; gp.showMotion = true;
+		disp.SetCompoundNoise(nok ? np.z : std::vector<double>(), nok ? np.v : std::vector<double>());
+		disp.SetCompound(gp);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+		const AciCompStatus c0 = disp.GetCompStatus(0); const AciStatus s0 = disp.GetAciStatus(0);
+		std::vector<int> ks; for (int k = 0; k < 30; k++) ks.push_back(k);
+		feedDev(ks, 400);
+		const AciCompStatus c1 = disp.GetCompStatus(0); const AciStatus s1 = disp.GetAciStatus(0);
+		ScOwnDisplay::AciShot sh; disp.GetAciShot(sh);
+		const long long outs = c1.outputs - c0.outputs, wt = c1.waiting - c0.waiting, drop = s1.faDropped - s0.faDropped, disp_ = s1.displayed - s0.displayed;
+		// offline: the last (outputs + waiting) subframes of ks went to the compound (the first 0 deg one may be shown alone before activation)
+		const int nIn = (int)(outs + wt);
+		AciCompound cg; cg.SetThreads(4); cg.Configure(gp, 10e6, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
+		if (nok) cg.SetNoise(np.z, np.v);
+		std::vector<float> Lg; std::wstring why; int lastRes = -9;
+		for (int i = (int)ks.size() - nIn; i < (int)ks.size(); i++)
+		{
+			if (i < 0) continue;
+			AciIqGeom g; devGeom(ks[i], g);
+			const Fr& f = frames[ks[i] % frames.size()];
+			AciCompSub cs; cs.I = (const int16_t*)f.buf.data() + 2; cs.Q = (const int16_t*)f.buf.data() + 3; cs.beamStride = pitchBytes / 2; cs.sampleStride = 2;
+			cs.S = L; cs.B = R; cs.dzMm = g.dzMm; cs.x0Mm = g.x0Mm; cs.xStepMm = g.xStepMm; cs.z0Mm = g.z0Mm; cs.angleRad = g.angleRad; cs.beamX = g.beamX->data();
+			std::vector<float> Lx;
+			lastRes = cg.Add(cs, 36000LL * i, Lx, nullptr, &why);
+			if (lastRes == 1) Lg.swap(Lx);
+		}
+		std::vector<uint8_t> rm;
+		if (!Lg.empty())
+		{
+			AciIqGeom g0; devGeom(ks.back(), g0);
+			AciChain ch; ch.SetProfiles(cal, tgt); ch.SetThreads(4);
+			AciInput in; in.Lsrc = Lg.data(); in.L = L; in.R = R; in.dzMm = g0.dzMm; in.dxMm = g0.dxMm;
+			std::vector<uint8_t> tr; int nz, nx;
+			ch.Render(in, p, rm, nz, nx, &tr, nullptr);
+		}
+		const long long d = diffN(sh.rm, rm);
+		P(L"L) motion gate on, show_motion 1, noise profile %s: compound outputs +%lld, waiting +%lld, displayed +%lld, FA dropped +%lld; gate on %d, active %d, noise %d, "
+			L"motion mean 5 s %.3f (last %.3f), noise blocks %d / %d, gate %.2f / max %.2f ms; problem \"%s\"; last raster vs offline gate (%d subframes) + Render: %lld different pixels\n",
+			nok ? L"loaded" : ne.c_str(), outs, wt, disp_, drop, c1.gateOn, c1.gateActive, c1.gateNoise, c1.gateMean5s, c1.gateMeanLast, c1.gateNoiseBlocks, c1.gateBlocks,
+			c1.gateMsAvg, c1.gateMsMax, c1.problem.c_str(), nIn, d);
+		Check(nok && outs >= 26 && disp_ >= outs - 1 && c1.gateOn && c1.gateActive && c1.gateNoise && c1.gateMean5s >= 0 && c1.gateMean5s <= 1 && c1.problem.empty() && c1.gateBlocks > 0,
+			L"L: motion gate in the live path - outputs continue, gate active with the noise profile, status filled");
+		if (drop == 0) Check(d == 0, L"L: live raster with the gate = offline rolling AciCompound with the gate + Render, bitwise");
+		else P(L"   (FA thread dropped %lld subframes: bitwise comparison skipped)\n", drop);
 		disp.SetCompound(cp);
 	}
 	disp.SetAci(false); disp.SetEnabled(false); disp.Shutdown();

@@ -287,6 +287,7 @@ void ScOwnDisplay::ThreadProc()
 	std::vector<float> avgHeld;
 	AciIqGeom avgGeom; long long avgT = 0; FaPub avgPub;
 	bool haveAvg = false, lastLiveFromAvg = false;
+	AciGateMap gateHeld; bool gateHeldOn = false;   // 21.12 motion gate block map of the held averaged frame (show_motion)
 	std::shared_ptr<ScMap> aciMap, aciMapNat;
 	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; AciIqGeom emG;
 	std::wstring emNote;
@@ -295,6 +296,7 @@ void ScOwnDisplay::ThreadProc()
 		std::shared_ptr<ScMap> map;
 		int beams, points, pitch, bits;
 		std::vector<BYTE> flags; int flagsP = 0;
+		int flagKind = 0;                      // 0 - FA motion map (red), 1 - 21.12 compound motion gate (show_motion, light amber)
 		bool aci = false, redrawOnly = false, takeAvg = false, takeIq = false, faThMode = false;
 		{
 			std::unique_lock<std::mutex> lk(m_inLock);
@@ -356,6 +358,7 @@ void ScOwnDisplay::ThreadProc()
 				avgHeld.swap(m_avgL); m_avgFresh = false;
 				avgGeom = m_avgGeom; avgT = m_avgT; avgPub = m_avgPub;
 				haveAvg = true;
+				gateHeldOn = m_avgGateOn; if (gateHeldOn) gateHeld = m_avgGate;   // 21.12 show_motion
 			}
 			const bool frozen = m_frozen.load();
 			if (frozen != wasFrozen) { cineN = 0; wasFrozen = frozen; }
@@ -435,6 +438,30 @@ void ScOwnDisplay::ThreadProc()
 				{
 					map = aciMap;
 					beams = nx; points = nz; pitch = nz; bits = 8;
+					// 21.12 show_motion: blocks with m > 0.5 of the compound motion gate -> flags [nx][nz] on the reference raster
+					// (raster point iz, ix = I/Q sample iz * dzO / dz, beam ix * dxO / dx; nearest block)
+					if (useL && gateHeldOn && gateHeld.Valid() && gateHeld.S == curG.samples && gateHeld.B == curG.beams && curG.dzMm > 0 && curG.dxMm > 0)
+					{
+						const double fz = dzO / curG.dzMm, fx = dxO / curG.dxMm;
+						std::vector<int> kz(nz), qx(nx);
+						for (int iz = 0; iz < nz; iz++)
+						{
+							const int i = (std::min)(curG.samples - 1, (std::max)(0, (int)std::lround(iz * fz)));
+							int k = (int)(std::upper_bound(gateHeld.ez.begin(), gateHeld.ez.end(), i) - gateHeld.ez.begin()) - 1;
+							kz[iz] = (std::min)(gateHeld.nbz - 1, (std::max)(0, k));
+						}
+						for (int ix = 0; ix < nx; ix++)
+						{
+							const int j = (std::min)(curG.beams - 1, (std::max)(0, (int)std::lround(ix * fx)));
+							int q = (int)(std::upper_bound(gateHeld.ex.begin(), gateHeld.ex.end(), j) - gateHeld.ex.begin()) - 1;
+							qx[ix] = (std::min)(gateHeld.nbx - 1, (std::max)(0, q));
+						}
+						flags.assign((size_t)nx * nz, 0);
+						for (int ix = 0; ix < nx; ix++)
+							for (int iz = 0; iz < nz; iz++)
+								flags[(size_t)ix * nz + iz] = gateHeld.M[(size_t)kz[iz] * gateHeld.nbx + qx[ix]] > 0.5f ? 1 : 0;
+						flagsP = nz; flagKind = 1;
+					}
 				}
 				else if (eok) { why = L"ACI: raster map not built - " + emNote; eok = false; }
 			}
@@ -526,8 +553,16 @@ void ScOwnDisplay::ThreadProc()
 								const int pb = (std::min)((int)(u + 0.5f), map->beams - 1);
 								if (flags[(size_t)pb * map->points + pv])
 								{
-									const DWORD r = (gv * 179 + 255 * 77) >> 8, gg = (gv * 179) >> 8;
-									px = (r << 16) | (gg << 8) | gg;
+									if (flagKind == 1)
+									{	// 21.12 show_motion: light amber ~20 % (compound motion gate, m > 0.5)
+										const DWORD r = (gv * 205 + 255 * 51) >> 8, gg = (gv * 205 + 190 * 51) >> 8, bb = (gv * 205) >> 8;
+										px = (r << 16) | (gg << 8) | bb;
+									}
+									else
+									{
+										const DWORD r = (gv * 179 + 255 * 77) >> 8, gg = (gv * 179) >> 8;
+										px = (r << 16) | (gg << 8) | gg;
+									}
 								}
 							}
 							drow[x] = px;
@@ -734,6 +769,8 @@ void ScOwnDisplay::FaThreadProc()
 	std::vector<float> x, keep;
 	AciCompound comp;                       // 18.12: rolling compound (state lives in this thread)
 	bool compWas = false;
+	AciGateMap gmap; bool gmapOn = false;   // 21.12 motion gate: block map of the frame given to the output thread (show_motion)
+	std::vector<double> gnz, gnv;           // 21.12: noise profile for the gate
 	while (!m_stop.load())
 	{
 		FaQItem it;
@@ -772,13 +809,15 @@ void ScOwnDisplay::FaThreadProc()
 		in.L = it.g.samples; in.R = it.g.beams; in.dzMm = it.g.dzMm; in.dxMm = it.g.dxMm; in.z0Mm = it.g.z0Mm;
 		lev.SetThreads(thr);
 		bool compUsed = false;
+		gmapOn = false;
 		if (compAct && it.g.angleOk)
 		{
 			// 18.12 compound (AciCompound = C:\rx\aci_chain\compound.py): L of the compound replaces the L of this subframe
 			AciCompParams cp; double fHz;
-			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; }
+			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; if (gnz != m_compNoiseZ || gnv != m_compNoiseV) { gnz = m_compNoiseZ; gnv = m_compNoiseV; } }
 			comp.SetThreads(thr);
 			comp.Configure(cp, fHz, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
+			comp.SetNoise(gnz, gnv);            // 21.12 motion gate (no change - nothing done)
 			AciCompSub cs;
 			cs.I = in.I; cs.Q = in.Q; cs.beamStride = in.beamStride; cs.sampleStride = in.sampleStride; cs.S = in.L; cs.B = in.R;
 			cs.dzMm = it.g.dzMm; cs.x0Mm = it.g.x0Mm; cs.xStepMm = it.g.xStepMm != 0 ? it.g.xStepMm : it.g.dxMm; cs.z0Mm = it.g.z0Mm; cs.angleRad = it.g.angleRad;
@@ -792,7 +831,21 @@ void ScOwnDisplay::FaThreadProc()
 				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 2; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
 				else if (r == 2) c.noZero++;
 				else if (r < 0) c.problem = cwhy;
+				// 21.12 motion gate: state, mean m of the last 5 s, time
+				c.gateOn = cp.gate; c.gateNoise = comp.NoiseOn(); c.gateNoiseBlocks = comp.GateNoiseBlocks(); c.gateBlocks = comp.GateBlocks();
+				if (cp.gate)
+					for (int s = 0; s < 2; s++) { m_gateSum[s] += comp.GateMs(); m_gateCnt[s]++; if (comp.GateMs() > m_gateMax[s]) m_gateMax[s] = comp.GateMs(); }
+				if (r == 1)
+				{
+					c.gateActive = comp.GateActive();
+					c.gateMeanLast = c.gateActive ? comp.GateMean() : 0.0;
+					m_gateHist.push_back({ it.tUs, c.gateMeanLast });
+				}
+				while (!m_gateHist.empty() && (m_gateHist.size() > 2000 || it.tUs - m_gateHist.front().first > 5000000)) m_gateHist.pop_front();
+				double gs = 0; for (const auto& h : m_gateHist) gs += h.second;
+				c.gateMean5s = m_gateHist.empty() ? 0.0 : gs / m_gateHist.size();
 			}
+			if (r == 1 && cp.gate && cp.showMotion && comp.GateActive()) { comp.GetGateMap(gmap); gmapOn = gmap.Valid(); }
 			if (r == 0 || r < 0) { recycle(); continue; }     // set of angles not complete yet / error: no new frame
 			compUsed = r == 1;                                 // r == 2: no 0 deg subframe in the set - the subframe alone
 		}
@@ -808,6 +861,8 @@ void ScOwnDisplay::FaThreadProc()
 			std::lock_guard<std::mutex> a(m_avgLock);
 			m_avgL.swap(x);
 			m_avgGeom = it.g; m_avgT = it.tUs; m_avgFresh = true;
+			m_avgGateOn = gmapOn && compUsed;   // 21.12 show_motion: block map of this frame
+			if (m_avgGateOn) m_avgGate = gmap;
 			m_avgPub.mode = faOn ? fa.Params().mode : ACI_FA_OFF; m_avgPub.frames = faOn ? fa.Frames() : 0; m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
 			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
 			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
@@ -873,6 +928,13 @@ void ScOwnDisplay::SetCompoundFreq(double hz)
 	m_compFreq = hz;
 }
 
+// 21.12 motion gate
+void ScOwnDisplay::SetCompoundNoise(const std::vector<double>& z, const std::vector<double>& v)
+{
+	std::lock_guard<std::mutex> g(m_aciLock);
+	m_compNoiseZ = z; m_compNoiseV = v;
+}
+
 AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 {
 	slot &= 1;
@@ -884,6 +946,8 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 		s.msAvg = m_compCnt[slot] ? m_compSum[slot] / m_compCnt[slot] : 0; s.msMax = m_compMax[slot];
 		s.pMsAvg = m_compCnt[slot] ? m_compPSum[slot] / m_compCnt[slot] : 0;
 		m_compSum[slot] = 0; m_compMax[slot] = 0; m_compPSum[slot] = 0; m_compCnt[slot] = 0;
+		s.gateMsAvg = m_gateCnt[slot] ? m_gateSum[slot] / m_gateCnt[slot] : 0; s.gateMsMax = m_gateMax[slot];   // 21.12 motion gate
+		m_gateSum[slot] = 0; m_gateMax[slot] = 0; m_gateCnt[slot] = 0;
 	}
 	s.enabled = m_compEnabled.load();
 	s.active = m_compActive.load();
