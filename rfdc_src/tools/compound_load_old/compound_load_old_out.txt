@@ -1,0 +1,10 @@
+OLD code (7358925: queue of 3, oldest subframe thrown away, Add = intake + rule)
+COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a loop every 22 ms, 60 s per case
+
+delay 0 ms: subframes fed 2727 (60.0 s), taken by the compound 2727 (0.0/s), compound outputs 2728 (45.0/s), outputs skipped 0, subframes lost 0 (FA dropped 0), set resets 0 (last: -); oldest angle at output max -1 ms (-0.0 periods); intake 1.00 ms, output 18.46 ms per output; queue max 0
+
+delay 60 ms: subframes fed 2727 (60.0 s), taken by the compound 820 (0.0/s), compound outputs 687 (11.3/s), outputs skipped 0, subframes lost 1907 (FA dropped 1907), set resets 45 (last: gap 532 ms > cycle_timeout_s between the newest and the oldest subframe); oldest angle at output max -1 ms (-0.0 periods); intake 1.14 ms, output 86.86 ms per output; queue max 0
+
+delay 130 ms: subframes fed 2727 (60.0 s), taken by the compound 561 (0.0/s), compound outputs 380 (6.3/s), outputs skipped 0, subframes lost 2166 (FA dropped 2166), set resets 61 (last: gap 553 ms > cycle_timeout_s between the newest and the oldest subframe); oldest angle at output max -1 ms (-0.0 periods); intake 1.13 ms, output 157.28 ms per output; queue max 0
+
+RESULT: ALL CHECKS PASSED (failures 0)

@@ -8,6 +8,7 @@
 // 7 — "Cool tint" checkbox (lParam 0/1). 18.12: 10 — "Compound" checkbox (lParam 0/1), 11 — geometry list (lParam = ACI_COMP_*).
 // 22.12b: 12 - compound rule list (lParam = ACI_RULE_*), 13 - motion target list (lParam = ACI_GT_*).
 // 22.12d: the codes 10..13 (and 14..19) now come from the Compound tab (ScCompPage.h); the ACI tab has no compound controls.
+// 22.12e (TASK_artus_studio_pc_hilbert.md): 20 - I/Q source list (lParam 0 - Hilbert on PC (point 3), 1 - device I+Q (point 4)).
 #pragma once
 
 #include "stdafx.h"
@@ -34,6 +35,7 @@ public:
 	int GetFaOrder() const { return m_faOrder; }
 	void SetTint(bool on);                          // 15.12b, without notification
 	bool GetTint() const { return m_tint; }
+	void SetIqSource(bool device);                  // 22.12e, without notification: false - Hilbert on PC (point 3), true - device I+Q (point 4)
 	static const double kTgcStep;                    // шаг ползунка TGC, дБ
 protected:
 	afx_msg void OnHScroll(UINT code, UINT pos, CScrollBar* bar);
@@ -49,6 +51,7 @@ protected:
 	afx_msg void OnFaMode();
 	afx_msg void OnFaOrder();
 	afx_msg void OnCheckTint();
+	afx_msg void OnIqSource();                      // 22.12e
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
@@ -75,6 +78,7 @@ private:
 	CStatic m_lLcc, m_lDet, m_lDetV, m_lKnee, m_lKneeV, m_lWin, m_lWinV;
 	CComboBox m_cbKnee, m_cbFa, m_cbFaOrd;
 	CButton m_chkTint;
+	CStatic m_lIqSrc; CComboBox m_cbIqSrc; bool m_iqDevice = false;   // 22.12e I/Q source
 	// 22.12d: the compound controls (18.12 / 22.12b) moved to the Compound tab (ScCompPage.h)
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;

@@ -1,0 +1,37 @@
+Sharp: applied
+   result: Corrected, Pyramid dB, target Center, motion comp off, Motion 100 %, Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, show motion off
+   -> Sharp: exactly its set (Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center + own rule / geometry / motion comp / Motion): OK
+   -> Sharp: no "changed since" right after the button: OK
+   -> Sharp: "changed since" for each of the 12 settings (12 of 12): OK
+   tooltip: rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 100 %; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center
+   -> Sharp: tooltip names the whole set: OK
+Smooth: applied
+   result: Corrected, Pyramid dB, target Center, motion comp off, Motion 60 %, Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, show motion off
+   -> Smooth: exactly its set (Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center + own rule / geometry / motion comp / Motion): OK
+   -> Smooth: no "changed since" right after the button: OK
+   -> Smooth: "changed since" for each of the 12 settings (12 of 12): OK
+   tooltip: rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 60 %; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center
+   -> Smooth: tooltip names the whole set: OK
+Tracking: applied
+   result: Corrected, Pyramid dB, target Center, motion comp on, Motion 100 %, Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, show motion off
+   -> Tracking: exactly its set (Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center + own rule / geometry / motion comp / Motion): OK
+   -> Tracking: no "changed since" right after the button: OK
+   -> Tracking: "changed since" for each of the 12 settings (12 of 12): OK
+   tooltip: rule Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center
+   -> Tracking: tooltip names the whole set: OK
+SDK pyramid: applied
+   result: Corrected, SDK pyramid, target Center, motion comp off, Motion 100 %, Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, show motion off
+   -> SDK pyramid: exactly its set (Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center + own rule / geometry / motion comp / Motion): OK
+   -> SDK pyramid: no "changed since" right after the button: OK
+   -> SDK pyramid: "changed since" for each of the 12 settings (12 of 12): OK
+   tooltip: rule SDK pyramid, Geometry Corrected, motion compensation off, Motion 100 %; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center
+   -> SDK pyramid: tooltip names the whole set: OK
+SDK original: applied
+   result: Naive, SDK pyramid, target Center, motion comp off, Motion 100 %, Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, show motion off
+   -> SDK original: exactly its set (Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center + own rule / geometry / motion comp / Motion): OK
+   -> SDK original: no "changed since" right after the button: OK
+   -> SDK original: "changed since" for each of the 12 settings (12 of 12): OK
+   tooltip: rule SDK pyramid, Geometry Naive, motion compensation off, Motion 100 %; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center (approximation of the standard scan converter; not compared with the Usgfw2 picture (F4))
+   -> SDK original: tooltip names the whole set: OK
+
+RESULT: ALL CHECKS PASSED (failures 0)

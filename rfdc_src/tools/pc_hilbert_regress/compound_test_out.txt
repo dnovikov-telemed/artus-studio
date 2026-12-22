@@ -1,0 +1,126 @@
+compound_test - offline checks of AciCompound (TASK_artus_studio_compound.md, section 3)
+
+1) C++ vs reference vectors (compound.py), COMP1 a10, frames 0, 1, 2: 2595 x 384, angles +0.000 / -10.000 / +10.000 deg, x0 -19.200 mm, step 0.1003 mm
+   beam x positions vs x0 + j * step: max deviation 0.000997 mm
+   corrected: n differs at 0 points; n counts 0/1/2/3: 0 / 15360 / 234687 / 746433; max |C++ - reference| 0.000019 dB (row 12, beam 301); level on, offsets on
+   -> corrected: n equal, max |dL| <= 0.01 dB: OK
+   naive: n differs at 0 points; n counts 0/1/2/3: 0 / 0 / 227043 / 769437; max |C++ - reference| 0.000019 dB (row 22, beam 323); level off, offsets off
+   -> naive: n equal, max |dL| <= 0.01 dB: OK
+   rolling buffer (Add, frames 0..5, 36 ms apart): results 0 0 0 1 1 1 (0 - set not complete, 1 - output); set 3 angles (-10 +0 +10); outputs 3, waiting 3; output of frame 3 = Compute(3, 1, 2) bitwise: yes
+   -> rolling: output from the 4th subframe on, equal to the one-shot result: OK
+   subframe 600 ms after the last one: result 0, resets 1 ("gap 672 ms > cycle_timeout_s between the newest and the oldest subframe")
+   -> gap > cycle_timeout_s resets the buffer: OK
+   at 13.3 MHz: level off, offsets off, note "not calibrated for 13.3 MHz / -10 deg; not calibrated for 13.3 MHz / +10 deg"
+   -> other frequency: d = 0, no level correction, note shown: OK
+   time of one output, 2595 x 384, 4 threads, 200 outputs: mean 2.48 ms, max 3.28 ms (last: P of the new subframe 0.64 ms, warp + mean + L 1.63 ms)
+   -> compound <= 3 ms mean: OK
+   (information) 1 thread(s): mean 5.13 ms, max 8.80 ms
+   (information) 2 thread(s): mean 3.14 ms, max 4.86 ms
+   (information) 8 thread(s): mean 1.52 ms, max 2.30 ms
+
+2) synthetic point at (x 1.000, z 25.000 mm): Gaussian amplitude sigma_z 0.10 mm, sigma_x 0.30 mm (corrected) and 0.15 mm (naive: the two twins apart); subframes 0 / -10 / +10 deg,
+   forward model: steered sample (r = i dz, beam x_b) lies at x = x_b + r sin(th) - d(th), z = r cos(th); d(-10) = +0.234, d(+10) = -0.206 mm
+   corrected: peak at x 0.9998, z 24.9996 mm (87.2 dB); error -0.0002 / -0.0004 mm
+   -> corrected: peak at (1.0, 25.0) +- 0.01 mm: OK
+   corrected: highest value near the naive twin position (z 25.386 mm): 42.3 dB below the peak
+   -> corrected: no twin (> 20 dB below the peak): OK
+   naive: model maxima (x, z): peak (1.000, 25.000), twin -10 deg (1.234, 25.386), twin +10 deg (0.794, 25.386) mm
+   naive: C++ peak (1.0000, 25.0000), twin -10 (1.2352, 25.3824), twin +10 (0.7930, 25.3826) mm; twins 0.4 / 0.1 dB below the peak
+   naive: errors vs model (x / z, mm): peak +0.0000 / -0.0000, twin -10 +0.0012 / -0.0033, twin +10 -0.0010 / -0.0031
+   -> naive: peak and both twins where the model puts them (peak +- 0.01, twins x +- 0.02, z +- 0.01 mm): OK
+
+3) compound rules (TASK_artus_studio_compound_rules.md): C++ vs Python (C:\rx\aci_chain\compound_rules.py, vectors test_vectors_compound_rules),
+   rolling buffer from subframe 0 (36 ms apart), outputs after subframes 5, 8, 11, 19; |dL| <= 0.05 dB where the gray of the reference (Gain 52, DR 68) is 1..254
+   newest_leeds_05              max |dL| 0.00002 dB (row 0, beam 351), > 0.05 dB: 0 of 996241 px; rule part 0.00 ms
+   newest_leeds_08              max |dL| 0.00002 dB (row 0, beam 206), > 0.05 dB: 0 of 996241 px; rule part 0.00 ms
+   newest_leeds_11              max |dL| 0.00002 dB (row 7, beam 29), > 0.05 dB: 0 of 996234 px; rule part 0.00 ms
+   newest_leeds_19              max |dL| 0.00002 dB (row 3, beam 289), > 0.05 dB: 0 of 996236 px; rule part 0.00 ms
+   -> newest leeds: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3984952: OK
+   sdk_leeds_05                 max |dL| 0.00002 dB (row 3, beam 381), > 0.05 dB: 0 of 996110 px; rule part 18.05 ms
+   sdk_leeds_08                 max |dL| 0.00002 dB (row 786, beam 350), > 0.05 dB: 0 of 996116 px; rule part 19.83 ms
+   sdk_leeds_11                 max |dL| 0.00002 dB (row 9, beam 374), > 0.05 dB: 0 of 996109 px; rule part 17.80 ms
+   sdk_leeds_19                 max |dL| 0.00002 dB (row 947, beam 344), > 0.05 dB: 0 of 996079 px; rule part 17.33 ms
+   -> sdk leeds: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3984414: OK
+   pdb_center_leeds_05          max |dL| 0.00002 dB (row 2568, beam 94), > 0.05 dB: 0 of 995984 px; rule part 14.87 ms
+   pdb_center_leeds_08          max |dL| 0.00002 dB (row 26, beam 364), > 0.05 dB: 0 of 995953 px; rule part 16.13 ms
+   pdb_center_leeds_11          max |dL| 0.00002 dB (row 2541, beam 319), > 0.05 dB: 0 of 996001 px; rule part 14.45 ms
+   pdb_center_leeds_19          max |dL| 0.00002 dB (row 64, beam 383), > 0.05 dB: 0 of 995941 px; rule part 16.38 ms
+   -> pdb_center leeds: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3983879: OK
+   mean_center_leeds_05         max |dL| 0.00002 dB (row 0, beam 351), > 0.05 dB: 0 of 996234 px; rule part 3.65 ms
+   mean_center_leeds_08         max |dL| 0.00002 dB (row 0, beam 206), > 0.05 dB: 0 of 996241 px; rule part 3.28 ms
+   mean_center_leeds_11         max |dL| 0.00002 dB (row 7, beam 29), > 0.05 dB: 0 of 996236 px; rule part 3.49 ms
+   mean_center_leeds_19         max |dL| 0.00002 dB (row 3, beam 289), > 0.05 dB: 0 of 996233 px; rule part 3.51 ms
+   -> mean_center leeds: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3984944: OK
+   pdb_newest_leeds_05          max |dL| 0.00003 dB (row 229, beam 185), > 0.05 dB: 0 of 995955 px; rule part 16.71 ms
+   pdb_newest_leeds_08          max |dL| 0.00003 dB (row 345, beam 210), > 0.05 dB: 0 of 995924 px; rule part 16.97 ms
+   pdb_newest_leeds_11          max |dL| 0.00003 dB (row 576, beam 86), > 0.05 dB: 0 of 995980 px; rule part 16.84 ms
+   pdb_newest_leeds_19          max |dL| 0.00003 dB (row 1598, beam 176), > 0.05 dB: 0 of 995887 px; rule part 17.07 ms
+   -> pdb_newest leeds: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3983746: OK
+   newest_vivo_05               max |dL| 0.00252 dB (row 559, beam 212), > 0.05 dB: 0 of 914687 px; rule part 0.00 ms
+   newest_vivo_08               max |dL| 0.00006 dB (row 498, beam 382), > 0.05 dB: 0 of 929888 px; rule part 0.00 ms
+   newest_vivo_11               max |dL| 0.00002 dB (row 11, beam 267), > 0.05 dB: 0 of 945772 px; rule part 0.00 ms
+   newest_vivo_19               max |dL| 0.00046 dB (row 1163, beam 215), > 0.05 dB: 0 of 950616 px; rule part 0.00 ms
+   -> newest vivo: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0025 dB, 0 px over of 3740963: OK
+   sdk_vivo_05                  max |dL| 0.00002 dB (row 413, beam 268), > 0.05 dB: 0 of 973417 px; rule part 23.47 ms
+   sdk_vivo_08                  max |dL| 0.00002 dB (row 98, beam 382), > 0.05 dB: 0 of 975271 px; rule part 20.34 ms
+   sdk_vivo_11                  max |dL| 0.00002 dB (row 139, beam 381), > 0.05 dB: 0 of 976860 px; rule part 18.67 ms
+   sdk_vivo_19                  max |dL| 0.00002 dB (row 0, beam 134), > 0.05 dB: 0 of 978411 px; rule part 18.19 ms
+   -> sdk vivo: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0000 dB, 0 px over of 3903959: OK
+   pdb_center_vivo_05           max |dL| 0.00728 dB (row 536, beam 321), > 0.05 dB: 0 of 817206 px; rule part 14.73 ms
+   pdb_center_vivo_08           max |dL| 0.00002 dB (row 16, beam 133), > 0.05 dB: 0 of 832258 px; rule part 16.25 ms
+   pdb_center_vivo_11           max |dL| 0.00002 dB (row 14, beam 115), > 0.05 dB: 0 of 865552 px; rule part 17.08 ms
+   pdb_center_vivo_19           max |dL| 0.00120 dB (row 951, beam 260), > 0.05 dB: 0 of 904072 px; rule part 17.27 ms
+   -> pdb_center vivo: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0073 dB, 0 px over of 3419088: OK
+   mean_center_vivo_05          max |dL| 0.00727 dB (row 536, beam 321), > 0.05 dB: 0 of 822505 px; rule part 2.83 ms
+   mean_center_vivo_08          max |dL| 0.00002 dB (row 0, beam 60), > 0.05 dB: 0 of 837537 px; rule part 2.97 ms
+   mean_center_vivo_11          max |dL| 0.00002 dB (row 5, beam 324), > 0.05 dB: 0 of 871215 px; rule part 2.88 ms
+   mean_center_vivo_19          max |dL| 0.00120 dB (row 951, beam 260), > 0.05 dB: 0 of 909300 px; rule part 4.24 ms
+   -> mean_center vivo: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0073 dB, 0 px over of 3440557: OK
+   pdb_newest_vivo_05           max |dL| 0.00629 dB (row 559, beam 212), > 0.05 dB: 0 of 914687 px; rule part 20.06 ms
+   pdb_newest_vivo_08           max |dL| 0.01813 dB (row 559, beam 142), > 0.05 dB: 0 of 929888 px; rule part 19.44 ms
+   pdb_newest_vivo_11           max |dL| 0.00786 dB (row 383, beam 114), > 0.05 dB: 0 of 945772 px; rule part 19.06 ms
+   pdb_newest_vivo_19           max |dL| 0.00144 dB (row 992, beam 257), > 0.05 dB: 0 of 950510 px; rule part 17.84 ms
+   -> pdb_newest vivo: C++ = Python, |dL| <= 0.05 dB (gray 1..254), max 0.0181 dB, 0 px over of 3740857: OK
+   time of one output (compound + rule), 2595 x 384, 4 threads, in vivo subframes 3..19 cyclic, 300 outputs (subframe every 36 ms):
+   newest      mean 4.07 ms, max 5.06 ms (rule part mean 0.00 ms: rows - warp, m, u / gray, base, 0.08 mm across 0.00; 0.08 mm along 0.00; SDK detector 0.00; pyramid 0.00 = fill 0.00 + subframe pyramids 0.00 + reconstruction 0.00; output 0.00)
+   sdk         mean 20.75 ms, max 24.16 ms (rule part mean 18.96 ms: rows - warp, m, u / gray, base, 0.08 mm across 8.94; 0.08 mm along 0.00; SDK detector 2.40; pyramid 6.56 = fill 0.44 + subframe pyramids 3.81 + reconstruction 2.12; output 1.05)
+   -> sdk: compound + rule <= 10 ms mean per subframe (20.75 ms): FAILED
+   pdb_center  mean 16.74 ms, max 19.35 ms (rule part mean 14.86 ms: rows - warp, m, u / gray, base, 0.08 mm across 7.52; 0.08 mm along 0.00; SDK detector 0.00; pyramid 6.60 = fill 0.49 + subframe pyramids 3.82 + reconstruction 2.08; output 0.75)
+   (information) pdb_center with 1 thread(s): mean 33.27 ms
+   (information) pdb_center with 8 thread(s): mean 12.57 ms
+   -> pdb_center: compound + rule <= 10 ms mean per subframe (16.74 ms): FAILED
+   mean_center mean 5.32 ms, max 6.25 ms (rule part mean 3.41 ms: rows - warp, m, u / gray, base, 0.08 mm across 3.41; 0.08 mm along 0.00; SDK detector 0.00; pyramid 0.00 = fill 0.00 + subframe pyramids 0.00 + reconstruction 0.00; output 0.00)
+   -> mean_center: compound + rule <= 10 ms mean per subframe (5.32 ms): OK
+   pdb_newest  mean 18.46 ms, max 20.89 ms (rule part mean 16.63 ms: rows - warp, m, u / gray, base, 0.08 mm across 7.62; 0.08 mm along 0.00; SDK detector 0.00; pyramid 6.58 = fill 0.47 + subframe pyramids 3.71 + reconstruction 2.19; output 2.43)
+   -> pdb_newest: compound + rule <= 10 ms mean per subframe (18.46 ms): FAILED
+
+4) motion compensation (TASK_artus_studio_compound_panel.md): C++ vs Python (C:\rx\aci_chain\compound_mc.py, vectors test_vectors_compound_mc),
+   motion_comp = 1, mc_search_mm 10, mc_min_corr 0.35, mc_refine 1; outputs after subframes 5, 8, 11, 19; |dL| <= 0.1 dB in >= 99 % of the points with gray 1..254
+   tracking_vivo_05       compensated yes, corr 0.780, shift -1.627 / -0.038 mm; max |dL| 0.0000 dB (row 164, beam 380), > 0.1 dB: 0 of 949975 px (0.000 %)
+   tracking_vivo_08       compensated yes, corr 0.645, shift -9.128 / -0.002 mm; max |dL| 0.0000 dB (row 583, beam 21), > 0.1 dB: 0 of 956737 px (0.000 %)
+   tracking_vivo_11       compensated yes, corr 0.610, shift -6.474 / +0.043 mm; max |dL| 0.0000 dB (row 105, beam 378), > 0.1 dB: 0 of 964095 px (0.000 %)
+   tracking_vivo_19       compensated yes, corr 0.887, shift +0.121 / -0.242 mm; max |dL| 0.0000 dB (row 396, beam 54), > 0.1 dB: 0 of 963957 px (0.000 %)
+   -> tracking vivo: C++ = Python, |dL| <= 0.1 dB in >= 99 % (gray 1..254): 100.0000 % (max 0.0000 dB): OK
+   mean_mc_vivo_05        compensated yes, corr 0.780, shift -1.627 / -0.038 mm; max |dL| 0.0001 dB (row 164, beam 380), > 0.1 dB: 0 of 953139 px (0.000 %)
+   mean_mc_vivo_08        compensated yes, corr 0.645, shift -9.128 / -0.002 mm; max |dL| 0.0000 dB (row 583, beam 21), > 0.1 dB: 0 of 960113 px (0.000 %)
+   mean_mc_vivo_11        compensated yes, corr 0.610, shift -6.474 / +0.043 mm; max |dL| 0.0000 dB (row 105, beam 378), > 0.1 dB: 0 of 968566 px (0.000 %)
+   mean_mc_vivo_19        compensated yes, corr 0.887, shift +0.121 / -0.242 mm; max |dL| 0.0000 dB (row 6, beam 151), > 0.1 dB: 0 of 969263 px (0.000 %)
+   -> mean_mc vivo: C++ = Python, |dL| <= 0.1 dB in >= 99 % (gray 1..254): 100.0000 % (max 0.0001 dB): OK
+   sdk_mc_vivo_05         compensated yes, corr 0.780, shift -1.627 / -0.038 mm; max |dL| 0.2813 dB (row 1125, beam 366), > 0.1 dB: 631 of 971597 px (0.065 %)
+   sdk_mc_vivo_08         compensated yes, corr 0.645, shift -9.128 / -0.002 mm; max |dL| 0.1038 dB (row 874, beam 0), > 0.1 dB: 5 of 972009 px (0.001 %)
+   sdk_mc_vivo_11         compensated yes, corr 0.610, shift -6.474 / +0.043 mm; max |dL| 0.1693 dB (row 1620, beam 330), > 0.1 dB: 3 of 975192 px (0.000 %)
+   sdk_mc_vivo_19         compensated yes, corr 0.887, shift +0.121 / -0.242 mm; max |dL| 0.1311 dB (row 1822, beam 33), > 0.1 dB: 3 of 978900 px (0.000 %)
+   -> sdk_mc vivo: C++ = Python, |dL| <= 0.1 dB in >= 99 % (gray 1..254): 99.9835 % (max 0.2813 dB): OK
+   tracking_leeds_05      compensated yes, corr 1.000, shift -0.001 / +0.001 mm; max |dL| 0.0000 dB (row 0, beam 351), > 0.1 dB: 0 of 995984 px (0.000 %)
+   tracking_leeds_08      compensated yes, corr 1.000, shift -0.000 / +0.000 mm; max |dL| 0.0000 dB (row 3, beam 279), > 0.1 dB: 0 of 995953 px (0.000 %)
+   tracking_leeds_11      compensated yes, corr 1.000, shift -0.000 / +0.000 mm; max |dL| 0.0000 dB (row 7, beam 82), > 0.1 dB: 0 of 996001 px (0.000 %)
+   tracking_leeds_19      compensated yes, corr 1.000, shift -0.001 / -0.000 mm; max |dL| 0.0000 dB (row 1, beam 299), > 0.1 dB: 0 of 995941 px (0.000 %)
+   -> tracking leeds: C++ = Python, |dL| <= 0.1 dB in >= 99 % (gray 1..254): 100.0000 % (max 0.0000 dB): OK
+   time of one output with motion compensation (Tracking: pyramid_db, center, motion_comp 1), 2595 x 384, 4 threads, in vivo subframes 3..19 cyclic, 300 outputs:
+   tracking   mean 87.72 ms, max 130.58 ms per subframe (motion part mean 77.16 ms); compensated outputs 249 of 300
+   compensated output parts, mean ms: per subframe refinement + misregistration maps 23.42, row pass (source sampling, weights, lo sums) 35.21, lo images + pyramid + output 15.71; the rest (P, gate after the shift, motion grid images, estimate) 13.38
+   -> motion compensation: total <= 28 ms mean per subframe (87.72 ms): FAILED
+   (information) tracking with 1 thread(s): mean 134.68 ms
+   (information) tracking with 8 thread(s): mean 69.96 ms
+
+RESULT: FAILED (failures 4)

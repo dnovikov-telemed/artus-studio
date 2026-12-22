@@ -633,10 +633,11 @@ bool CsampleDlg::ScCalForce(std::wstring& err)
 		LONG c = 0; b_icontrast_ctrl->get_Current(&c);
 		if (c != want) { b_icontrast_ctrl->put_Current(want); LONG bk = 0; b_icontrast_ctrl->get_Current(&bk); if (bk != want) { err = L"iContrast 0 not accepted"; return false; } done += L"iContrast 0; "; }
 	}
-	if (rf_data_source_point_id != 4)
+	if (!ScIqPointOk())     // 22.12e (TASK_artus_studio_pc_hilbert.md): point 3 (Hilbert on PC) and 4 (device I+Q) both accepted; else iq_source
 	{
-		SetRfDataSourceByPointId(4); if (m_rf_controls) m_rf_controls->RfDataSourcePointUpdateGui();
-		done += L"RF source Hilbert I+Q (point 4); ";
+		const int want = ScIqPoint();
+		SetRfDataSourceByPointId(want); if (m_rf_controls) m_rf_controls->RfDataSourcePointUpdateGui();
+		done += L"RF source " + ScIqPointName(want) + L"; ";
 	}
 	if (depth_ctrl && m_cal.depthVal > 0)
 	{
@@ -955,7 +956,7 @@ void CsampleDlg::ScCalTick()
 		const int got = m_own.GrabCollected(), need = c.kind == CK_VERIFY ? c.vFrames : c.frames;
 		wchar_t b[96]; swprintf_s(b, L": recording %d / %d frames", got, need);
 		m_cal_page.SetProgress(ScCalProgress() + b);
-		if (now - c.t0 > 30000) { ScCalAbort(L"no I+Q frames for 30 s (scanning stopped or RF source not Hilbert I+Q)"); return; }
+		if (now - c.t0 > 30000) { ScCalAbort(L"no I+Q frames for 30 s (scanning stopped or RF source not point 3 / 4)"); return; }
 		break;
 	}
 	default: break;
@@ -1173,7 +1174,8 @@ std::wstring CsampleDlg::ScCalFinishPhantom(bool aborted)
 		const ScCalAir* na = nullptr;
 		for (auto& a : c.air) if (a.done && a.f.nFrequency == p.f.nFrequency && a.densVal == p.densVal) na = &a;
 		std::vector<std::wstring> cm = { std::wstring(L"ArtUs Studio Calibration tab, set ") + c.setDir, L"probe " + c.probe + L", serial " + si.serial + L", apodization in use " + si.apodInUse,
-			ScCalPointName(p, false) + L", depth " + std::to_wstring(m_cal.depthVal) + L" mm, B Standard, iContrast 0, SDK post-processing off, Hilbert I+Q (point 4), full-frame RF window",
+			ScCalPointName(p, false) + L", depth " + std::to_wstring(m_cal.depthVal) + L" mm, B Standard, iContrast 0, SDK post-processing off, I+Q " + ScIqPointName(rf_data_source_point_id)
+				+ (rf_data_source_point_id == 3 ? L" shift " + std::to_wstring(m_hilb_shift) + L" samples" : std::wstring()) + L", full-frame RF window",
 			L"phantom " + c.phantom + L", room " + (c.temp.empty() ? std::wstring(L"?") : c.temp) + L" C; " + c.comment,
 			L"P = 20 lg(|I+jQ| + 0.5): lateral median after cell exclusion (> 3 dB, 1 x 1 mm), median of frames, 1 mm, median of " + std::to_wstring(ps.size()) + L" positions" };
 		wchar_t b[300];
@@ -1263,9 +1265,13 @@ void CsampleDlg::ScCalWriteSummary(const wchar_t* stage, bool aborted)
 	j += "  \"usgfw2_version\": " + J(m_usgfw_ver) + ", \"driver_artus_sys_version\": " + J(CalFileVer(std::wstring(wd) + L"\\System32\\drivers\\artus.sys")) + ",\r\n";
 	j += "  \"device\": " + ScDeviceJson() + ",\r\n";
 	char b[600];
-	sprintf_s(b, "  \"conditions\": {\"depth_mm\": %ld, \"scan_type\": \"B Standard (no compound)\", \"icontrast\": 0, \"sdk_postprocessing\": \"off\", \"rf_source\": \"Hilbert I+Q (point 4)\", \"rf_window\": \"full frame\", \"aci\": \"not used\", "
+	char rs[96];     // 22.12e: I+Q source of the set (point 3 + PC Hilbert with its shift, or point 4)
+	if (rf_data_source_point_id == 3) sprintf_s(rs, "Hilbert on PC (point 3), shift %d samples", m_hilb_shift);
+	else if (rf_data_source_point_id == 4) sprintf_s(rs, "Device I+Q (point 4)");
+	else sprintf_s(rs, "point %d", (int)rf_data_source_point_id);
+	sprintf_s(b, "  \"conditions\": {\"depth_mm\": %ld, \"scan_type\": \"B Standard (no compound)\", \"icontrast\": 0, \"sdk_postprocessing\": \"off\", \"rf_source\": \"%s\", \"rf_window\": \"full frame\", \"aci\": \"not used\", "
 		"\"skip_frames\": %d, \"frames\": %d, \"positions\": %d, \"raw_frames\": %d, \"exclusion_db\": %g, \"qc\": {\"corr_min\": %g, \"excl_max\": %g, \"env_max\": %g}, \"level\": \"20 lg(|I+jQ| + %g)\"},\r\n",
-		m_cal.depthVal, c.skip, c.frames, c.npos, c.raw, m_cal_excl_db, m_cal_qc_corr, m_cal_qc_excl, m_cal_qc_env, m_aci.c.levelFloor);
+		m_cal.depthVal, rs, c.skip, c.frames, c.npos, c.raw, m_cal_excl_db, m_cal_qc_corr, m_cal_qc_excl, m_cal_qc_env, m_aci.c.levelFloor);
 	j += b;
 	sprintf_s(b, "  \"strip\": {\"strip_mm\": %g, \"strip_x_mm\": %g, \"beams\": [%d, %d], \"used_for\": \"phantom P(z), exclusion, QC, verify gray (noise and lens echo: full width)\", \"note\": %s},\r\n",
 		m_cal_strip_mm, m_cal_strip_x_mm, c.rStripC0, c.rStripC1 - 1, J(c.rStripNote).c_str());   // 18.12d

@@ -166,6 +166,8 @@ void AciCompound::StopPool()
 
 AciCompound::~AciCompound() { StopPool(); }
 
+double g_aciCompTestDelayMs = 0;     // 22.12e: tests only (tools\compound_load): extra time of every compound output, ms
+
 void AciCompound::Configure(const AciCompParams& p, double freqHz, float levelFloor, float bias)
 {
 	m_p.showMotion = p.showMotion;
@@ -198,6 +200,7 @@ void AciCompound::Reset(const wchar_t* why)
 	m_gM.clear(); m_gC.clear(); m_ggOk = false; m_gateUse = false; m_gNoise = 0; m_gFillMed = 0;    // 21.12 motion gate
 	m_sgG.clear();      // 22.12b SDK motion detector
 	m_est.ok = false; m_estLast.ok = false;     // 22.12d motion compensation
+	m_intakeOk = false;                         // 22.12e: Output only after the next Intake
 	m_resets++;
 	m_lastReset = why ? why : L"";
 }
@@ -736,10 +739,19 @@ bool AciCompound::Calc(const std::vector<const Slot*>& sl, std::vector<float>& L
 	return true;
 }
 
+// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): Add = Intake + Output, the same operations in the same order as before (bit for bit)
 int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why)
 {
+	if (Intake(s, tUs, why) < 0) return -1;
+	return Output(L, n, why);
+}
+
+int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
+{
+	m_intakeOk = false;
 	if (!s.I || !s.Q || s.S < 2 || s.B < 2 || s.dzMm <= 0) { if (why) *why = L"compound: bad subframe"; return -1; }
 	const auto t0 = std::chrono::steady_clock::now();
+	m_tIntake0 = t0;
 	Geo g; g.S = s.S; g.B = s.B; g.dz = s.dzMm; g.x0 = s.x0Mm; g.xs = s.xStepMm; g.z0 = s.z0Mm;
 	if (m_geoSet && !(g == m_geo)) Reset(L"subframe geometry changed (beams, samples, depth step or beam positions)");
 	m_geo = g; m_geoSet = true;
@@ -849,10 +861,38 @@ int AciCompound::Add(const AciCompSub& s, long long tUs, std::vector<float>& L, 
 	}
 	else { sl->Lg.clear(); m_gM.clear(); m_ggOk = false; }
 	m_gateUse = m_p.gate && m_ggOk && m_gg.S == s.S && m_gg.B == s.B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx;
+	m_newestKey = key;
+	m_intakeOk = true;
+	m_intakes++;
+	m_msIntake = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	return 0;
+}
+
+long long AciCompound::SpanUs() const
+{
+	if (m_slots.empty()) return 0;
+	long long a = m_slots[0].t, b = m_slots[0].t;
+	for (const Slot& x : m_slots) { a = (std::min)(a, x.t); b = (std::max)(b, x.t); }
+	return b - a;
+}
+
+int AciCompound::Output(std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why)
+{
+	if (!m_intakeOk) { if (why) *why = L"compound: no subframe taken"; return -1; }
+	const auto t0 = m_tIntake0;        // times of the output include the intake of the newest subframe (as Add before 22.12e)
 	const auto t1 = std::chrono::steady_clock::now();
+	const auto tOut0 = t1;
+	struct OutMs { AciCompound* c; std::chrono::steady_clock::time_point a; ~OutMs() { c->m_msOutput = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); } } outMs_{ this, tOut0 };
+	const int key = m_newestKey;
+	Slot* sl = nullptr;
+	for (Slot& x : m_slots) if (x.key == key) { sl = &x; break; }
+	if (!sl) { if (why) *why = L"compound: newest subframe not in the buffer"; return -1; }
+	const AciCompSub s{ nullptr, nullptr, 0, 0, m_geo.S, m_geo.B };     // sizes of the newest subframe (= m_geo)
+	const bool mcUse = m_p.motionComp && m_est.ok && m_est.corr >= m_p.mcMinCorr;
 	if (!m_setKnown) { m_waiting++; return 0; }
 	if (std::find(m_set.begin(), m_set.end(), 0) == m_set.end()) return 2;
 	if (m_slots.size() < m_set.size()) { m_waiting++; return 0; }
+	if (g_aciCompTestDelayMs > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(g_aciCompTestDelayMs * 1000)));   // tests only (tools\compound_load)
 	std::vector<const Slot*> v;
 	for (const Slot& x : m_slots) if (x.key == 0) v.push_back(&x);
 	for (const Slot& x : m_slots) if (x.key != 0) v.push_back(&x);

@@ -153,6 +153,7 @@ bool CRFControls::ProcessControlCommand(int id, int dx)
 			glob->SetRfDataSourceByPointId(3);
 			glob->UpdateIScaleGUI();
 			glob->UpdateQScaleGUI();
+			glob->ScIqSourceFromRfControls(3);     // 22.12e: ACI tab "I/Q source" follows (Hilbert on PC)
 		}
 		return true;
 	}
@@ -165,6 +166,7 @@ bool CRFControls::ProcessControlCommand(int id, int dx)
 			glob->SetRfDataSourceByPointId(4);
 			glob->UpdateIScaleGUI();
 			glob->UpdateQScaleGUI();
+			glob->ScIqSourceFromRfControls(4);     // 22.12e: ACI tab "I/Q source" follows (device I+Q)
 		}
 		return true;
 	}

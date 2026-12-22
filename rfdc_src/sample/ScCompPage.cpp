@@ -128,13 +128,15 @@ int CScCompPage::PresetFromName(const wchar_t* s)
 
 std::wstring CScCompPage::PresetDescr(int k)
 {
+	// 22.12e: the whole set (TASK_artus_studio_pc_hilbert.md, section 4)
+	const std::wstring c = L"; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center";
 	switch (k)
 	{
-	case PRESET_SHARP: return L"Pyramid dB, Geometry Corrected, motion compensation off, Motion 100 %";
-	case PRESET_SMOOTH: return L"Pyramid dB, Geometry Corrected, motion compensation off, Motion 60 %";
-	case PRESET_TRACKING: return L"Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %";
-	case PRESET_SDK_PYRAMID: return L"rule SDK pyramid, Geometry Corrected, motion compensation off";
-	case PRESET_SDK_ORIGINAL: return L"rule SDK pyramid, Geometry Naive, motion compensation off (approximation of the standard scan converter; not compared with the Usgfw2 picture (F4))";
+	case PRESET_SHARP: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 100 %" + c;
+	case PRESET_SMOOTH: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 60 %" + c;
+	case PRESET_TRACKING: return L"rule Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %" + c;
+	case PRESET_SDK_PYRAMID: return L"rule SDK pyramid, Geometry Corrected, motion compensation off, Motion 100 %" + c;
+	case PRESET_SDK_ORIGINAL: return L"rule SDK pyramid, Geometry Naive, motion compensation off, Motion 100 %" + c + L" (approximation of the standard scan converter; not compared with the Usgfw2 picture (F4))";
 	case PRESET_USER1: case PRESET_USER2: return L"all settings of the tab saved with Save (except the Compound checkbox)";
 	}
 	return L"";
@@ -180,13 +182,21 @@ static std::wstring Trim(const std::wstring& s)
 
 bool CScCompPage::PresetApply(int k, const std::wstring& userText, AciCompParams& p, std::wstring* err)
 {
+	// 22.12e (TASK_artus_studio_pc_hilbert.md, section 4): every built-in preset sets ALL settings of the tab (except the Compound checkbox):
+	// the common part, then its own rule / geometry / motion compensation / Motion (gate_max)
+	auto common = [](AciCompParams& q)
+	{
+		q.gateSens = kSlDef[SL_SENS]; q.gateReleaseCycles = kSlDef[SL_RELEASE];
+		q.pyrSpeckle = kSlDef[SL_SMOOTH] / 100.0; q.pyrEdge = kSlDef[SL_EDGES] / 100.0; q.pyrSelect = kSlDef[SL_REFL] / 100.0; q.pyrDetail = kSlDef[SL_DETAIL] / 100.0;
+		q.showMotion = false; q.gateTarget = ACI_GT_CENTER;
+	};
 	switch (k)
 	{
-	case PRESET_SHARP: p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 1.0; return true;
-	case PRESET_SMOOTH: p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 0.6; return true;
-	case PRESET_TRACKING: p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = true; p.gateMax = 1.0; return true;
-	case PRESET_SDK_PYRAMID: p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; return true;
-	case PRESET_SDK_ORIGINAL: p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_NAIVE; p.motionComp = false; return true;
+	case PRESET_SHARP: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 1.0; return true;
+	case PRESET_SMOOTH: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 0.6; return true;
+	case PRESET_TRACKING: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = true; p.gateMax = 1.0; return true;
+	case PRESET_SDK_PYRAMID: common(p); p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 1.0; return true;
+	case PRESET_SDK_ORIGINAL: common(p); p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_NAIVE; p.motionComp = false; p.gateMax = 1.0; return true;
 	case PRESET_USER1: case PRESET_USER2: break;
 	default: if (err) *err = L"unknown preset"; return false;
 	}
@@ -234,7 +244,7 @@ bool CScCompPage::PresetMatches(int k, const std::wstring& userText, const AciCo
 {
 	AciCompParams q = p;
 	if (!PresetApply(k, userText, q, nullptr)) return false;
-	return q == p;
+	return q == p && q.showMotion == p.showMotion;     // 22.12e: show motion is not part of == (display only) but of the preset
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

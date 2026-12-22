@@ -1,0 +1,43 @@
+COMP1 a10: 20 subframes 2595 x 384; angles of the first 6: +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 deg
+
+profiles: P_cal loaded, T loaded
+A) compound on, Corrected, FA off, 18 subframes 36 ms apart: active 1, angles 3 (-10 +0 +10), outputs 14, waiting 3, resets 0, level on, offsets on, note ""; compound 3.49 / max 5.34 ms (P 1.29 ms); I/Q received 18, to FA thread 17, FA thread frames 14, displayed 15; problem ""
+   last raster 779x255 vs offline compound of subframes 15-17 + Render: 0 different pixels
+   -> A: 14 outputs from 17 subframes in the compound (3 wait for the set), level and offsets on: OK
+   -> A: I/Q 18 = 1 shown before activation + 17 to the compound; 17 = outputs 14 + waiting 3: OK
+   -> A: raster = offline compound + Render, bitwise: OK
+D) Freeze, Gain +6: frame recomputed from the stored L: yes, 0 different pixels vs offline
+   -> D: frozen compound frame recomputed with the new Gain, bitwise: OK
+B) Naive: geometry Naive, level off, offsets off, buffer resets 2 (last: set of angles changed (new angle +10 deg)); last raster vs offline naive: 0 different pixels
+   -> B: naive raster bitwise, no level / offsets: OK
+C) compound + FA adaptive before_lcc, 30 subframes: compound outputs +27, FA thread frames +27, FA frames since reset 27, FA mode shown adaptive; problem ""
+   -> C: every compound output averaged (FA before L-> LCC): OK
+E) compound off, 18 subframes: ignored +12 (steered ones), I/Q received +18, active 0, FA thread 0; raster vs Render of the last 0 deg subframe: 0 different pixels
+   -> E: steered subframes ignored, 0 deg shown alone, bitwise: OK
+F) only 0 deg frames (B Standard), 12 frames: compound active 0, FA thread 0; raster vs Render of the last frame: 0 different pixels
+   -> F: no steered subframes -> path as before the task, bitwise: OK
+
+--- 21.12: live path as the device gives it (nSubFrameIndex, one RF format for all subframes) ---
+G) B Compound scan converter format ULTRASOUND2D_INFO, cbFormat 23128 (device log 21.12 18:48:25: 23128):
+   read as BULTRASOUND_INFOHEADER (before 21.12): beams=32 points=0 pitch=384 bits=897  (device log: beams=32 points=0 pitch=384 bits=897)
+   ScParseInputFormat: ok, beams=384 points=897 pitch=1024 bits=8, 2D 1, compound 1, flags 0x7, subframes 3, angles -10.00 +0.00 +10.00 deg
+   -> G: the old reading gives exactly the device log values (cause of 0 frames/s and 'map not built'): OK
+   -> G: ULTRASOUND2D_INFO read right: 384 x 897, 8 bit, Compound, 3 subframes -10 / 0 / +10: OK
+   B Standard (BULTRASOUND_INFO): ok, beams=384 points=884 pitch=1024 bits=8, 2D 0
+   -> G: B Standard format unchanged: OK
+   ScInterp callback, ACI off: 5 compound input frames -> own output received +0 (not given: 5); then 5 B Standard frames -> received +5; format now 384x884, 2D 0
+   -> G: compound input not drawn by the own ScInterp output (Usgfw2 picture shown instead), B Standard drawn as before: OK
+   -> H: subframe index outside SubFramesNumber not given to the ACI chain: OK
+H) compound on, Corrected, subframes 0, 1, 2, 0, 1 of COMP1 with nSubFrameIndex 1 0 2 1 0 from one RF format: outputs +1, waiting +3, FA thread frames +1, displayed +2; set 3 angles; frozen L of the compound (recomputed from the stored L) vs test_vectors_compound\L_corrected.f32: 996480 points with n > 0, max |dL| 0.000019 dB
+   -> H: compound of the first full set from device-like subframes = test_vectors_compound (<= 0.01 dB): OK
+I) 30 subframes (k 2..31) 36 ms apart: compound outputs +27, waiting +3, resets +1, displayed +27, FA dropped +0; subframe angles by index 0:-10.0 1:+0.0 2:+10.0; last raster vs offline compound of k 29-31 + Render: 0 different pixels
+   -> I: output on (almost) every subframe, displayed as many, raster bitwise = offline: OK
+J) 20 subframes -10 / +10 only (no 0 deg): set 2 angles, 'no 0 deg' +18, compound outputs +0, displayed +18; status "active"; last raster vs Render of the last subframe alone: 0 different pixels
+   -> J: without 0 deg every subframe is shown alone (output does not stop), bitwise: OK
+K) compound off, 18 device-like subframes: ignored +12, displayed +6; raster vs Render of the last 0 deg subframe (k 15): 0 different pixels
+   -> K: compound off - 0 deg subframes shown, steered ignored, bitwise: OK
+L) motion gate on, show_motion 1, noise profile loaded: compound outputs +26, waiting +3, displayed +27, FA dropped +0; gate on 1, active 1, noise 1, motion mean 5 s 0.004 (last 0.005), noise blocks 59 / 475, gate 1.40 / max 3.18 ms; problem ""; last raster vs offline gate (29 subframes) + Render: 0 different pixels
+   -> L: motion gate in the live path - outputs continue, gate active with the noise profile, status filled: OK
+   -> L: live raster with the gate = offline rolling AciCompound with the gate + Render, bitwise: OK
+
+RESULT: ALL CHECKS PASSED (failures 0)

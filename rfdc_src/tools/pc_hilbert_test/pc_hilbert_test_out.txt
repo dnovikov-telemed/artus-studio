@@ -1,0 +1,9 @@
+HILB1 19.35.27 point 3: 30 frames, 2595 samples x 382 beams, source pitch 5202 bytes
+1) Convert frame 0: ok, dst pitch 10388 bytes, Q clipped 0
+   dumps: cpp_frame0_I.i16, cpp_frame0_Q.i16 ([R][L] int16), cpp_frame0_L.f32 ([L][R], AciChain::LevelL, floor 0.50); time stamps copied: yes
+2) Convert, 1 thread(s), 300 frames 382 x 2595: mean 3.663 ms, median 3.456, 95 % 4.082, max 8.832 ms
+2) Convert, 2 thread(s), 300 frames 382 x 2595: mean 2.420 ms, median 2.110, 95 % 3.256, max 4.780 ms
+2) Convert, 4 thread(s), 300 frames 382 x 2595: mean 2.290 ms, median 2.200, 95 % 3.820, max 4.197 ms
+   -> requirement <= 3 ms (4 threads, as ini [aci] threads): OK
+
+RESULT: OK (C++ = Python: pc_hilbert_cmp.py)

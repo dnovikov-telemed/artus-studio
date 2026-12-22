@@ -33,7 +33,10 @@ struct AciIqGeom
 	double angleRad = 0; bool angleOk = true;
 	std::shared_ptr<const std::vector<double>> beamX;   // x of every beam, mm (UsgBeamVector StartPoint.x)
 	int subIndex = 0, subFrames = 1;    // 21.12: nSubFrameIndex of the sample and SubFramesNumber of the format (log only, not part of ==)
-	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm; }
+	// 22.12e (TASK_artus_studio_pc_hilbert.md): RF point of the I+Q (4 - device Hilbert; 3 - Hilbert on the PC, buffer already in the
+	// point 4 layout) and its depth shift, samples (part of ==: a source change = new geometry for FA, calibration, capture)
+	int iqSrc = 4, shift = 0;
+	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm && iqSrc == o.iqSrc && shift == o.shift; }
 	bool operator!=(const AciIqGeom& o) const { return !(*this == o); }
 };
 // 21.12 (TASK_artus_studio_compound_live_fix.md): geometry of one Hilbert I+Q sample from the RF format (ProcessSample and tools\compound_live):
@@ -85,6 +88,15 @@ struct AciCompStatus
 	double mcMsAvg = 0, mcMsMax = 0;    // motion compensation part of Add (slot)
 	double outPerS = 0;                 // compound outputs per second since the previous call of the slot
 	bool holdZero = false;              // Hold to compare: 0 deg subframe only
+	// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): every subframe taken (Intake), output from the newest state
+	long long subIn = 0;                // subframes taken by the compound (Intake), since start
+	long long outSkipped = 0;           // subframes taken without an output (a newer one was already waiting), since start
+	long long subLost = 0;              // subframes thrown away because the queue was full (whole cycles of angles), since start
+	double subPerS = 0;                 // subframes taken per second since the previous call of the slot
+	double intakeMsAvg = 0, intakeMsMax = 0;   // Intake per subframe (slot)
+	double outMsAvg = 0, outMsMax = 0;  // Output per output (rule + compensation + output, slot)
+	double spanMsLast = 0, spanMsMax = 0;      // age of the oldest angle at an output (newest - oldest subframe time), last / max (slot)
+	int queueMax = 0;                   // longest queue of subframes waiting (slot)
 };
 struct AciStatus
 {
@@ -331,6 +343,13 @@ private:
 	std::atomic<bool> m_compHold{ false };
 	double m_mcSum[3] = { 0, 0, 0 }, m_mcMax[3] = { 0, 0, 0 }; long long m_mcCnt[3] = { 0, 0, 0 };
 	long long m_compOutN[3] = { 0, 0, 0 }, m_compOutT[3] = { 0, 0, 0 };   // outputs since the last call of the slot, time of that call (us)
+	// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): intake of every subframe; counters under m_avgLock except the atomics
+	long long m_compSubN[3] = { 0, 0, 0 };
+	double m_inSum[3] = { 0, 0, 0 }, m_inMax[3] = { 0, 0, 0 }; long long m_inCnt[3] = { 0, 0, 0 };
+	double m_coSum[3] = { 0, 0, 0 }, m_coMax[3] = { 0, 0, 0 }; long long m_coCnt[3] = { 0, 0, 0 };
+	double m_spanMax[3] = { 0, 0, 0 }; int m_qMax[3] = { 0, 0, 0 };
+	std::atomic<long long> m_compLost{ 0 }, m_compSkipped{ 0 }, m_compIntakes{ 0 };
+	static const int kCompQueue = 16;       // subframes waiting for the compound (a slow output: 130 ms = 6 subframes of 22 ms)
 	// 21.12 motion gate: noise profile (under m_aciLock); mean m of the last 5 s, gate time (under m_avgLock);
 	// block map of the frame in m_avgL for the show_motion tint (under m_avgLock, taken with the frame)
 	std::vector<double> m_compNoiseZ, m_compNoiseV;

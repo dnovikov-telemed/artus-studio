@@ -775,6 +775,7 @@ void ScOwnDisplay::FaThreadProc()
 	// (compound_rules.py row_offsets): offX = -P_use + T (P_use = P_cal with the noise floor, as the ACI chain), offG = offX + (G - G_REF) + TGC
 	std::vector<double> rOffX, rOffG; int rS = -1; double rDz = 0, rZ0 = 0; int rVer = -1; AciParams rP; bool rPOk = false;
 	AciProfile rCal, rTgt;
+	int qLen = 0;                           // 22.12e: queue length when the subframe was taken
 	while (!m_stop.load())
 	{
 		FaQItem it;
@@ -783,10 +784,12 @@ void ScOwnDisplay::FaThreadProc()
 			m_fqCv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || !m_fq.empty(); });
 			if (m_stop.load()) break;
 			if (m_fq.empty()) continue;
+			qLen = (int)m_fq.size();
 			it = std::move(m_fq.front());
 			m_fq.pop_front();
 		}
-		auto recycle = [&] { std::lock_guard<std::mutex> q(m_fqLock); if (m_fqFree.size() < 4) m_fqFree.push_back(std::move(it.buf)); };
+		// 22.12e: up to kCompQueue + 2 buffers kept (compound queue), 4 as before otherwise
+		auto recycle = [&] { std::lock_guard<std::mutex> q(m_fqLock); if (m_fqFree.size() < (m_compActive.load() ? (size_t)kCompQueue + 2 : (size_t)4)) m_fqFree.push_back(std::move(it.buf)); };
 		AciParams p; AciFaParams fap; int thr;
 		{
 			std::lock_guard<std::mutex> g(m_aciLock);
@@ -853,10 +856,33 @@ void ScOwnDisplay::FaThreadProc()
 			std::wstring cwhy;
 			const bool hold = m_compHold.load();      // 22.12d Hold to compare (Compound tab)
 			if (hold != comp.HoldZero()) comp.SetHoldZero(hold);
-			const int r = comp.Add(cs, it.tUs, x, nullptr, &cwhy);
+			// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): every subframe is taken (Intake: P, level, gate / compensation state of its
+			// angle); the output (rule, compensation) only for the newest one: a newer subframe already waiting -> output skipped
+			const int ri = comp.Intake(cs, it.tUs, &cwhy);
+			m_compIntakes++;
+			bool more = false;
+			{ std::lock_guard<std::mutex> q(m_fqLock); more = !m_fq.empty(); }
+			const bool skip = ri == 0 && more;
+			if (skip) m_compSkipped++;
+			const int r = ri < 0 ? -1 : (skip ? 0 : comp.Output(x, nullptr, &cwhy));
 			{
 				std::lock_guard<std::mutex> a(m_avgLock);
 				AciCompStatus& c = m_compPub;
+				{	// 22.12e intake / output counters and times (slots 0..2)
+					const double im = comp.IntakeMs(), sp = comp.SpanUs() / 1000.0;
+					for (int s = 0; s < 3; s++)
+					{
+						m_compSubN[s]++; m_inSum[s] += im; m_inCnt[s]++; if (im > m_inMax[s]) m_inMax[s] = im;
+						if (qLen > m_qMax[s]) m_qMax[s] = qLen;
+						if (r == 1)
+						{
+							const double om = comp.OutputMs();
+							m_coSum[s] += om; m_coCnt[s]++; if (om > m_coMax[s]) m_coMax[s] = om;
+							if (sp > m_spanMax[s]) m_spanMax[s] = sp;
+						}
+					}
+					if (r == 1) c.spanMsLast = sp;
+				}
 				c.geom = cp.geom; c.angles = comp.AnglesDeg(); c.freqHz = fHz; c.outputs = comp.Outputs(); c.waiting = comp.Waiting(); c.resets = comp.Resets(); c.lastReset = comp.LastReset();
 				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 3; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; m_compOutN[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
 				// 22.12d motion compensation state (TASK_artus_studio_compound_panel.md)
@@ -990,8 +1016,13 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 		s = m_compPub;
 		{	// 22.12d: outputs per second since the previous call of this slot; motion compensation time
 			const long long now = DispNowUs();
-			if (m_compOutT[slot] > 0 && now > m_compOutT[slot]) s.outPerS = m_compOutN[slot] * 1e6 / (double)(now - m_compOutT[slot]);
-			m_compOutT[slot] = now; m_compOutN[slot] = 0;
+			if (m_compOutT[slot] > 0 && now > m_compOutT[slot]) { s.outPerS = m_compOutN[slot] * 1e6 / (double)(now - m_compOutT[slot]); s.subPerS = m_compSubN[slot] * 1e6 / (double)(now - m_compOutT[slot]); }
+			m_compOutT[slot] = now; m_compOutN[slot] = 0; m_compSubN[slot] = 0;
+			// 22.12e intake / output times, age of the oldest angle, queue
+			s.intakeMsAvg = m_inCnt[slot] ? m_inSum[slot] / m_inCnt[slot] : 0; s.intakeMsMax = m_inMax[slot];
+			s.outMsAvg = m_coCnt[slot] ? m_coSum[slot] / m_coCnt[slot] : 0; s.outMsMax = m_coMax[slot];
+			s.spanMsMax = m_spanMax[slot]; s.queueMax = m_qMax[slot];
+			m_inSum[slot] = 0; m_inMax[slot] = 0; m_inCnt[slot] = 0; m_coSum[slot] = 0; m_coMax[slot] = 0; m_coCnt[slot] = 0; m_spanMax[slot] = 0; m_qMax[slot] = 0;
 			s.mcMsAvg = m_mcCnt[slot] ? m_mcSum[slot] / m_mcCnt[slot] : 0; s.mcMsMax = m_mcMax[slot];
 			m_mcSum[slot] = 0; m_mcMax[slot] = 0; m_mcCnt[slot] = 0;
 		}
@@ -1008,6 +1039,7 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 	s.active = m_compActive.load();
 	s.steeredIn = m_compSteerIn.load();
 	s.ignored = m_compIgnored.load();
+	s.subIn = m_compIntakes.load(); s.outSkipped = m_compSkipped.load(); s.subLost = m_compLost.load();   // 22.12e
 	const long long su = m_compSteerUs.load();
 	s.steerAgoS = su > 0 ? (DispNowUs() - su) / 1e6 : -1.0;
 	return s;
@@ -1034,7 +1066,7 @@ std::wstring ScOwnDisplay::StallHint()
 	{ std::lock_guard<std::mutex> g(m_cntLock); if (!m_problem.empty()) return m_problem; }
 	if (m_aciOn.load())
 	{
-		if (m_iqIn.load() == 0) return L"no Hilbert I+Q frames";
+		if (m_iqIn.load() == 0) return L"no I/Q frames (point 3 or 4)";
 		if (m_compActive.load())
 		{
 			std::lock_guard<std::mutex> a(m_avgLock);
@@ -1198,12 +1230,20 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 	{
 		// 15.12d A2: every I+Q frame to the FA thread. The RF thread waits only for moving buffers (no computing under m_fqLock);
 		// queue of 3: full -> the oldest frame is thrown away (FA dropped)
+		// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): compound active - queue of kCompQueue subframes (the FA thread takes every one
+		// and skips only outputs); full -> a whole cycle of angles (SubFramesNumber oldest subframes) is thrown away ("subframes lost")
+		const bool compQ = m_compActive.load();
 		std::vector<BYTE> b;
 		{ std::lock_guard<std::mutex> q(m_fqLock); if (!m_fqFree.empty()) { b.swap(m_fqFree.back()); m_fqFree.pop_back(); } }
 		b.assign(buf, buf + need);
 		{
 			std::lock_guard<std::mutex> q(m_fqLock);
-			if (m_fq.size() >= 3) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); m_faDropped++; }
+			if (compQ && m_fq.size() >= (size_t)kCompQueue)
+			{
+				const int cyc = (std::max)(1, (std::min)(g.subFrames, 8));
+				for (int k = 0; k < cyc && !m_fq.empty(); k++) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); m_compLost++; }
+			}
+			else if (!compQ && m_fq.size() >= 3) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); m_faDropped++; }
 			FaQItem it; it.buf.swap(b); it.g = g; it.tUs = tNow;
 			m_fq.push_back(std::move(it));
 			m_faQueued++;
@@ -1252,7 +1292,7 @@ AciStatus ScOwnDisplay::GetAciStatus(int slot)
 	m_aciSum[slot] = 0; m_aciMax[slot] = 0; m_aciCnt[slot] = 0; m_lccSum[slot] = 0; m_lccMax[slot] = 0;
 	const unsigned long long last = m_iqLastTick.load();
 	if (s.on && (last == 0 || EdNowTick() - last > 1500))
-		s.problem = L"no Hilbert I+Q frames (check: RF source is Hilbert I+Q, B mode, scanning is running)";
+		s.problem = L"no I/Q frames (check: RF source is point 3 Angle apodization output or point 4 Hilbert I+Q (ACI tab, I/Q source), full-frame RF window, B mode, scanning is running)";
 	return s;
 }
 

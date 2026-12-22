@@ -20,6 +20,7 @@ BEGIN_MESSAGE_MAP(CScAciPage, CWnd)
 	ON_CBN_SELCHANGE(3136, &CScAciPage::OnFaMode)
 	ON_CBN_SELCHANGE(3138, &CScAciPage::OnFaOrder)
 	ON_BN_CLICKED(3137, &CScAciPage::OnCheckTint)
+	ON_CBN_SELCHANGE(3150, &CScAciPage::OnIqSource)     // 22.12e
 	// 22.12d: compound controls (3139..3142) moved to the Compound tab (ScCompPage.cpp)
 END_MESSAGE_MAP()
 
@@ -74,8 +75,18 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 	int y = M;
 	auto mk = [&](CStatic& st, const wchar_t* t, int x, int w, int h, CFont* f, DWORD align = SS_LEFT)
 	{ st.Create(t, WS_CHILD | WS_VISIBLE | align | SS_NOPREFIX, CRect(x, y, x + w, y + h), this); st.SetFont(f); };
-	mk(m_lHead, L"ArtUs Calibrated Imaging (ACI) from Hilbert I+Q, shown in ScInterp output (F4)", M, W, lh, font);
+	mk(m_lHead, L"ArtUs Calibrated Imaging (ACI) from I+Q, shown in ScInterp output (F4)", M, W, lh, font);
 	y += lh + S(4);
+	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source - point 3 + Hilbert on the PC / point 4 of the device
+		const int lw = (W * 36) / 100;
+		mk(m_lIqSrc, L"I/Q source:", M, lw, S(24), font, SS_LEFT | SS_CENTERIMAGE);
+		m_cbIqSrc.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + W, y + S(100)), this, 3150);
+		m_cbIqSrc.SetFont(font);
+		m_cbIqSrc.AddString(L"Hilbert on PC (point 3)");      // index 0 = pc
+		m_cbIqSrc.AddString(L"Device I+Q (point 4)");         // index 1 = device
+		m_cbIqSrc.SetCurSel(m_iqDevice ? 1 : 0);
+		y += S(28);
+	}
 	m_chkOn.Create(L"ACI chain on  (F2)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(M, y, M + W / 2, y + lh), this, 3101);
 	m_chkOn.SetFont(font);
 	m_chkRaster.Create(L"Reference raster", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(M + W / 2, y, M + W, y + lh), this, 3102);
@@ -320,7 +331,7 @@ void CScAciPage::OnVScroll(UINT code, UINT pos, CScrollBar* bar) { OnHScroll(cod
 
 void CScAciPage::OnCheckOn()
 {
-	// вкл/выкл решает главное окно (нужен источник Hilbert I+Q); галка вернётся к фактическому состоянию через SetValues
+	// вкл/выкл решает главное окно (источник I/Q: точка 3 или 4, 22.12e); галка вернётся к фактическому состоянию через SetValues
 	Notify(2, m_chkOn.GetCheck() == BST_CHECKED ? 1 : 0);
 	if (GetParent()) GetParent()->SetFocus();
 }
@@ -338,6 +349,9 @@ void CScAciPage::SetFaMode(int mode) { m_faMode = mode; if (m_hWnd) m_cbFa.SetCu
 void CScAciPage::OnFaOrder() { const int o = m_cbFaOrd.GetCurSel(); if (o >= 0) { m_faOrder = o; Notify(8, o); } if (GetParent()) GetParent()->SetFocus(); }
 void CScAciPage::SetFaOrder(int order) { m_faOrder = order; if (m_hWnd) m_cbFaOrd.SetCurSel(order); }
 void CScAciPage::SetTint(bool on) { m_tint = on; if (m_hWnd) m_chkTint.SetCheck(on ? BST_CHECKED : BST_UNCHECKED); }
+// 22.12e: I/Q source list (the main window switches the RF point; the list comes back to the actual state through SetIqSource)
+void CScAciPage::OnIqSource() { const int s = m_cbIqSrc.GetCurSel(); if (s >= 0) Notify(20, s); if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::SetIqSource(bool device) { m_iqDevice = device; if (m_hWnd) m_cbIqSrc.SetCurSel(device ? 1 : 0); }
 // 18.12 / 22.12b compound controls: moved to the Compound tab on 22.12d (ScCompPage.cpp)
 
 HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd*, UINT)

@@ -43,6 +43,7 @@
 #include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
 #include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
 #include "ScCalibRun.h"      // C:\rx 18.12: Calibration tab (passes, set folder, active.json)
+#include "AciHilbert.h"      // C:\rx 22.12e: Hilbert on the PC for RF point 3 (TASK_artus_studio_pc_hilbert.md)
 
 #include <iostream>
 #include <fstream>
@@ -505,6 +506,22 @@ private:
 	void ScAciApplyStatsLog(const wchar_t* why);	// 15.12d: time of ScAciApply + ini writing statistics -> log
 	void ScAciApply(const wchar_t* why, const wchar_t* msg, bool error = false, bool beep = true);	// -> вывод ScInterp, вкладка, ini, meta; msg — видимое сообщение + сигнал
 	void ScAciSetOn(bool on, const wchar_t* why);
+	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source of the ACI path - point 3 (Angle apodization output, 16 bit) + Hilbert on the PC
+	// (AciHilbert, ini [aci] iq_source=pc, default) or point 4 (device Hilbert I+Q, iq_source=device); hilbert_shift_samples (default 3)
+	bool m_iq_pc = true;                    // ini [aci] iq_source
+	int m_hilb_shift = 3;                   // ini [aci] hilbert_shift_samples (-16..16)
+	bool m_iq_init = false;                 // the point set by iq_source after start (slow tick, when the RF source control exists)
+	std::wstring m_iq_why = L"start";       // reason shown when the slow tick sets the point (start / F9)
+	AciHilbert m_hilb;                      // RF thread (ProcessSample)
+	std::vector<uint8_t> m_hilb_buf;        // RF thread: the point 4 layout of the last point 3 frame
+	std::atomic<long long> m_hilb_bad{ 0 }; // point 3 frames not converted (sizes)
+	int ScIqPoint() const { return m_iq_pc ? 3 : 4; }
+	bool ScIqPointOk() const { return rf_data_source_point_id == 3 || rf_data_source_point_id == 4; }
+	static std::wstring ScIqPointName(int point);
+	void ScIqSourceSet(bool pc, const wchar_t* why, bool switchPoint);   // list / RF Controls / start / ACI on
+public:
+	void ScIqSourceFromRfControls(int point);   // CRFControls: point 3 / 4 chosen there -> the ACI tab list follows
+private:
 	// 16.12 (rfwin_ui3, item 1): RF window = full frame while the ACI chain (F2) is on
 	bool ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth);	// false: no IUsgWindowRF
 	void ScRfWinEnsure(const wchar_t* why);					// set the full window if it differs (message + beep + log)

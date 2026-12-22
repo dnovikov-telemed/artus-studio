@@ -11064,7 +11064,10 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 		// beam vectors of subframe s: UsgBeamVector[s * BeamsPerFrame + k] (as SetRFDataI32_full_frame and the SDK sample Bext1.cpp:187-188).
 		// Before 21.12 only nSubFrameIndex == 0 went to the ACI chain (with the vectors of subframe 0) - the compound got one angle.
 		// Now every subframe s < SubFramesNumber goes, with its own vectors; an index outside SubFramesNumber - not given (counted).
-		const bool aciIq = mode == SCAN_MODE_B && rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32 && m_own.WantsIq();
+		// 22.12e (TASK_artus_studio_pc_hilbert.md): or point 3 (Angle apodization output, 16 bit, I only) -> Hilbert on the PC (AciHilbert,
+		// shift hilbert_shift_samples to the surface) -> the point 4 layout; from here the ACI path is the same for both points
+		const bool p3 = rf_data_source_point_id == 3 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 16;
+		const bool aciIq = mode == SCAN_MODE_B && ((rf_data_source_point_id == 4 && pFrameInfo->UsgFrameInfoHeader.SampleBitCount == 32) || p3) && m_own.WantsIq();
 		const int subN = pFrameInfo->SubFramesNumber > 0 ? (int)pFrameInfo->SubFramesNumber : 1;
 		m_aci_sub_n = subN;
 		if (aciIq && nSubFrameIndex != 0)
@@ -11074,7 +11077,19 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 		}
 		AciIqGeom g;
 		if (aciIq && AciIqGeomFromRf(pFrameInfo, nSubFrameIndex, g))     // 21.12: geometry of this subframe (ScDisplay.cpp, same code as before + index)
-			m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
+		{
+			if (!p3) m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
+			else
+			{
+				int dp = 0;
+				if (g.beams >= 2 && m_hilb.Convert(pBuffer, (size_t)nBufferLen, g.beams, g.samples, g.pitchBytes, m_hilb_shift, m_hilb_buf, dp))
+				{
+					g.pitchBytes = dp; g.iqSrc = 3; g.shift = m_hilb_shift;
+					m_own.OnIqFrame(m_hilb_buf.data(), m_hilb_buf.size(), g);
+				}
+				else m_hilb_bad++;
+			}
+		}
 		int nOffset = 0;
 		if (mode == SCAN_MODE_B)
 		{
@@ -13582,6 +13597,18 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	{ std::wstring tn; m_aci_target_file = ScAciCompat::Target(m_aci_target_file, tn); if (!tn.empty()) ScLog(L"[ACI] [%s] %s", why, tn.c_str()); }   // 17.12: old target file name
 	const int thr = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
 	m_own.SetAciThreads(thr);
+	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source and the depth shift of the PC Hilbert
+		const std::wstring is = EdIniStr(f, L"iq_source", L"pc");
+		const bool pc = _wcsicmp(is.c_str(), L"device") != 0;
+		if (_wcsicmp(is.c_str(), L"pc") != 0 && _wcsicmp(is.c_str(), L"device") != 0) ScLog(L"[ACI] [%s] ini [aci] iq_source=%s unknown (pc | device) - pc used", why, is.c_str());
+		const int sh = (int)GetPrivateProfileIntW(L"aci", L"hilbert_shift_samples", 3, f);
+		const int shc = (std::min)((std::max)(sh, -16), 16);
+		if (shc != sh) ScLog(L"[ACI] [%s] ini [aci] hilbert_shift_samples=%d outside -16..16 - %d used", why, sh, shc);
+		if (pc != m_iq_pc && m_iq_init) { m_iq_init = false; m_iq_why = why; }     // F9: the point follows in the slow tick (message + beep)
+		m_iq_pc = pc; m_hilb_shift = shc;
+		m_hilb.SetThreads(thr);
+		ScLog(L"[ACI] [%s] ini [aci]: iq_source=%s (%s), hilbert_shift_samples=%d (%.4f mm), Hilbert threads %d", why, pc ? L"pc" : L"device", ScIqPointName(pc ? 3 : 4).c_str(), shc, shc * 0.01925, thr);
+	}
 	{   // 21.12: floor of P_cal from noise, 0 = off, 0..30 dB
 		const double nm = D(L"noise_margin_db", 10.0);
 		m_aci_noise_margin = (std::isfinite(nm) ? (std::min)((std::max)(nm, 0.0), 30.0) : 10.0);
@@ -13624,6 +13651,8 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::PutDefault(L"aci", L"threads", L"4");      // 15.12d: no ini read on the main thread
 	ScIni::PutDefault(L"aci", L"apodization_in_use", L"");     // 17.12: the key appears empty in the ini; Dmitry fills it in by hand
 	ScIni::PutDefault(L"aci", L"noise_margin_db", L"10");     // 21.12: floor of P_cal from noise (0 = off, 0..30 dB); edited by hand, F9
+	ScIni::Put(L"aci", L"iq_source", m_iq_pc ? L"pc" : L"device");     // 22.12e: ACI tab list / RF Controls point 3 or 4
+	ScIni::PutDefault(L"aci", L"hilbert_shift_samples", L"3");          // 22.12e: by hand, F9
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
 	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
 	const AciConsts& c = m_aci.c;
@@ -13824,7 +13853,11 @@ std::string CsampleDlg::ScAciJson()
 		j += b;
 		j += "\"noise_file\": " + ScJsonStr(m_aci_noise_file) + ", \"note\": " + ScJsonStr(m_aci_noise_note) + ", \"status\": " + ScJsonStr(ScAciNoiseStr()) + "}";
 	}
-	sprintf_s(b, ", \"rf_source_point\": %d}", (int)rf_data_source_point_id);
+	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source, PC Hilbert (time of the last frame, shift, filter)
+	sprintf_s(b, ", \"rf_source_point\": %d, \"iq_source\": \"%s\", \"iq_source_in_use\": \"%s\", \"hilbert\": {\"on_pc\": %s, \"shift_samples\": %d, \"shift_mm\": %.4f, "
+		"\"last_ms\": %.3f, \"frames\": %lld, \"q_clipped\": %lld, \"not_converted\": %lld, \"filter\": \"FIR type III, 63 taps (32 non-zero), 0.05-0.45 fs, Parks-McClellan (AciHilbert.cpp = aci_chain/pc_hilbert.py)\"}}",
+		(int)rf_data_source_point_id, m_iq_pc ? "pc" : "device", rf_data_source_point_id == 3 ? "pc (point 3)" : rf_data_source_point_id == 4 ? "device (point 4)" : "none",
+		rf_data_source_point_id == 3 ? "true" : "false", m_hilb_shift, m_hilb_shift * 0.01925, m_hilb.LastMs(), m_hilb.Frames(), m_hilb.Saturated(), m_hilb_bad.load());
 	j += b;
 	return j;
 }
@@ -13893,17 +13926,59 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 	}
 }
 
+// 22.12e (TASK_artus_studio_pc_hilbert.md, item 2.5): I/Q source of the ACI path
+std::wstring CsampleDlg::ScIqPointName(int point)
+{
+	if (point == 3) return L"Hilbert on PC (point 3)";
+	if (point == 4) return L"Device I+Q (point 4)";
+	return L"point " + std::to_wstring(point) + L" (no I/Q)";
+}
+
+// pc: point 3 + Hilbert on the PC; false: point 4. ini [aci] iq_source, the ACI tab list; switchPoint: the RF point as the RF Controls buttons
+// set it (SetRfDataSourceByPointId + scale controls + RF Controls radio buttons). Message in the title + beep when something changed.
+void CsampleDlg::ScIqSourceSet(bool pc, const wchar_t* why, bool switchPoint)
+{
+	const bool ch = pc != m_iq_pc;
+	m_iq_pc = pc;
+	ScIni::Put(L"aci", L"iq_source", pc ? L"pc" : L"device");
+	m_aci_page.SetIqSource(!pc);
+	const int want = ScIqPoint();
+	std::wstring sw;
+	if (switchPoint && rf_data_source_point_id != want)
+	{
+		const int was = rf_data_source_point_id;
+		WriteToLog(pc ? L"RF Data: After apodization (ACI I/Q source: Hilbert on PC)" : L"RF Data: After Hilbert transform (ACI I/Q source: device I+Q)");
+		SetRfDataSourceByPointId(want);
+		UpdateIScaleGUI(); UpdateQScaleGUI();
+		RfDataSourcePointUpdateGui();
+		sw = L"; RF point " + std::to_wstring(was) + L" -> " + std::to_wstring(want);
+	}
+	if (!ch && sw.empty() && !switchPoint) return;     // RF Controls: the same source again - nothing to say
+	CString s;
+	if (pc) s.Format(L"I/Q source: %s, Hilbert shift %d samples%s", ScIqPointName(want).c_str(), m_hilb_shift, sw.c_str());
+	else s.Format(L"I/Q source: %s%s", ScIqPointName(want).c_str(), sw.c_str());
+	if (!m_aci_on) s += L" - used when the ACI chain (F2) is on";
+	ScAciApply(why, s, false, true);
+}
+
+void CsampleDlg::ScIqSourceFromRfControls(int point)
+{
+	if (point != 3 && point != 4) return;
+	ScIqSourceSet(point == 3, L"RF Controls", false);
+}
+
 void CsampleDlg::ScAciSetOn(bool on, const wchar_t* why)
 {
 	CString s;
 	if (on)
 	{
-		if (rf_data_source_point_id != 4)
+		// 22.12e (TASK_artus_studio_pc_hilbert.md): the RF point is set by ini [aci] iq_source (3 - Hilbert on PC, 4 - device I+Q)
+		std::wstring srcNote;
+		if (rf_data_source_point_id != ScIqPoint())
 		{
-			m_aci_on = false;
-			s.Format(L"ACI chain: needs Hilbert I+Q source (RF source now: point %d; RF Data tab: \"Hilbert transform output (I+Q)\")", (int)rf_data_source_point_id);
-			ScAciApply(why, s, true);
-			return;
+			const int was = rf_data_source_point_id;
+			ScIqSourceSet(m_iq_pc, why, true);
+			srcNote = L"; RF point " + std::to_wstring(was) + L" -> " + std::to_wstring(rf_data_source_point_id) + L" (I/Q source " + ScIqPointName(ScIqPoint()) + L")";
 		}
 		if (!m_aci_profiles_ok)
 		{
@@ -13919,7 +13994,7 @@ void CsampleDlg::ScAciSetOn(bool on, const wchar_t* why)
 		std::wstring extra;
 		if (!m_own_on) { m_own_on = true; ScOwnApply(L"ACI chain"); extra = L"; ScInterp output (F4) turned on"; }
 		m_aci_on = true;
-		s.Format(L"%s: ACI chain ON - G %g, DR %g; P_cal %s (%s)%s", why, m_aci.gain, m_aci.dr, EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), extra.c_str());
+		s.Format(L"%s: ACI chain ON - G %g, DR %g; P_cal %s (%s)%s%s", why, m_aci.gain, m_aci.dr, EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), extra.c_str(), srcNote.c_str());
 		ScAciApply(why, s);
 		ScRfWinEnsure(why);     // 16.12: full-frame RF window (own message if it changes)
 		return;
@@ -14101,6 +14176,9 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 	case 14: case 15: case 16: case 17: case 18: case 19:     // 22.12d: Compound tab (presets, Save, motion comp, sliders, show motion, Hold)
 		ScCompPageMsg(w, l);
 		break;
+	case 20:    // 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source list (lParam 0 - Hilbert on PC (point 3), 1 - device I+Q (point 4))
+		ScIqSourceSet(l == 0, L"I/Q source list", true);
+		break;
 	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
@@ -14118,9 +14196,9 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 void CsampleDlg::ScAciCalibStart()
 {
 	CString s;
-	if (rf_data_source_point_id != 4)
+	if (!ScIqPointOk())     // 22.12e: point 3 (Hilbert on PC) or 4 (device I+Q)
 	{
-		s.Format(L"Calibration (CIRS): needs Hilbert I+Q source (now point %d)", (int)rf_data_source_point_id);
+		s.Format(L"Calibration (CIRS): needs I/Q - RF point 3 (Hilbert on PC) or 4 (device I+Q), now point %d (ACI tab, I/Q source)", (int)rf_data_source_point_id);
 		ScAciApply(L"calibration", s, true);
 		return;
 	}
@@ -14196,7 +14274,16 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 {
 	AciStatus s = m_own.GetAciStatus(forLog ? 1 : 0);
 	wchar_t b[1400];
-	const std::wstring src = rf_data_source_point_id == 4 ? L"Hilbert I+Q" : L"NOT Hilbert I+Q (point " + std::to_wstring((int)rf_data_source_point_id) + L") - Hilbert I+Q needed";
+	// 22.12e: I/Q source, Hilbert time and shift (point 3)
+	std::wstring src = ScIqPointOk() ? ScIqPointName(rf_data_source_point_id) : L"NO I/Q: RF point " + std::to_wstring((int)rf_data_source_point_id) + L" - point 3 or 4 needed (ACI tab, I/Q source)";
+	if (rf_data_source_point_id == 3)
+	{
+		double ha = 0, hm = 0; long long hn = 0; m_hilb.TakeTiming(forLog ? 1 : 0, ha, hm, hn);
+		wchar_t hb[200]; swprintf_s(hb, L", Hilbert %.2f / max %.2f ms per frame (%lld frames), shift %d samples%s", ha, hm, hn, m_hilb_shift,
+			m_hilb_bad.load() ? (L", NOT converted " + std::to_wstring(m_hilb_bad.load())).c_str() : L"");
+		src += hb;
+		if (m_hilb.Saturated() > 0) src += L", Q clipped " + std::to_wstring(m_hilb.Saturated());
+	}
 	if (forLog)
 	{
 		// 15.12d A2: I/Q received, FA frames (FA thread, before_lcc), FA dropped (queue full), displayed frames
@@ -14207,7 +14294,7 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 		swprintf_s(b, L"%s; ACI frames %lld, I/Q received %lld (to FA thread %lld), FA frames %lld, FA dropped %lld, Cine not averaged %lld, displayed frames %lld; %s; compute %.2f / max %.2f ms (LCC %.2f / max %.2f ms, box %dx%d); input %dx%d (dz %.5f, dx %.4f mm) -> %dx%d (%.4f x %.4f mm); G %g DR %g; %s; P_cal %s (%s)%s%s",
 			s.on ? L"ON" : L"off", s.frames, s.iqIn, s.faQueued, s.faThFrames, s.faDropped, s.faCineSkipped, s.displayed, fa, s.msAvg, s.msMax, s.lccMsAvg, s.lccMsMax, s.lccWz, s.lccWx, s.g.samples, s.g.beams, s.g.dzMm, s.g.dxMm, s.nz, s.nx, s.outDz, s.outDx,
 			m_aci.gain, m_aci.dr, ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), s.problem.empty() ? L"" : L"; PROBLEM: ", s.problem.c_str());
-		return b;
+		return std::wstring(b) + L"; I/Q source " + src;     // 22.12e
 	}
 	if (s.g.dzMm > 0 && s.g.dxMm > 0) { m_lcc_geom_dz = s.g.dzMm; m_lcc_geom_dx = s.g.dxMm; }
 	std::wstring t = m_aci_on ? L"ACI chain: ON" : L"ACI chain: off (F2)";
@@ -14388,11 +14475,19 @@ void CsampleDlg::ScAciTick()
 	}
 	if (slow && data_view)
 	{
-		if (m_aci_on && rf_data_source_point_id != 4)
+		if (m_aci_on && !ScIqPointOk())     // 22.12e: point 3 (Hilbert on PC) or 4 (device I+Q)
 		{
 			m_aci_on = false;
-			CString s; s.Format(L"ACI chain off: RF source changed (point %d), Hilbert I+Q needed", (int)rf_data_source_point_id);
+			CString s; s.Format(L"ACI chain off: RF source changed to point %d - the ACI chain needs point 3 (Hilbert on PC) or 4 (device I+Q), ACI tab I/Q source", (int)rf_data_source_point_id);
 			ScAciApply(L"RF source", s, true);
+		}
+		// 22.12e: after start the RF point is set by ini [aci] iq_source (once, when the RF source control exists)
+		if (!m_iq_init && m_pUsgDataSourceRF)
+		{
+			m_iq_init = true;
+			if (rf_data_source_point_id != ScIqPoint()) ScIqSourceSet(m_iq_pc, m_iq_why.c_str(), true);
+			else m_aci_page.SetIqSource(!m_iq_pc);
+			m_iq_why = L"start";
 		}
 		if (!m_own.CalibBusy() && ScAciSelectCalib(L"probe / frequency / power / focus change", false) && m_aci_on)
 		{
@@ -14428,6 +14523,10 @@ void CsampleDlg::ScAciTick()
 				ScCompStatusLine(c).c_str(), c.msAvg, c.msMax, c.pMsAvg, c.ruleMsAvg, c.ruleMsMax, c.msN, c.outputs, c.waiting, c.noZero, c.resets, c.lastReset.empty() ? L"-" : c.lastReset.c_str(),
 				c.steeredIn, c.ignored, m_own.IqIn(), m_own.FaQueued(), m_aci_sub_other.load(), m_aci_sub_last.load(), m_aci_sub_n.load(), m_aci_sub_bad.load(),
 				m_own.SubAnglesStr().c_str(), m_own.CalibSteeredSkipped(), m_own_fallback ? m_own_fallback_why.c_str() : L"own picture");
+		if (c.steeredIn > 0)     // 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): own line (the line above is near the 2048 limit of ScLog)
+			ScLog(L"[COMPOUND] intake: subframes taken %lld (%.1f/s), outputs %.1f/s, outputs skipped %lld, subframes lost %lld, set resets %lld; intake %.2f / max %.2f ms per subframe, "
+				L"output %.2f / max %.2f ms; oldest angle at output %.0f / max %.0f ms; queue max %d",
+				c.subIn, c.subPerS, c.outPerS, c.outSkipped, c.subLost, c.resets, c.intakeMsAvg, c.intakeMsMax, c.outMsAvg, c.outMsMax, c.spanMsLast, c.spanMsMax, c.queueMax);
 	}
 }
 
@@ -15142,8 +15241,8 @@ std::string CsampleDlg::ScCompJson()
 	else why = L"no compound output yet";
 	sprintf_s(b, "\"applied\": %s, \"applied_reason\": ", applied ? "true" : "false");
 	j += b + ScJsonStr(why);
-	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld",
-		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored);
+	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld, \"subframes_in\": %lld, \"outputs_skipped\": %lld, \"subframes_lost\": %lld, \"set_resets\": %lld",
+		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored, s.subIn, s.outSkipped, s.subLost, s.resets);     // 22.12e
 	j += b;
 	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md)
 	// 22.12 (TASK_artus_studio_compound_gate_fill.md): fill, fill_mm, edge_mm and the rule
@@ -15176,7 +15275,7 @@ std::string CsampleDlg::ScCompJson()
 
 // =================================================================================================
 // 22.12d (C:\rx\tasks\running\TASK_artus_studio_compound_panel.md, section 3): tab "Compound" (ScCompPage.cpp).
-// Presets set only the settings they name (CScCompPage::PresetApply); User 1 / User 2 = all settings of the tab except the
+// Presets: 22.12e - every built-in preset sets all settings of the tab (CScCompPage::PresetApply); User 1 / User 2 = all settings of the tab except the
 // Compound checkbox (ini [compound] preset_user1 / preset_user2, CScCompPage::PresetText). Every action: title message + beep
 // (ScCompApply / ScCompMsg); sliders: no message while moving, one message + beep when released.
 // =================================================================================================
@@ -15339,6 +15438,12 @@ std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
 		swprintf_s(b, L"\nCompute: %.1f ms per output (max %.1f; rule %.1f, gate %.1f, motion comp %.1f ms)", s.msAvg, s.msMax, s.ruleMsAvg, s.gateMsAvg, s.mcMsAvg);
 		t += b;
 		if (!s.ruleNote.empty()) t += L"\n" + s.ruleNote;
+	}
+	{	// 22.12e (TASK_artus_studio_pc_hilbert.md, item 3.4): every subframe taken; outputs skipped / subframes lost / set resets apart
+		wchar_t b[400];
+		swprintf_s(b, L"\nSubframes in %.1f/s, outputs %.1f/s | outputs skipped %lld | subframes lost %lld | set resets %lld\nIntake %.1f ms per subframe (max %.1f), output %.1f ms (max %.1f), oldest angle %.0f ms (max %.0f)",
+			s.subPerS, s.outPerS, s.outSkipped, s.subLost, s.resets, s.intakeMsAvg, s.intakeMsMax, s.outMsAvg, s.outMsMax, s.spanMsLast, s.spanMsMax);
+		t += b;
 	}
 	if (m_comp_hold || s.holdZero) t += L"\nHOLD: 0 deg subframe only (Hold to compare)";
 	t += L"\nSettings: " + CScCompPage::TuningStr(m_comp);

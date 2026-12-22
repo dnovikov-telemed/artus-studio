@@ -26,6 +26,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <functional>
+#include <chrono>
 
 enum { ACI_COMP_CORRECTED = 0, ACI_COMP_NAIVE = 1 };
 const wchar_t* AciCompGeomName(int g);        // "corrected" / "naive" (ini)
@@ -123,6 +124,17 @@ public:
 	//   2 - the set has no 0 deg subframe: compound not possible, the caller shows the subframe alone;
 	//  -1 - error (why).
 	int Add(const AciCompSub& s, long long tUs, std::vector<float>& L, std::vector<uint8_t>* n = nullptr, std::wstring* why = nullptr);
+	// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): Add = Intake + Output.
+	// Intake - every subframe that arrives: P, geometry, level correction and all "previous subframe of the same angle" state
+	//   (motion gate update, motion compensation images and estimate); 0 - taken, -1 - error. No output.
+	// Output - rule, compensation and the output from the newest state (the last Intake); returns as Add (1 / 0 / 2 / -1).
+	// Several Intake calls without Output = outputs skipped (the caller counts them); the state is the same as with outputs.
+	int Intake(const AciCompSub& s, long long tUs, std::wstring* why = nullptr);
+	int Output(std::vector<float>& L, std::vector<uint8_t>* n = nullptr, std::wstring* why = nullptr);
+	double IntakeMs() const { return m_msIntake; }   // last Intake, ms
+	double OutputMs() const { return m_msOutput; }   // last Output, ms (rule + compensation + output)
+	long long Intakes() const { return m_intakes; }
+	long long SpanUs() const;                        // newest - oldest subframe time in the buffer, us (age of the oldest angle)
 	// one-shot (tests): subs - one 0 deg subframe and steered ones, same geometry
 	bool Compute(const std::vector<AciCompSub>& subs, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 
@@ -299,4 +311,9 @@ private:
 	bool CalcMc(const std::vector<const Slot*>& sl, int newest, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 	std::vector<float> m_mcW; std::vector<uint8_t> m_mcV;          // scratch: warped subframe and its coverage (prep)
 	std::vector<Img> m_mcLoU, m_mcLoV, m_mcLoW;                    // lo sums of u / gray (on the coverage), coverage, weights
+	// 22.12e Intake / Output
+	bool m_intakeOk = false; int m_newestKey = 0; long long m_intakes = 0;
+	double m_msIntake = 0, m_msOutput = 0;
+	std::chrono::steady_clock::time_point m_tIntake0;
 };
+extern double g_aciCompTestDelayMs;     // 22.12e: tests only (tools\compound_load): extra time of every compound output, ms (0 in the program)
