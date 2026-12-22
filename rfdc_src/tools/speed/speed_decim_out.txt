@@ -1,0 +1,26 @@
+speed_test decim (TASK_artus_studio_speed.md): old = 727adb9 (tools\speed\ref), NEW = rfdc_src\sample; CPU threads 12
+record leeds: 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record vivo : 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0 -10.0 +10.0 +0.0 -10.0 ...
+
+== decim (study): power decimated along depth x f after the Hilbert (every f-th sample of I + jQ), dz * f; 4 threads, ms per subframe mean / 95 % / max
+   leeds x1 (2595 samples, dz 0.0192 mm) sharp         16.18 /  17.63 /  18.27 ms
+   leeds x1 (2595 samples, dz 0.0192 mm) sdk_pyramid   16.31 /  18.39 /  19.25 ms
+   leeds x1 (2595 samples, dz 0.0192 mm) tracking      58.85 /  63.80 /  66.50 ms
+   leeds x2 (1297 samples, dz 0.0385 mm) sharp         12.26 /  14.40 /  14.45 ms
+   leeds x2 (1297 samples, dz 0.0385 mm) sdk_pyramid   12.12 /  13.14 /  13.63 ms
+   leeds x2 (1297 samples, dz 0.0385 mm) tracking      44.05 /  47.57 /  48.51 ms
+   leeds x3 ( 865 samples, dz 0.0577 mm) sharp         10.56 /  11.33 /  11.43 ms
+   leeds x3 ( 865 samples, dz 0.0577 mm) sdk_pyramid   10.93 /  11.61 /  12.01 ms
+   leeds x3 ( 865 samples, dz 0.0577 mm) tracking      37.41 /  40.71 /  41.82 ms
+   vivo  x1 (2595 samples, dz 0.0192 mm) sharp         14.87 /  16.74 /  16.77 ms
+   vivo  x1 (2595 samples, dz 0.0192 mm) sdk_pyramid   15.84 /  17.31 /  18.15 ms
+   vivo  x1 (2595 samples, dz 0.0192 mm) tracking      71.65 /  85.95 /  88.15 ms
+   vivo  x2 (1297 samples, dz 0.0385 mm) sharp         11.05 /  12.85 /  13.42 ms
+   vivo  x2 (1297 samples, dz 0.0385 mm) sdk_pyramid   12.39 /  13.42 /  13.51 ms
+   vivo  x2 (1297 samples, dz 0.0385 mm) tracking      52.93 /  64.59 /  65.15 ms
+   vivo  x3 ( 865 samples, dz 0.0577 mm) sharp         10.05 /  11.13 /  11.80 ms
+   vivo  x3 ( 865 samples, dz 0.0577 mm) sdk_pyramid   11.27 /  11.81 /  11.84 ms
+   vivo  x3 ( 865 samples, dz 0.0577 mm) tracking      49.20 /  58.79 /  61.16 ms
+
+RESULT: ALL CHECKS PASSED (failures 0)

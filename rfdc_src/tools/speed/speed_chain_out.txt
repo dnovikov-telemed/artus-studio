@@ -1,0 +1,20 @@
+speed_test chain (TASK_artus_studio_speed.md): old = 727adb9 (tools\speed\ref), NEW = rfdc_src\sample; CPU threads 12
+record leeds: 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record vivo : 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0 -10.0 +10.0 +0.0 -10.0 ...
+
+== chain: level + LCC + raster (AciChain::Render from L, as the output thread), FA adaptive before_lcc (AciFa::ProcessL), Hilbert
+   17 L frames 2595 x 384 (compound outputs, Sharp, COMP1 20.01.41); LCC detail DR 86, knee 14 return_bright, window 2.5 mm, Gain 50, DR 78
+   Render (level + LCC + raster), 1 thread(s): old 6.68 / 7.52 / 9.62 ms (LCC 4.95 / 5.56 / 5.84), NEW 6.56 / 7.52 / 8.99 ms (LCC 4.85 / 5.63 / 5.71); gray differs 0 of 3376965 px, by > 1: 0, max 0
+   Render (level + LCC + raster), 4 thread(s): old 4.55 / 5.46 / 7.36 ms (LCC 3.09 / 3.68 / 3.89), NEW 3.89 / 4.37 / 5.71 ms (LCC 2.88 / 3.29 / 3.31); gray differs 0 of 3376965 px, by > 1: 0, max 0
+   -> Render gray new = old (+-1 level, 0 px differ): OK
+   Render (level + LCC + raster), 8 thread(s): old 4.41 / 5.20 / 6.35 ms (LCC 2.71 / 3.39 / 3.56), NEW 2.74 / 3.17 / 5.31 ms (LCC 1.99 / 2.37 / 2.46); gray differs 0 of 3376965 px, by > 1: 0, max 0
+   FA adaptive (ProcessL), 1 thread(s): old 4.87 / 7.89 / 8.83 ms, NEW 5.60 / 8.51 / 9.57 ms; averaged L differs 0 of 50820480, max 0.00000 dB
+   FA adaptive (ProcessL), 4 thread(s): old 4.52 / 5.36 / 5.53 ms, NEW 2.73 / 3.22 / 3.99 ms; averaged L differs 0 of 50820480, max 0.00000 dB
+   -> FA adaptive new = old bit for bit (0 differ): OK
+   FA adaptive (ProcessL), 8 thread(s): old 5.63 / 8.77 / 9.03 ms, NEW 1.96 / 2.36 / 3.91 ms; averaged L differs 0 of 50820480, max 0.00000 dB
+   Hilbert (point 3 -> I + Q, 2491 x 380), 1 thread(s): 3.91 / 8.33 / 9.66 ms
+   Hilbert (point 3 -> I + Q, 2491 x 380), 4 thread(s): 1.97 / 2.33 / 2.88 ms
+   Hilbert (point 3 -> I + Q, 2491 x 380), 8 thread(s): 1.45 / 1.94 / 2.48 ms
+
+RESULT: ALL CHECKS PASSED (failures 0)

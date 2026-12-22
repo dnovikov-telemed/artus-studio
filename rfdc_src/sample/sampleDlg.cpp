@@ -13597,6 +13597,13 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	{ std::wstring tn; m_aci_target_file = ScAciCompat::Target(m_aci_target_file, tn); if (!tn.empty()) ScLog(L"[ACI] [%s] %s", why, tn.c_str()); }   // 17.12: old target file name
 	const int thr = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
 	m_own.SetAciThreads(thr);
+	{	// 22.12f (TASK_artus_studio_speed.md): threads of the compound (rule, motion compensation); 0 = as [aci] threads; 1..8
+		const int ct = (int)GetPrivateProfileIntW(L"compound", L"threads", 0, f);
+		const int ctc = (std::min)((std::max)(ct, 0), 8);
+		if (ctc != ct) ScLog(L"[ACI] [%s] ini [compound] threads=%d outside 0..8 - %d used", why, ct, ctc);
+		m_own.SetCompThreads(ctc);
+		ScLog(L"[ACI] [%s] ini [compound] threads=%d (%s), [aci] threads=%d (level, LCC, output, FA adaptive, Hilbert)", why, ctc, ctc ? L"own" : L"as [aci] threads", thr);
+	}
 	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source and the depth shift of the PC Hilbert
 		const std::wstring is = EdIniStr(f, L"iq_source", L"pc");
 		const bool pc = _wcsicmp(is.c_str(), L"device") != 0;
@@ -13649,6 +13656,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::Put(L"aci", L"dir", NULL);                     // прежнее имя ключа — убрать
 	ScIni::Put(L"aci", L"target", m_aci_target_file.c_str());
 	ScIni::PutDefault(L"aci", L"threads", L"4");      // 15.12d: no ini read on the main thread
+	ScIni::PutDefault(L"compound", L"threads", L"0");     // 22.12f: compound threads, 0 = as [aci] threads (F9)
 	ScIni::PutDefault(L"aci", L"apodization_in_use", L"");     // 17.12: the key appears empty in the ini; Dmitry fills it in by hand
 	ScIni::PutDefault(L"aci", L"noise_margin_db", L"10");     // 21.12: floor of P_cal from noise (0 = off, 0..30 dB); edited by hand, F9
 	ScIni::Put(L"aci", L"iq_source", m_iq_pc ? L"pc" : L"device");     // 22.12e: ACI tab list / RF Controls point 3 or 4

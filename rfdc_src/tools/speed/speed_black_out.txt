@@ -1,0 +1,11 @@
+speed_test black (TASK_artus_studio_speed.md): old = 727adb9 (tools\speed\ref), NEW = rfdc_src\sample; CPU threads 12
+record leeds: 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record vivo : 20 subframes 2595 x 384, point 4, 36.0 ms apart, angles +0.0 -10.0 +10.0 +0.0 -10.0 +10.0 ...
+record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0 -10.0 +10.0 +0.0 -10.0 ...
+   black: sharp              outputs 17 dumped
+   black: tracking           outputs 17 dumped
+   black: mean               outputs 17 dumped
+   black: mean_mc            outputs 17 dumped
+   black: tracking_norefine  outputs 17 dumped
+
+RESULT: ALL CHECKS PASSED (failures 0)

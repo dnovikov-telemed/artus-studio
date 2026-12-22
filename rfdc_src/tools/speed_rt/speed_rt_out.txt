@@ -1,0 +1,42 @@
+speed_rt (TASK_artus_studio_speed.md): live path ScOwnDisplay without the device, [aci] threads 4, [compound] threads 0 (= 4), CPU threads 12
+COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a loop, 120 s per case; LCC on, FA off
+
+preset         period    fed  taken outputs  skipped  skip %   lost resets   intake   output    oldest queue max
+Mean           22.2 ms   5405   5405    5382       23    0.4%      0      0  2.32 ms  2.19 ms     63 ms         1
+   -> Mean 22.2 ms: subframes lost 0: OK
+   -> Mean 22.2 ms: set resets 0: OK
+Sharp          22.2 ms   5405   5405    5399        7    0.1%      0      0  2.32 ms 14.58 ms     63 ms         1
+   -> Sharp 22.2 ms: subframes lost 0: OK
+   -> Sharp 22.2 ms: set resets 0: OK
+Smooth         22.2 ms   5405   5405    5388       17    0.3%      0      0  2.67 ms 17.73 ms     64 ms         2
+   -> Smooth 22.2 ms: subframes lost 0: OK
+   -> Smooth 22.2 ms: set resets 0: OK
+Tracking       22.2 ms   5405   5286      11     5275   99.8%    120      0 22.68 ms 32.87 ms     49 ms        16
+   -> Tracking 22.2 ms: subframes lost 0: FAILED
+   -> Tracking 22.2 ms: set resets 0: OK
+SDK pyramid    22.2 ms   5405   5405    5340       66    1.2%      0      0  2.64 ms 19.26 ms     64 ms         2
+   -> SDK pyramid 22.2 ms: subframes lost 0: OK
+   -> SDK pyramid 22.2 ms: set resets 0: OK
+SDK original   22.2 ms   5405   5405    5342       64    1.2%      0      0  2.64 ms 19.25 ms     63 ms         2
+   -> SDK original 22.2 ms: subframes lost 0: OK
+   -> SDK original 22.2 ms: set resets 0: OK
+Mean           19.6 ms   6122   6122    6039       83    1.4%      0      0  2.31 ms  2.22 ms     55 ms         1
+   -> Mean 19.6 ms: subframes lost 0: OK
+   -> Mean 19.6 ms: set resets 0: OK
+Sharp          19.6 ms   6122   6123    6023      100    1.6%      0      0  2.46 ms 16.03 ms     56 ms         2
+   -> Sharp 19.6 ms: subframes lost 0: OK
+   -> Sharp 19.6 ms: set resets 0: OK
+Smooth         19.6 ms   6122   6122    5674      449    7.3%      0      0  2.64 ms 17.71 ms     57 ms         2
+   -> Smooth 19.6 ms: subframes lost 0: OK
+   -> Smooth 19.6 ms: set resets 0: OK
+Tracking       19.6 ms   6122   5409       5     5404   99.9%    714      0 22.20 ms 53.61 ms     42 ms        16
+   -> Tracking 19.6 ms: subframes lost 0: FAILED
+   -> Tracking 19.6 ms: set resets 0: OK
+SDK pyramid    19.6 ms   6122   6122    5222      901   14.7%      0      0  2.65 ms 19.52 ms     56 ms         2
+   -> SDK pyramid 19.6 ms: subframes lost 0: OK
+   -> SDK pyramid 19.6 ms: set resets 0: OK
+SDK original   19.6 ms   6122   6122    5192      930   15.2%      0      0  2.65 ms 19.61 ms     55 ms         2
+   -> SDK original 19.6 ms: subframes lost 0: OK
+   -> SDK original 19.6 ms: set resets 0: OK
+
+RESULT: FAILED (failures 2)

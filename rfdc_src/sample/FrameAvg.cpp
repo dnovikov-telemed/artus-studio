@@ -1,5 +1,6 @@
 ﻿// FrameAvg.cpp — см. FrameAvg.h. Только стандартная библиотека C++.
 #include "FrameAvg.h"
+#include "AciPool.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -188,12 +189,20 @@ void FrameAverager::ProcessT(const T* in, int B, int P, int pitch, const FaGeom&
 		const int h1p = (m_wp - 1) / 2, h1b = (m_wb - 1) / 2, h2b = m_wb - 1 - h1b;
 
 		// --- проходы 1+2: A = |x*256 - S| >> 8 прямо в строку с полями (края — повтор крайнего), затем суммы по окну точек ---
+		// 22.12f (TASK_artus_studio_speed.md): both passes split over beam rows (m_pool, m_nt threads); integer sums -> same result
+		const int nt = (m_pool && m_nt > 1 && B >= 64) ? (std::min)(m_nt, B / 16) : 1;
+		auto runParts = [&](const std::function<void(int)>& f) { if (nt <= 1) f(0); else m_pool->Parts(nt, f); };
 		m_rowPad.resize((size_t)P + m_wp);
-		for (int b = 0; b < B; b++)
+		runParts([&, B, P, pitch, h1p, in](int part)
+		{
+		const int bb0 = (int)((long long)B * part / nt), bb1 = (int)((long long)B * (part + 1) / nt);
+		std::vector<uint8_t> padOwn;
+		if (part > 0) padOwn.resize((size_t)P + m_wp);
+		for (int b = bb0; b < bb1; b++)
 		{
 			const T* __restrict x = in + (size_t)b * pitch;
 			const uint16_t* __restrict S = m_S.data() + (size_t)b * P;
-			uint8_t* __restrict pad = m_rowPad.data();
+			uint8_t* __restrict pad = part > 0 ? padOwn.data() : m_rowPad.data();
 			uint8_t* __restrict mid = pad + h1p;
 			for (int p = 0; p < P; p++)
 			{
@@ -208,23 +217,36 @@ void FrameAverager::ProcessT(const T* in, int B, int P, int pitch, const FaGeom&
 			R[0] = (uint16_t)s;
 			for (int p = 1; p < P; p++) { s += pad[p + m_wp - 1]; s -= pad[p - 1]; R[p] = (uint16_t)s; }
 		}
+		});
 		// --- проход 3: сумма по окну лучей (скользящая) + обновление состояния ---
-		uint32_t* C = m_C.data();
-		memset(C, 0, sizeof(uint32_t) * P);
-		for (int j = -h1b; j <= h2b; j++)
-		{
-			const uint16_t* R = m_R.data() + (size_t)FaClampI(j, 0, B - 1) * P;
-			for (int p = 0; p < P; p++) C[p] += R[p];
-		}
 		const int sb = std::max(1, B / 40), sp = std::max(1, P / 50);
 		m_subD.clear();
 		for (int z = 0; z < FA_ZONES; z++) m_subDZ[z].clear();
 		const float invN = 1.0f / N;
 		long long motion = 0;
 		long long kSum = 0; int kLo = 256, kHi = 0;     // 15.12c: statistics of k only (the state update is unchanged)
-		for (int b = 0; b < B; b++)
+		struct Part { std::vector<uint32_t> C, mot; std::vector<float> d, dz[FA_ZONES]; long long motion = 0, kSum = 0; int kLo = 256, kHi = 0; };
+		std::vector<Part> parts(nt);
+		runParts([&, B, P, pitch, mulRow, capRow, h1b, h2b, sb, sp, invN, in, out](int part)     // scalars by value: loads hoisted as before
 		{
-			if (b > 0)
+		Part& pt = parts[part];
+		const int bb0 = (int)((long long)B * part / nt), bb1 = (int)((long long)B * (part + 1) / nt);
+		uint32_t* C; uint32_t* __restrict motColP;
+		if (part == 0) { C = m_C.data(); motColP = motCol; }
+		else { pt.C.resize(P); pt.mot.assign(P, 0); C = pt.C.data(); motColP = pt.mot.data(); }
+		std::vector<float>& subD = part == 0 ? m_subD : pt.d;
+		std::vector<float>* subDZ = part == 0 ? m_subDZ : pt.dz;
+		memset(C, 0, sizeof(uint32_t) * P);
+		for (int j = -h1b; j <= h2b; j++)
+		{	// window sum of the first row of the part (part 0: as before; others: the same sum as the sliding one, integer)
+			const uint16_t* R = m_R.data() + (size_t)FaClampI(bb0 + j, 0, B - 1) * P;
+			for (int p = 0; p < P; p++) C[p] += R[p];
+		}
+		long long motion = 0;
+		long long kSum = 0; int kLo = 256, kHi = 0;
+		for (int b = bb0; b < bb1; b++)
+		{
+			if (b > bb0)
 			{
 				const uint16_t* Ra = m_R.data() + (size_t)FaClampI(b + h2b, 0, B - 1) * P;
 				const uint16_t* Rs = m_R.data() + (size_t)FaClampI(b - 1 - h1b, 0, B - 1) * P;
@@ -236,7 +258,7 @@ void FrameAverager::ProcessT(const T* in, int B, int P, int pitch, const FaGeom&
 				for (int p = 0; p < P; p += sp)
 				{
 					const int lv = Sv[p] >> 8;
-					if (lv >= 12 && lv <= 245) { const float dv = C[p] * invN; m_subD.push_back(dv); m_subDZ[p * FA_ZONES / P].push_back(dv); }
+					if (lv >= 12 && lv <= 245) { const float dv = C[p] * invN; subD.push_back(dv); subDZ[p * FA_ZONES / P].push_back(dv); }
 				}
 			}
 			const T* __restrict x = in + (size_t)b * pitch;
@@ -256,7 +278,7 @@ void FrameAverager::ProcessT(const T* in, int B, int P, int pitch, const FaGeom&
 				const int f = mi > 64 ? 1 : 0;
 				mi = mi < 64 ? 64 : (mi > 128 ? 128 : mi);
 				const int k = kmin + ((kspan * (mi - 64)) >> 6);
-				F[p] = (uint8_t)f; mrow += f; motCol[p] += (uint32_t)f;
+				F[p] = (uint8_t)f; mrow += f; motColP[p] += (uint32_t)f;
 				krow += k; klo = k < klo ? k : klo; khi = k > khi ? k : khi;
 				const int sv = S[p];
 				const int d = FaX256(x[p]) - sv;
@@ -268,6 +290,17 @@ void FrameAverager::ProcessT(const T* in, int B, int P, int pitch, const FaGeom&
 			}
 			motion += mrow; kSum += krow; kLo = klo < kLo ? klo : kLo; kHi = khi > kHi ? khi : kHi;
 			if ((const void*)out != (const void*)in && pitch > P) FaCopy(x + P, o + P, pitch - P);
+		}
+		pt.motion = motion; pt.kSum = kSum; pt.kLo = kLo; pt.kHi = kHi;
+		});
+		for (int part = 0; part < nt; part++)
+		{	// parts in the row order: the subsample in the same order as one pass, integer sums
+			const Part& pt = parts[part];
+			motion += pt.motion; kSum += pt.kSum; kLo = pt.kLo < kLo ? pt.kLo : kLo; kHi = pt.kHi > kHi ? pt.kHi : kHi;
+			if (part == 0) continue;
+			for (int p = 0; p < P; p++) motCol[p] += pt.mot[p];
+			m_subD.insert(m_subD.end(), pt.d.begin(), pt.d.end());
+			for (int z = 0; z < FA_ZONES; z++) m_subDZ[z].insert(m_subDZ[z].end(), pt.dz[z].begin(), pt.dz[z].end());
 		}
 		m_n++;
 		// --- σt: 20-й процентиль D по подвыборке, раз в 4 кадра (и сразу, если ещё не оценён), EMA ~1 с ---

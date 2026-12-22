@@ -790,11 +790,13 @@ void ScOwnDisplay::FaThreadProc()
 		}
 		// 22.12e: up to kCompQueue + 2 buffers kept (compound queue), 4 as before otherwise
 		auto recycle = [&] { std::lock_guard<std::mutex> q(m_fqLock); if (m_fqFree.size() < (m_compActive.load() ? (size_t)kCompQueue + 2 : (size_t)4)) m_fqFree.push_back(std::move(it.buf)); };
-		AciParams p; AciFaParams fap; int thr;
+		AciParams p; AciFaParams fap; int thr, cthr;
 		{
 			std::lock_guard<std::mutex> g(m_aciLock);
 			p = m_aciP; fap = m_aciFaP; thr = m_aciThreads;
+			cthr = m_compThreads > 0 ? m_compThreads : m_aciThreads;     // 22.12f [compound] threads (0 - as [aci] threads)
 		}
+		fa.SetThreads(thr);     // 22.12f: FA adaptive before_lcc split over rows (TASK_artus_studio_speed.md)
 		// 18.12: the thread also runs for the compound (steered subframes arrive), with FA off or after_gray
 		const bool compAct = m_compActive.load();
 		const bool faOn = fap.mode != ACI_FA_OFF && fap.order == ACI_FA_BEFORE_LCC;
@@ -822,7 +824,7 @@ void ScOwnDisplay::FaThreadProc()
 			// 18.12 compound (AciCompound = C:\rx\aci_chain\compound.py): L of the compound replaces the L of this subframe
 			AciCompParams cp; double fHz;
 			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; if (gnz != m_compNoiseZ || gnv != m_compNoiseV) { gnz = m_compNoiseZ; gnv = m_compNoiseV; } }
-			comp.SetThreads(thr);
+			comp.SetThreads(cthr);
 			comp.Configure(cp, fHz, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
 			comp.SetNoise(gnz, gnv);            // 21.12 motion gate (no change - nothing done)
 			AciCompSub cs;
@@ -1132,6 +1134,12 @@ void ScOwnDisplay::SetAciThreads(int n)
 {
 	std::lock_guard<std::mutex> g(m_aciLock);
 	m_aciThreads = (std::max)(1, (std::min)(n, 8));
+}
+
+void ScOwnDisplay::SetCompThreads(int n)
+{	// 22.12f (TASK_artus_studio_speed.md): threads of the compound (rule, compensation); 0 - as [aci] threads; at most 8
+	std::lock_guard<std::mutex> g(m_aciLock);
+	m_compThreads = (std::max)(0, (std::min)(n, 8));
 }
 
 void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)

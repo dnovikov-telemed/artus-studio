@@ -147,6 +147,13 @@ void AciFa::SetParams(const AciFaParams& p)
 	m_ad.SetParams(p.AdParams(60));
 }
 
+// 22.12f: conversion loops with restrict pointers (vectorised), parts of the rows in parallel
+static void FaToX256(const float* __restrict x, uint16_t* __restrict u, size_t n) { for (size_t i = 0; i < n; i++) u[i] = FaDbToX256(x[i]); }
+static void FaFromX256(const uint16_t* __restrict S, float* __restrict la, float* __restrict x, size_t n)
+{
+	for (size_t i = 0; i < n; i++) { const float v = FaX256ToDb(S[i]); la[i] = v; x[i] = v; }     // one pass instead of + memcpy
+}
+
 // before_lcc: FA on level L of the native I+Q grid (rows = depth, columns = beams)
 void AciFa::ProcessL(float* x, int L, int R, double dzMm, double dxMm, long long tUs)
 {
@@ -160,15 +167,22 @@ void AciFa::ProcessL(float* x, int L, int R, double dzMm, double dxMm, long long
 		m_ad.SetParams(m_p.AdParams(0));
 		m_x16.resize(n); m_o8.resize(n); m_lAd.resize(n);
 		uint16_t* __restrict u = m_x16.data();
-		for (size_t i = 0; i < n; i++) u[i] = FaDbToX256(x[i]);
+		// 22.12f (TASK_artus_studio_speed.md): conversions and the FrameAverager passes split over rows (m_threads), same values
+		const int nt = (m_threads > 1 && L >= 64) ? m_threads : 1;
+		m_ad.SetPool(m_pool.get(), nt);
+		auto rowsPar = [&](const std::function<void(size_t, size_t)>& f)
+		{
+			if (nt <= 1) { f(0, n); return; }
+			m_pool->Run(L, nt, [&](int l0, int l1) { f((size_t)l0 * R, (size_t)l1 * R); });
+		};
+		rowsPar([&](size_t i0, size_t i1) { FaToX256(x + i0, u + i0, i1 - i0); });
 		// FrameAverager rows = depth samples of the I+Q grid (contiguous over beams): "beam pitch" = dz, "point step" = dx.
 		// The box window and the update are separable and integer -> the same result as rows = beams.
 		FaGeom g; g.beamPitchMm = dzMm; g.dzMm = dxMm;
 		m_ad.ProcessX16(u, L, R, R, g, tUs, m_o8.data());
 		const uint16_t* S = m_ad.State().data();
 		float* __restrict la = m_lAd.data();
-		for (size_t i = 0; i < n; i++) la[i] = FaX256ToDb(S[i]);
-		memcpy(x, la, sizeof(float) * n);
+		rowsPar([&](size_t i0, size_t i1) { FaFromX256(S + i0, la + i0, x + i0, i1 - i0); });
 		m_dtMs = m_tPrev ? (tUs - m_tPrev) / 1000.0 : 0; m_tPrev = tUs;
 		m_alpha = m_ad.Stats().kMean;
 		m_frames++;
@@ -472,13 +486,7 @@ void AciChain::LevelL(const AciInput& in, const AciParams& p, std::vector<float>
 		LevelRows(in, l0, l1, bias, false);
 	};
 	if (nt <= 1) work(0);
-	else
-	{
-		std::vector<std::thread> th;
-		for (int i = 1; i < nt; i++) th.emplace_back(work, i);
-		work(0);
-		for (auto& t : th) t.join();
-	}
+	else m_pool->Parts(nt, work);     // 22.12f: persistent threads, same parts
 	x.swap(m_x);
 }
 
@@ -745,10 +753,7 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 	auto runAll = [&](auto& f)
 	{
 		if (nt <= 1) { f(0); return; }
-		std::vector<std::thread> th;
-		for (int i = 1; i < nt; i++) th.emplace_back([&f, i] { f(i); });
-		f(0);
-		for (auto& t : th) t.join();
+		m_pool->Parts(nt, f);     // 22.12f: persistent threads (before: std::thread per part per phase), same parts
 	};
 	double faMsL = 0;
 	auto lzwork = [&](int part)
@@ -781,30 +786,18 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 	};
 	if (nt <= 1) { work(0); faStep(); tl0 = EcNowUs(); if (lcc) { lzwork(0); tlz = EcNowUs(); lxwork(0); } tl1 = EcNowUs(); zwork(0); }
 	else
-	{
-		std::vector<std::thread> th;
-		for (int i = 1; i < nt; i++) th.emplace_back(work, i);
-		work(0);
-		for (auto& t : th) t.join();
-		th.clear();
+	{	// 22.12f (TASK_artus_studio_speed.md): the same parts in persistent threads
+		runAll(work);
 		faStep();
 		tl0 = EcNowUs();
 		if (lcc)
 		{
-			for (int i = 1; i < nt; i++) th.emplace_back(lzwork, i);
-			lzwork(0);
-			for (auto& t : th) t.join();
-			th.clear();
+			runAll(lzwork);
 			tlz = EcNowUs();
-			for (int i = 1; i < nt; i++) th.emplace_back(lxwork, i);
-			lxwork(0);
-			for (auto& t : th) t.join();
-			th.clear();
+			runAll(lxwork);
 		}
 		tl1 = EcNowUs();
-		for (int i = 1; i < nt; i++) th.emplace_back(zwork, i);
-		zwork(0);
-		for (auto& t : th) t.join();
+		runAll(zwork);
 	}
 	m_lastFaMs = faMsL;
 	if (useFa)

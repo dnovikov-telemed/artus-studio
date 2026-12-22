@@ -12,6 +12,7 @@
 #include <string>
 #include <cstdint>
 #include <cstddef>
+#include "AciPool.h"       // 22.12f: persistent worker threads (TASK_artus_studio_speed.md)
 #include "FrameAvg.h"      // 15.12b: frame averaging in the ACI chain, mode adaptive (FrameAverager::ProcessF)
 
 static const int ACI_TGC_MAX = 16;                       // предел числа ползунков (ini [aci] tgc_count — 1..16)
@@ -137,6 +138,7 @@ class AciFa
 {
 public:
 	void SetParams(const AciFaParams& p);      // other mode or order -> reset
+	void SetThreads(int n) { m_threads = n < 1 ? 1 : (n > 8 ? 8 : n); }   // 22.12f (TASK_artus_studio_speed.md): adaptive before_lcc split over rows
 	const AciFaParams& Params() const { return m_p; }
 	bool Active() const { return m_p.mode != ACI_FA_OFF; }
 	bool BeforeLcc() const { return m_p.order == ACI_FA_BEFORE_LCC; }
@@ -166,6 +168,8 @@ private:
 	double m_dtMs = 0, m_alpha = 1, m_ms = 0;
 	std::vector<float> m_y;
 	FrameAverager m_ad;
+	int m_threads = 1;
+	AciPool::Ref m_pool;     // 22.12f: persistent threads of the adaptive FA (FrameAverager passes split over rows)
 };
 
 class AciChain
@@ -215,6 +219,7 @@ private:
 
 	AciProfile m_calib, m_target;
 	int m_threads = 2;
+	AciPool::Ref m_pool;     // 22.12f: persistent threads of Render / LevelL (before: std::thread per part per phase every frame)
 	// геометрия (кэш)
 	int m_L = 0, m_R = 0; double m_dz = 0, m_dx = 0, m_z0 = -1; bool m_raster = true;
 	double m_gLine = 0, m_gSample = 0, m_gAa = -1;   // константы, по которым построены веса

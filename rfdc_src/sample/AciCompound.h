@@ -194,8 +194,13 @@ public:
 	bool HoldZero() const { return m_holdZero; }
 	// tests: estimate of the last subframe (mm per cycle, model on the 0.16 mm grid: dx = p0 + p1 zn + p2 zn^2 + p3 xn, the same for dz)
 	const double* McModel() const { return m_mcPar; }   // [0..3] dx, [4..7] dz, mm over the interval m_mcDt
+	// 22.12f (TASK_artus_studio_speed.md): time of the stages of the last Intake, ms (-1: not run); the Output parts are RuleParts
+	enum { ST_P = 0, ST_GATE_L = 1, ST_GATE_MAP = 2, ST_MC_GRID = 3, ST_MC_SEARCH = 4, ST_MC_SHIFTPREV = 5, ST_COUNT = 6 };
+	double StageMs(int k) const { return k >= 0 && k < ST_COUNT ? m_stg[k] : -1.0; }
+	static const char* StageName(int k);
 
 private:
+	double m_stg[ST_COUNT] = { -1, -1, -1, -1, -1, -1 };
 	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
 	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg;   // Lg: 10 lg(P + 1) (gate)
 	              // 22.12d motion compensation: motion grid images of this subframe (b1, b2 bands, Lm level, vm coverage) and of the previous
@@ -242,6 +247,7 @@ private:
 	double m_lastMs = 0, m_msP = 0, m_msW = 0;
 	std::vector<double> m_u;                   // beam j of the 0 deg subframe in beam units of the steered ones: (x_j - x_0) / step
 	std::vector<float> m_e; double m_eMax = 0; // e_j = u_j - j (beam positions not exactly uniform), its max |e_j|
+	std::vector<float> m_uf;                   // 22.12f: (float)u_j
 	long long m_outputs = 0, m_waiting = 0, m_resets = 0;
 	std::wstring m_lastReset;
 	// 21.12 motion gate
@@ -276,7 +282,8 @@ private:
 	std::vector<Img> m_loInv;                            // 1 / coverage of every subframe's lo cells (0: no coverage), cached with m_WP
 	std::vector<std::vector<Img>> m_pG;                  // Gaussian pyramid of each subframe (built in parallel, one subframe per thread)
 	std::vector<Img> m_pL;                               // Laplacian scratch of each subframe
-	std::vector<std::vector<std::vector<float>>> m_pn, m_pd, m_pmx;   // per subframe and level: num, den, mx
+	std::vector<std::vector<float>> m_pHx;               // 22.12f: horizontal pass of PyrReduce of each subframe
+	std::vector<std::vector<float>> m_sN, m_sD, m_sM;    // 22.12f: per level num, den summed over the subframes in their order, mx = max
 	double m_rt[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   // 6 fuse fill, 7 fuse build (parallel per subframe), 8 fuse reconstruction
 	double m_msRule = 0; int m_ruleUsed = 0; bool m_centerUsed = false; std::wstring m_ruleNote; double m_sgMean = 0;
 	// lo grid (0.08 mm): per lo row / column - first native index, count, offset into the weights; up maps per native row / beam

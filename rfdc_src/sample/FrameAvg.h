@@ -69,6 +69,7 @@ struct FaStats
 	double suppressionZ[FA_ZONES] = {}; // подавление шума в зоне (0 — неизвестно)
 };
 
+class AciPool;     // AciPool.h
 class FrameAverager
 {
 public:
@@ -88,7 +89,11 @@ public:
 	const std::vector<uint8_t>& Motion() const { return m_flag; }   // beams*points, 1 — движение (m > T)
 	FaStats Stats() const { return m_st; }
 	void TakeTiming(double& avgMs, double& maxMs);                  // среднее/макс времени Process с прошлого вызова (сброс)
+	// 22.12f (TASK_artus_studio_speed.md): passes split over beam rows in nt threads of pool (null / 1 - one thread); same result
+	void SetPool(AciPool* pool, int nt) { m_pool = pool; m_nt = nt < 1 ? 1 : nt; }
 private:
+	AciPool* m_pool = nullptr;
+	int m_nt = 1;
 	// T = uint8_t (x*256) or uint16_t (8.8 input, ProcessF)
 	template<class T> void ProcessT(const T* in, int beams, int points, int pitch, const FaGeom& g, long long tUs, uint8_t* out);
 	template<class T> void InitT(const T* in, int beams, int points, int pitch, long long tUs, uint8_t* out);
