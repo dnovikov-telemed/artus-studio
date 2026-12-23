@@ -138,14 +138,15 @@ def fill_noise(m, nz, grid, dz, step, fill_mm):
     return out, int((sw <= 0).sum())
 
 
-def edge_weight(xb, th, dz, xg, zg, d, geom, S, B, edge_mm):
-    """22.12: weight of a steered subframe in P_newest on the grid zg x xg (as warp): 0 outside, ramps to 1 over edge_mm inside."""
+def edge_weight(xb, th, dz, xg, zg, d, geom, S, B, edge_mm, z0=0.0):
+    """22.12: weight of a steered subframe in P_newest on the grid zg x xg (as warp): 0 outside, ramps to 1 over edge_mm inside.
+    23.12: z0 - start depth of the RF window (zg absolute); 0 - as before."""
     Z = zg[:, None].astype(np.float64); X = xg[None, :].astype(np.float64)
     if geom == 'corrected':
         r = Z / np.cos(th); xo = X - Z * np.tan(th) + d
     else:
         r = Z + 0 * X; xo = X - Z * np.sin(th)
-    ci = r / dz
+    ci = (r - z0) / dz if z0 else r / dz
     step = (xb[-1] - xb[0]) / (len(xb) - 1)
     cj = (xo - xb[0]) / step
     valid = (ci >= 0) & (ci <= S - 1) & (cj >= 0) & (cj <= B - 1)
@@ -192,14 +193,14 @@ class MotionGate:
             ms = smooth(m, g.sig_z, g.sig_x)
             # onto the 0 deg block grid
             step0 = (ref_bx[-1] - ref_bx[0]) / (B - 1)
-            Z = g.cz * dz                                          # 0 deg block centres (same block edges: same S, B)
+            Z = (z0 + g.cz * dz) if z0 else g.cz * dz              # 0 deg block centres (same block edges: same S, B); 23.12: + z0
             X = ref_bx[0] + g.cx * step0
             Zg = Z[:, None]; Xg = X[None, :]
             if geom == 'corrected':
                 r = Zg / np.cos(th); xo = Xg - Zg * np.tan(th) + d
             else:
                 r = Zg + 0 * Xg; xo = Xg - Zg * np.sin(th)
-            fz = g.fz(r / dz); fx = g.fx((xo - bx[0]) / step)
+            fz = g.fz((r - z0) / dz if z0 else r / dz); fx = g.fx((xo - bx[0]) / step)
             mm = bilin(ms, np.broadcast_to(fz, (g.nbz, g.nbx)), np.broadcast_to(fx, (g.nbz, g.nbx)))
             a = np.exp(-1.0 / (self.p['release_cycles'] * n_angles))
             self.M = np.where(mm >= self.M, mm, mm + (self.M - mm) * a)

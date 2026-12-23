@@ -527,6 +527,7 @@ private:
 	void ScRfWinEnsure(const wchar_t* why);					// set the full window if it differs (message + beep + log)
 	std::wstring ScRfWinStatus(const AciStatus& s);		// ACI tab status: window, I+Q frame size, warning
 	ScRfWin m_rfwin_refused;								// target the SDK did not accept (not retried until the target changes)
+	std::atomic<long> m_rf_start_depth_mm{ 0 };			// 23.12: start depth of the RF window, mm (ScRfWinRead; z0 of the ACI geometry)
 	bool m_rfwin_first = true;
 	bool m_clip_checked = false; ULONGLONG m_clip_check_t = GetTickCount64() + 3000;	// 16.12 item 4: clipped texts -> log once, 3 s after start
 	std::wstring m_ini_migrate_note; bool m_ini_migrate_shown = false;	// 17.12: old ini names renamed at start / F9 (ScAciCompat.h) - title + beep once

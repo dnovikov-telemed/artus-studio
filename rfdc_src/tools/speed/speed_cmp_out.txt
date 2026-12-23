@@ -12,8 +12,8 @@ record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0
    -> leeds sharp: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    leeds smooth       outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> leeds smooth: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
-   leeds tracking     outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
-         motion compensation: compensated outputs old 16 / new 16 (differ 0); max difference of the estimate: corr 0.0000, dx 0.0000 mm, dz 0.0000 mm
+   leeds tracking     outputs  37 (bit for bit   0, result codes differ 0): share |dL| <= 0.05 dB 87.94401 %, mean 0.04230 dB, max 3.5980 dB (sub 8, row 2545, beam 290)
+         motion compensation: compensated outputs old 36 / new 36 (differ 0); max difference of the estimate: corr 0.0000, dx 0.0014 mm, dz 0.0014 mm
    leeds sdk_pyramid  outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> leeds sdk_pyramid: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    leeds sdk_original outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
@@ -24,8 +24,8 @@ record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0
    -> vivo sharp: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    vivo  smooth       outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> vivo smooth: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
-   vivo  tracking     outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
-         motion compensation: compensated outputs old 16 / new 16 (differ 0); max difference of the estimate: corr 0.0000, dx 0.0000 mm, dz 0.0000 mm
+   vivo  tracking     outputs  37 (bit for bit   0, result codes differ 0): share |dL| <= 0.05 dB 7.36059 %, mean 1.63885 dB, max 44.7216 dB (sub 20, row 382, beam 47)
+         motion compensation: compensated outputs old 33 / new 33 (differ 0); max difference of the estimate: corr 0.1626, dx 14.4249 mm, dz 4.4519 mm
    vivo  sdk_pyramid  outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> vivo sdk_pyramid: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    vivo  sdk_original outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
@@ -36,8 +36,8 @@ record hilb : 20 subframes 2491 x 380, point 3, 22.2 ms apart, angles +10.0 +0.0
    -> hilb sharp: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    hilb  smooth       outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> hilb smooth: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
-   hilb  tracking     outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
-         motion compensation: compensated outputs old 13 / new 13 (differ 0); max difference of the estimate: corr 0.0000, dx 0.0000 mm, dz 0.0000 mm
+   hilb  tracking     outputs  37 (bit for bit   0, result codes differ 0): share |dL| <= 0.05 dB 4.13301 %, mean 3.16805 dB, max 62.5519 dB (sub 9, row 655, beam 349)
+         motion compensation: compensated outputs old 27 / new 33 (differ 6); max difference of the estimate: corr 0.2094, dx 18.0151 mm, dz 3.4777 mm
    hilb  sdk_pyramid  outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)
    -> hilb sdk_pyramid: >= 99.9 % within 0.05 dB (100.0000 %), max <= 0.3 dB (0.0000): OK
    hilb  sdk_original outputs  17 (bit for bit  17, result codes differ 0): share |dL| <= 0.05 dB 100.00000 %, mean 0.00000 dB, max 0.0000 dB (sub -1, row 0, beam 0)

@@ -8,15 +8,17 @@
 #   amplitude for L: A = sqrt(Pc);  L = 20*lg(A + level_floor) as in the ACI chain
 import numpy as np
 
-def warp(P, xb, th, dz, xg, zg, d=0.0, geom='corrected'):
+def warp(P, xb, th, dz, xg, zg, d=0.0, geom='corrected', z0=0.0):
     """P [samples, beams] intensity; xb beam start x (mm, increasing); th rad.
-    Returns (W, valid) on grid zg x xg (float32, bool). Bilinear, no extrapolation."""
+    Returns (W, valid) on grid zg x xg (float32, bool). Bilinear, no extrapolation.
+    23.12 (TASK_artus_studio_tracking_fast.md): z0 - start depth of the RF window (sample i at range z0 + i dz along the beam);
+    zg are then absolute depths (z0 + i dz). z0 = 0: the old formulas exactly."""
     Z = zg[:, None].astype(np.float64); X = xg[None, :].astype(np.float64)
     if geom == 'corrected':
         r = Z / np.cos(th); xo = X - Z * np.tan(th) + d
     else:  # 'naive': z = r, beam point drawn at depth r and x_beam + r*sin(th), no displacement
         r = Z; xo = X - Z * np.sin(th)
-    ci = r / dz
+    ci = (r - z0) / dz if z0 else r / dz
     step = (xb[-1] - xb[0]) / (len(xb) - 1)
     cj = (xo - xb[0]) / step
     S, B = P.shape

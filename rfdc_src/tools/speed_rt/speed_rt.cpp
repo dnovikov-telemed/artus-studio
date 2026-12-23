@@ -101,12 +101,17 @@ int wmain(int argc, wchar_t** argv)
 	AciFaParams fap; disp.SetAciFa(fap);
 	if (nok) disp.SetCompoundNoise(np.z, np.v);
 	disp.SetCompoundFreq(10e6);
-	disp.SetAciThreads(4); disp.SetCompThreads(0); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
+	// 23.12 (TASK_artus_studio_tracking_fast.md): [compound] threads=0 in the program = min(8, logical cores - 4) (sampleDlg); argv[3] - only this preset
+	const int compThr = (std::max)(1, (std::min)(8, (int)std::thread::hardware_concurrency() - 4));
+	const std::wstring only = argc > 3 ? argv[3] : L"";
+	disp.SetAciThreads(4); disp.SetCompThreads(compThr); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
+	P(L"[compound] threads %d (automatic)%s%s\n", compThr, only.empty() ? L"" : L", only preset ", only.c_str());
 
 	P(L"\n%-13s %7s %6s %6s %7s %8s %7s %6s %6s %8s %8s %9s %9s\n", L"preset", L"period", L"fed", L"taken", L"outputs", L"skipped", L"skip %", L"lost", L"resets", L"intake", L"output", L"oldest", L"queue max");
 	for (double periodMs : { 22.2, 19.6 })
 		for (const Preset& pr : kPresets)
 		{
+			if (!only.empty() && only != pr.name) continue;
 			AciCompParams cp; cp.gate = true; cp.rule = pr.rule; cp.gateTarget = pr.target; cp.gateMax = pr.gmax; cp.motionComp = pr.mc; cp.geom = pr.geom;
 			disp.SetCompound(cp);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1700));     // compound not active: buffer reset, new case
@@ -130,6 +135,7 @@ int wmain(int argc, wchar_t** argv)
 			wchar_t w[160];
 			swprintf_s(w, L"%s %.1f ms: subframes lost 0", pr.name, periodMs); Check(lost == 0, w);
 			swprintf_s(w, L"%s %.1f ms: set resets 0", pr.name, periodMs); Check(resets == 0, w);
+			if (pr.mc && periodMs > 22.0) { swprintf_s(w, L"%s %.1f ms: skipped outputs <= 5 %% (%.1f %%)", pr.name, periodMs, skipPct); Check(skipPct <= 5.0, w); }
 		}
 	disp.SetAci(false); disp.SetEnabled(false); disp.Shutdown();
 	P(L"\nRESULT: %s (failures %d)\n", g_fail ? L"FAILED" : L"ALL CHECKS PASSED", g_fail);

@@ -88,6 +88,11 @@ struct AciCompStatus
 	double mcMsAvg = 0, mcMsMax = 0;    // motion compensation part of Add (slot)
 	double outPerS = 0;                 // compound outputs per second since the previous call of the slot
 	bool holdZero = false;              // Hold to compare: 0 deg subframe only
+	// 23.12 (TASK_artus_studio_tracking_fast.md): tracking state, start depth of the RF window
+	int mcStep = 3;                     // AciCompound::McStep: 0 compensated, 3 ordinary rule, 1-2 change after a loss
+	int mcMode = 0;                     // estimate of the last subframe: 1 tracking, 2 full search, 0 none
+	bool mcAccepted = false;
+	double z0Mm = 0;                    // start depth of the RF window used by the geometry, mm
 	// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): every subframe taken (Intake), output from the newest state
 	long long subIn = 0;                // subframes taken by the compound (Intake), since start
 	long long outSkipped = 0;           // subframes taken without an output (a newer one was already waiting), since start

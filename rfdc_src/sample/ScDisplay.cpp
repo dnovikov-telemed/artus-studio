@@ -893,6 +893,8 @@ void ScOwnDisplay::FaThreadProc()
 				{
 					c.mcActive = comp.McActive(); c.mcCorr = comp.McCorr(); c.mcSpeedMmS = comp.McSpeedMmS(); c.mcDxMm = comp.McDxMm(); c.mcDzMm = comp.McDzMm();
 					c.mcMean = comp.McMean(); c.cycleMs = comp.CycleMs();
+					c.z0Mm = it.g.z0Mm;
+					c.mcStep = comp.McStep(); c.mcMode = comp.McEstimated() ? comp.McMode() : 0; c.mcAccepted = comp.McAccepted();     // 23.12
 					if (cp.motionComp) { const double mm = comp.McMs(); for (int s = 0; s < 3; s++) { m_mcSum[s] += mm; m_mcCnt[s]++; if (mm > m_mcMax[s]) m_mcMax[s] = mm; } }
 				}
 				else if (r == 2) c.noZero++;

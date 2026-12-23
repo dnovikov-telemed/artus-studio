@@ -20,6 +20,7 @@
 #include <chrono>
 #include <memory>
 #include <functional>
+#include <type_traits>
 #include "AciCompound.h"
 #include "AciChain.h"
 #include "AciHilbert.h"
@@ -48,8 +49,9 @@ struct Frame
 	std::vector<uint8_t> conv;        // point 3 after AciHilbert (point 4 layout, pitch dp)
 	int dp = 0;
 	std::vector<double> bx;
-	double angle = 0, x0 = 0, xs = 0;
+	double angle = 0, x0 = 0, xs = 0, z0 = 0;
 };
+static bool g_z0Header = true;     // 23.12 (TASK_artus_studio_tracking_fast.md, 1.2): z0 from the header for the new code; the old code gets 0 as before
 struct Rec { std::string name; std::wstring path; double periodUs; std::vector<Frame> fr; std::vector<double> ox, og; };
 
 static bool ReadAllF64(const std::wstring& fn, std::vector<double>& v)
@@ -69,7 +71,7 @@ static bool ReadRec(Rec& r, int maxFrames)
 		int A[13]; if (fread(A, 4, 13, f) != 13) break;
 		const int L = A[7], R = A[8], bits = A[10], src = A[4], Pp = (std::max)(1, A[12]);
 		if (Pp != 1 || (src != 3 && src != 4) || (bits != 16 && bits != 32)) break;
-		Frame fr; fr.S = L; fr.B = R; fr.src = src;
+		Frame fr; fr.S = L; fr.B = R; fr.src = src; fr.z0 = A[11];     // 23.12: start depth of the RF window, mm (header start_depth)
 		std::vector<int> pos(3 * (size_t)R);
 		if (fread(pos.data(), 4, pos.size(), f) != pos.size()) break;
 		std::vector<uint32_t> ts(R); if (fread(ts.data(), 4, ts.size(), f) != ts.size()) break;
@@ -114,6 +116,7 @@ template <class Sub> static Sub SubOf(const Frame& fr)
 		s.I = b + 2; s.Q = b + 3; s.beamStride = fr.dp / 2; s.sampleStride = 2;
 	}
 	s.S = fr.S; s.B = fr.B; s.dzMm = g_dz; s.x0Mm = fr.x0; s.xStepMm = fr.xs; s.z0Mm = 0; s.angleRad = fr.angle; s.beamX = fr.bx.data();
+	if (std::is_same<Sub, AciCompSub>::value && g_z0Header) s.z0Mm = fr.z0;
 	return s;
 }
 
@@ -230,15 +233,18 @@ static void RunCmp(const std::wstring& out)
 		for (int pi = 0; pi < kNP; pi++)
 		{
 			const Preset& p = kPresets[pi];
+			g_z0Header = p.mc;     // 23.12: the presets without compensation compared bit for bit on the same input (z0 = 0 as the old code)
 			std::unique_ptr<Comp> a(MakeComp(false, p, r, 4)), b(MakeComp(true, p, r, 4));
 			std::vector<float> La, Lb;
 			long long n = 0, over = 0, outs = 0, same = 0, mismatch = 0; double mx = 0, sum = 0; size_t at = 0; int atK = -1;
 			double eCorr = 0, eDx = 0, eDz = 0; int mcA = 0, mcB = 0, mcDiff = 0;
 			const int B = r.fr[0].B;
-			for (size_t k = 0; k < r.fr.size(); k++)
+			// 23.12: Tracking - the record twice (loop splice: tracking lost, the fallback rule and its blend, recovery)
+			const size_t nk = p.mc ? 2 * r.fr.size() : r.fr.size();
+			for (size_t k = 0; k < nk; k++)
 			{
 				const long long t = (long long)(r.periodUs * k);
-				a->Intake(r.fr[k], t); b->Intake(r.fr[k], t);
+				a->Intake(r.fr[k % r.fr.size()], t); b->Intake(r.fr[k % r.fr.size()], t);
 				const int ra = a->Output(La), rb = b->Output(Lb);
 				if (ra != rb) mismatch++;
 				if (ra != 1 || rb != 1 || La.size() != Lb.size()) continue;
@@ -268,6 +274,11 @@ static void RunCmp(const std::wstring& out)
 				}
 				if (det) fprintf(det, "%s %s sub %2zu: max |dL| %.5f dB, > 0.05 dB %lld of %lld%s%s\n", r.name.c_str(), p.name, k, mo, ov, no,
 					memcmp(La.data(), Lb.data(), La.size() * 4) == 0 ? " (bit for bit)" : "", p.mc ? (b->McActive() ? " mc" : " no-mc") : "");
+				if (det && p.mc)
+				{	// 23.12: estimate of the new code (compare with compound_trk.py)
+					const double* m = b->Model();
+					fprintf(det, "      new estimate: corr %.6f px %.5f %.5f %.5f %.5f pz %.5f %.5f %.5f %.5f\n", b->McCorr(), m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7]);
+				}
 			}
 			const double share = n ? 1.0 - (double)over / n : 0;
 			P("   %-5s %-12s outputs %3lld (bit for bit %3lld, result codes differ %lld): share |dL| <= 0.05 dB %.5f %%, mean %.5f dB, max %.4f dB (sub %d, row %zu, beam %zu)\n",

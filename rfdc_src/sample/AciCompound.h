@@ -71,7 +71,9 @@ struct AciCompParams
 	// ini defaults: motion_comp=1 (or 0 if the time requirement is not met, see the report). None of these resets the buffer.
 	bool motionComp = false;                   // ini motion_comp: subframes moved to the time of the newest one
 	double mcSearchMm = 10.0;                  // ini mc_search_mm: global shift search +-mc_search_mm lateral, +-mc_search_mm/4 axial, per cycle
-	double mcMinCorr = 0.35;                   // ini mc_min_corr: global correlation below this -> no compensation (ordinary motion gate)
+	// 23.12 (TASK_artus_studio_tracking_fast.md): two acceptance thresholds (the old mc_min_corr is not read)
+	double mcMinCorrTrack = 0.45;              // ini mc_min_corr_track: search around the prediction (+-3 mm lateral, +-0.6 mm axial)
+	double mcMinCorrFull = 0.60;               // ini mc_min_corr_full: full search (start / lost), + confirmation by registration (rc >= 0.6)
 	bool mcRefine = true;                      // ini mc_refine: each moved subframe registered to the newest one (one global dx, dz)
 	double gateSens = 50.0;                    // ini gate_sensitivity 0..100 (Sensitivity): c_hi, c_lo + (sens - 50) / 50 * 0.2
 	double pyrSpeckle = 0.20;                  // ini pyr_smoothing 0..1 (Smoothing / 100): SPECKLE_STRENGTH of the pyramid
@@ -187,7 +189,14 @@ public:
 	double McDxMm() const { return m_mcDx; }            // last estimate: shift per cycle at the frame centre, lateral / axial, mm
 	double McDzMm() const { return m_mcDz; }
 	double McMs() const { return m_msMc; }              // last subframe: warp + estimate + shift + weights, ms (part of LastMs)
-	double McMean() const { return m_mcMean; }          // mean m of the last compensated output (gate after the shift and misregistration)
+	double McMean() const { return m_mcMean; }          // mean m of the last compensated output (misregistration to the newest)
+	// 23.12 (TASK_artus_studio_tracking_fast.md): state of the tracking
+	int McStep() const { return m_trkNb; }              // 0 - compensated, 3 - ordinary rule (motion grid gate), 1 / 2 - blend after a loss
+	int McMode() const { return m_est.mode; }           // estimate of the last subframe: 1 - tracking, 2 - full search, 0 - none
+	bool McAccepted() const { return m_estThis && m_est.ok; }   // the estimate of the last subframe was accepted
+	bool McEstimated() const { return m_estThis; }      // an estimate was made for the last subframe
+	double McConfirm() const { return m_est.rc; }       // full search: registration of the confirmation (-1 none)
+	int McClampCells() const { return m_mcClamp; }
 	double CycleMs() const { return m_cycleMs; }        // time between the newest subframe and the previous one of its angle, ms
 	// Hold to compare: the output is the 0 deg subframe alone while on (no reset of the buffer; motion estimates go on)
 	void SetHoldZero(bool on) { m_holdZero = on; }
@@ -205,8 +214,8 @@ private:
 	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg;   // Lg: 10 lg(P + 1) (gate)
 	              // 22.12d motion compensation: motion grid images of this subframe (b1, b2 bands, Lm level, vm coverage) and of the previous
 	              // subframe of the same angle (b1p, vmp at time tp)
-	              bool mcOk = false; std::vector<double> b1, b2, Lm; std::vector<uint8_t> vm;
-	              bool mcPrev = false; std::vector<double> b1p; std::vector<uint8_t> vmp; long long tp = 0; };
+	              bool mcOk = false; std::vector<double> b2, b2h, Lm, Pm; std::vector<uint8_t> vm;     // 23.12: Pm intensity, b2h 2 x 2 mean of b2 (0.32 mm)
+	              bool mcPrev = false; std::vector<double> b2p, Lmp; std::vector<uint8_t> vmp; long long tp = 0; };   // 23.12: previous b2, Lm, vm
 	struct GateGrid
 	{
 		int S = 0, B = 0, nbz = 0, nbx = 0; double dz = 0, step = 0, blk = 0;
@@ -302,20 +311,32 @@ private:
 	double m_mcCorr = -1, m_mcSpeed = 0, m_mcDx = 0, m_mcDz = 0, m_msMc = 0, m_mcMean = 0, m_cycleMs = 0, m_mcDt = 0;
 	double m_mcPar[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 	const std::vector<float>* m_gPrev = nullptr; bool m_gOv = false; double m_gChiOv = 0, m_gCloOv = 0;   // gate after the shift (GateUpdate)
-	std::vector<float> m_mcLg;                                    // previous L of the angle moved by the estimate
-	void McShiftPrev(const Slot& s, const Slot& ref, double act0);   // s.Lg -> m_mcLg (compound_mc.py shift_prev), ref - 0 deg slot
+	int m_mcClamp = 0;                                            // 23.12: lo cells raised by the 2.4 limit in the last compensated output
+	void GateFill(std::vector<double>& m, const std::vector<char>& isNoise, double stepAbs);   // 22.12 gate_fill (GateUpdate, McGate)
+	void GateSmooth(std::vector<double>& m);                      // Gaussian of the block map (GateUpdate, McGate)
 	struct McEst { int key = 0; bool ok = false; double corr = 0, gdx = 0, gdz = 0, px[4] = { 0, 0, 0, 0 }, pz[4] = { 0, 0, 0, 0 }, dt = 0, s = 0; int nblk = 0;
-		double tc = 0, ax[4] = { 0, 0, 0, 0 }, az[4] = { 0, 0, 0, 0 }; };   // tc - cycle centre, s; ax / az - acceleration (model coefficients, mm/s^2)
-	McEst m_estLast;                                              // last usable estimate (for the acceleration); ok = false - none
-	McEst m_est;
-	// motion grid 0.16 mm (overlaps as the 0.08 mm lo grid), its up maps, noise at the cell centres
-	int m_mgS = 0, m_mgB = 0, m_mgNz = 0, m_mgNx = 0; double m_mgDz = 0, m_mgStep = 0;
+		double tc = 0, ax[4] = { 0, 0, 0, 0 }, az[4] = { 0, 0, 0, 0 };     // tc - cycle centre, s; ax / az - acceleration (model coefficients, mm/s^2)
+		int mode = 0; double rc = -1; };                               // 23.12: 1 - tracking, 2 - full search; rc - confirmation (full)
+	McEst m_estLast;                                              // 23.12: the last estimate if it was accepted (tracking + acceleration); ok = false - none
+	McEst m_est;                                                  // estimate of the last subframe (status)
+	McEst m_estGood;                                              // 23.12: the last accepted estimate (used by the compensated output)
+	enum { kTrkNb = 3 };
+	int m_trkNb = kTrkNb;                                         // 23.12: fallback steps 0..3 (0 - compensated, 3 - ordinary rule, 1-2 - blend)
+	bool m_estThis = false;                                       // an estimate was made for the last subframe
+	// motion grid 0.16 mm (overlaps as the 0.08 mm lo grid), its up maps, noise at the cell centres; 23.12: the 0.32 mm grid (2 x 2)
+	int m_mgS = 0, m_mgB = 0, m_mgNz = 0, m_mgNx = 0; double m_mgDz = 0, m_mgStep = 0, m_mgZ0 = 0;
 	std::vector<int> m_mzA, m_mzN, m_mzO, m_mxA, m_mxN, m_mxO; std::vector<double> m_mzW, m_mxW, m_mzS, m_mxS;
 	std::vector<int> m_muI0, m_muJ0; std::vector<double> m_muTi, m_muTj; std::vector<double> m_mgNoise;
-	void McGridPrep(int S, int B, double dz, double step);
-	void McPrepSlot(Slot& s, int mapIdx);                         // warp (row maps), motion grid images
-	void McEstimate(const Slot& s, long long t);                  // same-angle estimate -> m_est
+	int m_mg2Nz = 0, m_mg2Nx = 0; std::vector<int> m_mu2I0, m_mu2J0; std::vector<double> m_mu2Ti, m_mu2Tj;
+	std::vector<int> m_mgBz, m_mgBx;                              // 23.12: block (2 mm gate grid of 0 deg) of every motion cell row / column
+	void McGridPrep(int S, int B, double dz, double step, double z0);
+	void McPrepSlot(Slot& s);                                     // 23.12: motion grid images (area mean on the own grid, then the geometry)
+	void McEstimate(const Slot& s, long long t, McEst& e);        // 23.12: tracking / full search + confirmation, e.ok - accepted
+	void McGate(const Slot& s);                                   // 23.12: motion gate on the motion grid (fallback, m_trkNb > 0) -> m_gM
+	void McMoved2(const Slot& s, const double* Kx, const double* Kz, double rx, double rz, bool ramp, std::vector<double>& o) const;   // b2h moved (0.32 mm)
+	void McModeChanged();
 	bool CalcMc(const std::vector<const Slot*>& sl, int newest, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
+	std::vector<float> m_mcLr;                                     // 23.12: output of the ordinary rule for the blend
 	std::vector<float> m_mcW; std::vector<uint8_t> m_mcV;          // scratch: warped subframe and its coverage (prep)
 	std::vector<Img> m_mcLoU, m_mcLoV, m_mcLoW;                    // lo sums of u / gray (on the coverage), coverage, weights
 	// 22.12e Intake / Output

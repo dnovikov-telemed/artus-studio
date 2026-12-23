@@ -11078,6 +11078,9 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 		AciIqGeom g;
 		if (aciIq && AciIqGeomFromRf(pFrameInfo, nSubFrameIndex, g))     // 21.12: geometry of this subframe (ScDisplay.cpp, same code as before + index)
 		{
+			// 23.12 (TASK_artus_studio_tracking_fast.md, 1.2): the first sample is at the start depth of the RF window (IUsgWindowRF,
+			// mm; header start_depth of the RF records), read in the slow tick (ScRfWinRead) - before 23.12 always 0
+			g.z0Mm = (double)m_rf_start_depth_mm.load();
 			if (!p3) m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
 			else
 			{
@@ -13599,10 +13602,14 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	m_own.SetAciThreads(thr);
 	{	// 22.12f (TASK_artus_studio_speed.md): threads of the compound (rule, motion compensation); 0 = as [aci] threads; 1..8
 		const int ct = (int)GetPrivateProfileIntW(L"compound", L"threads", 0, f);
-		const int ctc = (std::min)((std::max)(ct, 0), 8);
+		int ctc = (std::min)((std::max)(ct, 0), 8);
 		if (ctc != ct) ScLog(L"[ACI] [%s] ini [compound] threads=%d outside 0..8 - %d used", why, ct, ctc);
+		// 23.12 (TASK_artus_studio_tracking_fast.md): 0 = automatic, min(8, logical cores - 4), at least 1
+		const int hw = (int)std::thread::hardware_concurrency();
+		const bool autoT = ctc == 0;
+		if (autoT) ctc = (std::max)(1, (std::min)(8, hw - 4));
 		m_own.SetCompThreads(ctc);
-		ScLog(L"[ACI] [%s] ini [compound] threads=%d (%s), [aci] threads=%d (level, LCC, output, FA adaptive, Hilbert)", why, ctc, ctc ? L"own" : L"as [aci] threads", thr);
+		ScLog(L"[ACI] [%s] ini [compound] threads=%d (%s, logical cores %d), [aci] threads=%d (level, LCC, output, FA adaptive, Hilbert)", why, ctc, autoT ? L"automatic: min(8, cores - 4)" : L"from ini", hw, thr);
 	}
 	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source and the depth shift of the PC Hilbert
 		const std::wstring is = EdIniStr(f, L"iq_source", L"pc");
@@ -14024,6 +14031,7 @@ bool CsampleDlg::ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth)
 	LONG l1 = 0, l2 = 0, d1 = 0, d2 = 0;
 	if (FAILED(m_pUsgWindowRF->GetWindow(&l1, &l2, &d1, &d2))) return false;
 	cur.l1 = l1; cur.l2 = l2; cur.d1 = d1; cur.d2 = d2;
+	m_rf_start_depth_mm.store(d1 > 0 ? (long)d1 : 0L);     // 23.12: start depth of the RF window for the ACI geometry (z0)
 	VALUE_STEPPING lr{}, dr{};
 	if (FAILED(m_pUsgWindowRF->get_LinesRange(&lr)) || FAILED(m_pUsgWindowRF->get_DepthsRange(&dr))) return false;
 	LONG dc = 0;
@@ -14851,8 +14859,11 @@ static const wchar_t* kMcIniDefault = L"" SC_MC_INI_DEFAULT;
 	"motion_comp=" SC_MC_INI_DEFAULT "\r\n" \
 	"; global shift search per cycle, mm: +-mc_search_mm lateral, +-mc_search_mm/4 axial (1..30)\r\n" \
 	"mc_search_mm=10\r\n" \
-	"; global correlation below this - no compensation, the ordinary motion gate works (0..1)\r\n" \
-	"mc_min_corr=0.35\r\n" \
+	"; 23.12 (TASK_artus_studio_tracking_fast.md): acceptance of the estimate (0..1): search around the prediction (+-3 mm lateral,\r\n" \
+	"; +-0.6 mm axial) and the full search at the start / after a loss (+ confirmation by registration); below - the ordinary rule\r\n" \
+	"; with the motion gate (the change over 3 subframes); the old key mc_min_corr is not read\r\n" \
+	"mc_min_corr_track=0.45\r\n" \
+	"mc_min_corr_full=0.60\r\n" \
 	"; 1 - each moved subframe registered to the newest one (one global dx, dz)\r\n" \
 	"mc_refine=1\r\n" \
 	"; Sensitivity of the motion detector 0..100: c_hi and c_lo + (gate_sensitivity - 50) / 50 * 0.2 (50 - as set above)\r\n" \
@@ -15043,7 +15054,8 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 	{
 		ScIni::PutDefault(L"compound", L"motion_comp", kMcIniDefault);
 		ScIni::PutDefault(L"compound", L"mc_search_mm", L"10");
-		ScIni::PutDefault(L"compound", L"mc_min_corr", L"0.35");
+		ScIni::PutDefault(L"compound", L"mc_min_corr_track", L"0.45");     // 23.12 (mc_min_corr is not read)
+		ScIni::PutDefault(L"compound", L"mc_min_corr_full", L"0.60");
 		ScIni::PutDefault(L"compound", L"mc_refine", L"1");
 		ScIni::PutDefault(L"compound", L"gate_sensitivity", L"50");
 		ScIni::PutDefault(L"compound", L"pyr_smoothing", L"0.20");
@@ -15061,8 +15073,9 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		};
 		flag(L"motion_comp", kMcIniDefault, c.motionComp);
 		flag(L"mc_refine", L"1", c.mcRefine);
-		const K mk[7] = { { L"mc_search_mm", 10.0, 1, 30, &c.mcSearchMm },
-		                  { L"mc_min_corr", 0.35, 0, 1, &c.mcMinCorr },
+		const K mk[8] = { { L"mc_search_mm", 10.0, 1, 30, &c.mcSearchMm },
+		                  { L"mc_min_corr_track", 0.45, 0, 1, &c.mcMinCorrTrack },
+		                  { L"mc_min_corr_full", 0.60, 0, 1, &c.mcMinCorrFull },
 		                  { L"gate_sensitivity", 50.0, 0, 100, &c.gateSens },
 		                  { L"pyr_smoothing", 0.20, 0, 1, &c.pyrSpeckle },
 		                  { L"pyr_edges", 1.0, 0, 1, &c.pyrEdge },
@@ -15136,8 +15149,8 @@ std::wstring CsampleDlg::ScCompParamStr()
 		AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget), m_comp.gateMax);
 	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, preset
 	wchar_t d[400];
-	swprintf_s(d, L"; motion comp %s (search %g mm, min corr %g, refine %s), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
-		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorr, m_comp.mcRefine ? L"on" : L"off", m_comp.gateSens, m_comp.SensShift(),
+	swprintf_s(d, L"; motion comp %s (search %g mm, min corr track %g / full %g, refine %s), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
+		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? L"on" : L"off", m_comp.gateSens, m_comp.SensShift(),
 		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, m_comp_preset.c_str(), ScCompPresetModified() ? L" (changed since)" : L"");
 	return std::wstring(b) + d;
 }
@@ -15270,12 +15283,16 @@ std::string CsampleDlg::ScCompJson()
 	j += b;
 	if (!s.ruleNote.empty()) j += ", \"rule_note\": " + ScJsonStr(s.ruleNote);
 	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation and the Compound tab settings; state of the last output
-	sprintf_s(b, ", \"motion_comp\": %s, \"mc_search_mm\": %g, \"mc_min_corr\": %g, \"mc_refine\": %s, \"gate_sensitivity\": %g, \"gate_c_shift\": %g, "
+	sprintf_s(b, ", \"motion_comp\": %s, \"mc_search_mm\": %g, \"mc_min_corr_track\": %g, \"mc_min_corr_full\": %g, \"mc_refine\": %s, \"gate_sensitivity\": %g, \"gate_c_shift\": %g, "
 		"\"pyr_smoothing\": %g, \"pyr_edges\": %g, \"pyr_reflectors\": %g, \"pyr_detail\": %g, \"preset\": \"%s\", \"preset_changed\": %s, "
 		"\"mc_active\": %s, \"mc_corr\": %.4f, \"mc_speed_mm_s\": %.3f, \"mc_dx_mm\": %.4f, \"mc_dz_mm\": %.4f, \"mc_mean_m\": %.4f, \"mc_ms\": %.2f, \"cycle_ms\": %.2f, \"hold_zero\": %s",
-		m_comp.motionComp ? "true" : "false", m_comp.mcSearchMm, m_comp.mcMinCorr, m_comp.mcRefine ? "true" : "false", m_comp.gateSens, m_comp.SensShift(),
+		m_comp.motionComp ? "true" : "false", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? "true" : "false", m_comp.gateSens, m_comp.SensShift(),
 		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, ScUtf8(m_comp_preset).c_str(), ScCompPresetModified() ? "true" : "false",
 		applied && s.mcActive ? "true" : "false", s.mcCorr, s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcMean, s.mcMsAvg, s.cycleMs, s.holdZero ? "true" : "false");
+	j += b;
+	// 23.12 (TASK_artus_studio_tracking_fast.md): tracking state of the last output, start depth of the RF window
+	sprintf_s(b, ", \"mc_step\": %d, \"mc_search_mode\": \"%s\", \"mc_accepted\": %s, \"start_depth_mm\": %.3f",
+		s.mcStep, s.mcMode == 1 ? "tracking" : (s.mcMode == 2 ? "full" : "none"), s.mcAccepted ? "true" : "false", s.z0Mm);
 	j += b;
 	j += "}";
 	return j;
@@ -15434,8 +15451,9 @@ std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
 		if (!m_comp.motionComp) swprintf_s(b, L"\nShift: motion compensation off");
 		else if (s.mcCorr < 0) swprintf_s(b, L"\nShift: not measured yet (motion compensation on)");
 		else
-			swprintf_s(b, L"\nShift: %.1f mm/s (%+.2f / %+.2f mm per cycle), correlation %.2f - %s", s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcCorr,
-				s.mcActive ? L"compensated" : (s.mcCorr < m_comp.mcMinCorr ? L"below mc_min_corr: not compensated" : L"not compensated"));
+			swprintf_s(b, L"\nShift: %.1f mm/s (%+.2f / %+.2f mm per cycle), correlation %.2f (%s, %s) - %s", s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcCorr,
+				s.mcMode == 1 ? L"tracking" : (s.mcMode == 2 ? L"full search" : L"no search"), s.mcAccepted ? L"accepted" : L"not accepted",
+				s.mcStep == 0 ? L"compensated" : (s.mcStep >= 3 ? L"not compensated: ordinary rule with the motion gate" : L"lost: change to the ordinary rule"));
 		t += b;
 		// mean m
 		if (s.mcActive) swprintf_s(b, L"\nMean m: %.2f (after the shift)", s.mcMean);

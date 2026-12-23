@@ -83,14 +83,15 @@ def bilin_up(a, fz, fx):
     return (a[i0][:, j0] * (1 - ti) * (1 - tj) + a[i1][:, j0] * ti * (1 - tj) + a[i0][:, j1] * (1 - ti) * tj + a[i1][:, j1] * ti * tj)
 
 
-def edge_weight(xb, th, dz, xg, zg, d, geom, S, B):
-    """edge weight of a steered subframe on the 0 deg grid: 0 outside, clip(d / RAMP_MM, W_MIN, 1) inside"""
+def edge_weight(xb, th, dz, xg, zg, d, geom, S, B, z0=0.0):
+    """edge weight of a steered subframe on the 0 deg grid: 0 outside, clip(d / RAMP_MM, W_MIN, 1) inside
+    (23.12: z0 - start depth of the RF window, zg absolute; 0 - as before)"""
     Z = zg[:, None].astype(np.float64); X = xg[None, :].astype(np.float64)
     if geom == 'corrected':
         r = Z / np.cos(th); xo = X - Z * np.tan(th) + d; cl = np.cos(th); cr = np.cos(th)
     else:
         r = Z + 0 * X; xo = X - Z * np.sin(th); cl = 1.0 / np.sqrt(1.0 + np.sin(th) ** 2); cr = 1.0
-    ci = r / dz
+    ci = (r - z0) / dz if z0 else r / dz
     step = (xb[-1] - xb[0]) / (len(xb) - 1)
     cj = (xo - xb[0]) / step
     valid = (ci >= 0) & (ci <= S - 1) & (cj >= 0) & (cj <= B - 1)
@@ -109,9 +110,11 @@ from compound_pyramid import fuse, SdkGate   # noqa: E402
 # ------------------------------------------------------------------ rolling run
 def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1.0, off_x=None, off_g=None, dr=68.0,
         level=(0.417, 0.05657), floor=0.5, gate_p=None, noise=None, geom='corrected', gate=True, keep=None, cb=None,
-        speckle=None, edge=None, sel=None, detail=1.0, hook_pre=None, hook_out=None):
+        speckle=None, edge=None, sel=None, detail=1.0, hook_pre=None, hook_out=None, z0=0.0):
     # 22.12d (TASK_artus_studio_compound_panel.md): speckle / edge / sel (None - constants of compound_pyramid), detail - weight of
     # up(F - fill); the defaults give the 22.12b result bit for bit
+    # 23.12 (TASK_artus_studio_tracking_fast.md): z0 - start depth of the RF window, mm (0: as before, bit for bit); the output of one
+    # subframe is rules_output (also called by compound_trk.py for its fallback with the map m of its own detector)
     """frames: list of (P [S,B], bx [B] mm, th rad, t_s). off_x [S]: -P_use + T per native row (pyramid_db);
     off_g [S]: -P_use + T + (G - 46) + TGC per native row (sdk_pyramid), dr - DR (sdk_pyramid).
     Returns list of per-subframe dicts (None until the set is complete); outputs with keep carry L."""
@@ -121,7 +124,7 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
     sg = SdkGate()
     slots = {}; setk = None
     res = []
-    lo = None
+    lo = [None]
     for idx, (P, bx, th, t) in enumerate(frames):
         key = int(np.floor(np.degrees(th) * 10 + 0.5)) if th >= 0 else -int(np.floor(-np.degrees(th) * 10 + 0.5))
         if setk is None and key in slots:
@@ -134,7 +137,7 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
             ref = slots.get(0)
             ref_bx = ref[1] if ref else np.asarray(bx, np.float64)
             dd = offsets.get(round(np.degrees(th), 1), 0.0) if geom == 'corrected' else 0.0
-            gm.update(key, th, P, np.asarray(bx, np.float64), ref_bx, dz, dd, len(setk), geom)
+            gm.update(key, th, P, np.asarray(bx, np.float64), ref_bx, dz, dd, len(setk), geom, z0)
         elif gate:
             gm.prevL[key] = cm.level10(P)
         if rp: gm.p.update(rp)
@@ -146,34 +149,48 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
             if ho is not None:
                 if cb: cb(ho)
                 res.append(ho); continue
+        if gate:
+            m = gm.pixel_map(S, B).astype(np.float64)
+            if gate_max < 1.0: m = np.minimum(m, gate_max)
+        else:
+            m = np.zeros((S, B))
+        em = gm.p.get('edge_mm', 0.0) if gate else 0.0
+        Lo = rules_output(slots, dz, offsets, rule, gate_target, m, gate, em, off_x, off_g, dr, level, floor, geom, lo, sg, fkw, detail, z0)
+        out = dict(idx=idx, key=key, t=t, m_mean=float(m.mean()))
+        if keep is None or idx in keep:
+            out.update(Lo=Lo, m=m.astype(np.float32), P0=slots[0][0])
+        if cb: cb(out)
+        res.append(out)
+    return res, gm
+
+
+def rules_output(slots, dz, offsets, rule, gate_target, m, gate, em, off_x, off_g, dr, level, floor, geom, lo, sg, fkw, detail, z0=0.0):
+    """output of one subframe of run (22.12b..22.12d code, moved here 23.12 without changes): slots {key: (P, bx, th, t)},
+    m - pixel map of the motion gate (gate_max applied), em - edge_mm of P_newest; lo - [LoGrid or None] (cache); sg - SdkGate."""
+    if True:
         P0, xb0, _, t0 = slots[0]
-        zg = np.arange(S) * dz; xg = xb0
+        S, B = P0.shape
+        zg = (z0 + np.arange(S) * dz) if z0 else np.arange(S) * dz; xg = xb0
         P0d = P0.astype(np.float64)
         acc = P0d.copy(); n = np.ones((S, B), np.float64)
         newest = P0d.copy()
         st = sorted([(v[3], k) for k, v in slots.items() if k != 0])
         subs = []      # steered: (key, W, valid, edge weight)
-        em = gm.p.get('edge_mm', 0.0) if gate else 0.0
         for tk, k in st:
             Pk, xbk, thk, _ = slots[k]
             d = offsets.get(round(np.degrees(thk), 1), 0.0) if geom == 'corrected' else 0.0
-            W, v = warp(Pk, xbk, thk, dz, xg, zg, d, geom)
+            W, v = warp(Pk, xbk, thk, dz, xg, zg, d, geom, z0)
             W = W.astype(np.float64)
             if geom == 'corrected' and level is not None:
                 W = W * (10.0 ** ((level[0] + level[1] * zg) / 10.0))[:, None]
             acc += W; n += v
             if tk > t0:
                 if em > 0:
-                    wgt = cm.edge_weight(xbk, thk, dz, xg, zg, d, geom, S, B, em)
+                    wgt = cm.edge_weight(xbk, thk, dz, xg, zg, d, geom, S, B, em, z0)
                     newest = newest + wgt * (W - newest)
                 else:
                     newest = np.where(v, W, newest)
-            subs.append((k, W, v, edge_weight(xbk, thk, dz, xg, zg, d, geom, S, B)))
-        if gate:
-            m = gm.pixel_map(S, B).astype(np.float64)
-            if gate_max < 1.0: m = np.minimum(m, gate_max)
-        else:
-            m = np.zeros((S, B))
+            subs.append((k, W, v, edge_weight(xbk, thk, dz, xg, zg, d, geom, S, B, z0)))
         center = gate and gate_target == 'center' and rule != 'sdk_pyramid'
         # P_j' (center) or P_j (newest)
         Pg = [(k, np.where(v, (1 - m) * W + m * P0d, 0.0) if center else W, v, e) for k, W, v, e in subs]
@@ -184,29 +201,30 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
                 Pr = acc / np.maximum(n, 1)
             Lr = None
         else:
-            if lo is None or lo.S != S or lo.B != B:
-                lo = LoGrid(S, B, dz, (xb0[-1] - xb0[0]) / (B - 1))
+            if lo[0] is None or lo[0].S != S or lo[0].B != B:
+                lo[0] = LoGrid(S, B, dz, (xb0[-1] - xb0[0]) / (B - 1))
+            lo_ = lo[0]
             E = [np.ones((S, B))] + [e for _, _, _, e in Pg]
             V = [np.ones((S, B), bool)] + [v for _, _, v, _ in Pg]
-            Wt = [lo.down(e) for e in E]
+            Wt = [lo_.down(e) for e in E]
             if rule == 'pyramid_db':
                 Ps = [P0d] + [a for _, a, _, _ in Pg]
                 se = sum(E); base = sum(e * a for e, a in zip(E, Ps)) / se
                 U = [PIVOT + 256.0 / U_DR * np.maximum(lev20(a, floor) + off_x[:, None], U_XMIN) for a in Ps]
-                los = [lo.down_valid(u, v)[0] for u, v in zip(U, V)]
+                los = [lo_.down_valid(u, v)[0] for u, v in zip(U, V)]
                 F, fill = fuse(los, Wt, PYR_MM, **fkw)
-                Lr = lev20(base, floor) + lo.up(F - fill) * (U_DR / 256.0 * detail)
+                Lr = lev20(base, floor) + lo_.up(F - fill) * (U_DR / 256.0 * detail)
             else:   # sdk_pyramid: ungated subframes in display gray, its own detector
                 Ps = [P0d] + [W for _, W, _, _ in subs]
                 G = [np.where(v, np.clip(np.floor(PIVOT + 256.0 / dr * (lev20(a, floor) + off_g[:, None]) + 0.5), 0, 255), 0.0) for a, v in zip(Ps, V)]
                 se = sum(E); base = sum(e * g for e, g in zip(E, G)) / se
                 los = []; vls = []
                 for g, v in zip(G, V):
-                    a, b = lo.down_valid(g, v); los.append(a); vls.append(b)
+                    a, b = lo_.down_valid(g, v); los.append(a); vls.append(b)
                 keys = [0] + [k for k, _, _, _ in subs]
                 los = sg.apply(los, vls, keys, 0, PYR_MM)
                 F, fill = fuse(los, Wt, PYR_MM, **fkw)
-                gout = np.clip(base + lo.up(F - fill) * detail, 0, 255)
+                gout = np.clip(base + lo_.up(F - fill) * detail, 0, 255)
                 Lr = (gout - PIVOT) * dr / 256.0 - off_g[:, None]
             Pr = None
         # output (sdk_pyramid: its own detector only, the common m is not used)
@@ -219,23 +237,17 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
             Lo = lev20(Pr, floor)
         else:
             Lo = Lr
-        Lo = Lo.astype(np.float32)
-        out = dict(idx=idx, key=key, t=t, m_mean=float(m.mean()))
-        if keep is None or idx in keep:
-            out.update(Lo=Lo, m=m.astype(np.float32), P0=P0)
-        if cb: cb(out)
-        res.append(out)
-    return res, gm
+        return Lo.astype(np.float32)
 
 
 # ------------------------------------------------------------------ row offsets of the ACI chain
-def row_offsets(S, dz, calib, target, noise=None, margin_db=10.0, gain=52.0, tgc=None):
-    """off_x = -P_use + T, off_g = off_x + (G - 46) + TGC (TGC: array per native row or None = 0) on native rows z = i dz"""
+def row_offsets(S, dz, calib, target, noise=None, margin_db=10.0, gain=52.0, tgc=None, z0=0.0):
+    """off_x = -P_use + T, off_g = off_x + (G - 46) + TGC (TGC: array per native row or None = 0) on native rows z = z0 + i dz"""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import aci_chain as ac
     if noise is not None and margin_db and margin_db > 0:
         calib = ac.noise_floor(calib, noise, margin_db)[0]
-    z = np.arange(S) * dz
+    z = (z0 + np.arange(S) * dz) if z0 else np.arange(S) * dz
     off_x = -np.interp(z, *calib) + np.interp(z, *target)
     off_g = off_x + (gain - 46.0) + (0.0 if tgc is None else np.asarray(tgc))
     return off_x, off_g
