@@ -80,6 +80,10 @@ struct AciCompParams
 	double pyrEdge = 1.0;                      // ini pyr_edges 0..1 (Edges / 100): EDGE_STRENGTH
 	double pyrSelect = 1.0;                    // ini pyr_reflectors 0..1 (Reflectors / 100): SELECT_STRENGTH
 	double pyrDetail = 1.0;                    // ini pyr_detail 0..1.5 (Detail / 100): weight of the returned fine detail (F - fill)
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): with motion compensation the power P = I^2 + Q^2 is averaged over mcAxialAvg
+	// consecutive samples of the beam (mean, not decimation) and the whole compound (tracking, rule, pyramid) and the output L are on
+	// S / mcAxialAvg rows, dz * mcAxialAvg, z0 + dz (mcAxialAvg - 1) / 2. 1 - as before. Struct default 1, ini default 3. A change resets.
+	int mcAxialAvg = 1;                        // ini mc_axial_avg
 	double SensShift() const { return (gateSens - 50.0) / 50.0 * 0.2; }
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
@@ -137,6 +141,20 @@ public:
 	double OutputMs() const { return m_msOutput; }   // last Output, ms (rule + compensation + output)
 	long long Intakes() const { return m_intakes; }
 	long long SpanUs() const;                        // newest - oldest subframe time in the buffer, us (age of the oldest angle)
+	// 24.12 (TASK_artus_studio_tracking_latency.md): rows averaged into one (1 / mc_axial_avg with motion compensation) and the grid of
+	// the output L of the last Intake (S rows, dz, z0 of its first row; = the subframe grid when the factor is 1)
+	static int AxialFactor(const AciCompParams& p);
+	int OutS() const { return m_geo.S; }
+	double OutDzMm() const { return m_geo.dz; }
+	double OutZ0Mm() const { return m_geo.z0; }
+	long long NewestUs() const;                      // time of the newest subframe in the buffer (tUs of Intake), 0 - none
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.6): Intake and Output in different threads, each with its own AciCompound.
+	// CopyStateFrom - everything Output reads, from the instance that made the Intake (slots: only the changed ones are copied,
+	// by their version); the Output side keeps its own state (SDK detector, last compensated L, caches of the maps / pyramids).
+	// Intake -> CopyStateFrom -> Output gives the same output as Intake -> Output on one instance (bit for bit).
+	void CopyStateFrom(const AciCompound& o);
+	// what Output would return now without computing it (1 ready, 0 set not complete - counted as waiting, 2 no 0 deg, -1 error)
+	int OutputReady(std::wstring* why = nullptr);
 	// one-shot (tests): subs - one 0 deg subframe and steered ones, same geometry
 	bool Compute(const std::vector<AciCompSub>& subs, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 
@@ -215,7 +233,10 @@ private:
 	              // 22.12d motion compensation: motion grid images of this subframe (b1, b2 bands, Lm level, vm coverage) and of the previous
 	              // subframe of the same angle (b1p, vmp at time tp)
 	              bool mcOk = false; std::vector<double> b2, b2h, Lm, Pm; std::vector<uint8_t> vm;     // 23.12: Pm intensity, b2h 2 x 2 mean of b2 (0.32 mm)
-	              bool mcPrev = false; std::vector<double> b2p, Lmp; std::vector<uint8_t> vmp; long long tp = 0; };   // 23.12: previous b2, Lm, vm
+	              bool mcPrev = false; std::vector<double> b2p, Lmp; std::vector<uint8_t> vmp; long long tp = 0;    // 23.12: previous b2, Lm, vm
+	              long long ver = 0; };   // 24.12: version - new on every change of the slot (CopyStateFrom copies changed slots only)
+	long long m_verCtr = 0;               // 24.12: version counter of the slots (never reset)
+	long long m_inResets = -1;            // 24.12: Output side - resets of the Intake instance seen by CopyStateFrom
 	struct GateGrid
 	{
 		int S = 0, B = 0, nbz = 0, nbx = 0; double dz = 0, step = 0, blk = 0;
@@ -230,7 +251,7 @@ private:
 	double NoiseAt(double r) const;
 	struct RowMap { int i0; float fi; double shift; float lev; bool ok; float wr; float dd; double ci, levd; };   // per output row of one steered subframe; wr - 22.12 edge weight of the depth edge;
 	                                                                                           // dd - 22.12b distance to the last sample, mm (rule edge weights)
-	void ToP(const AciCompSub& s, std::vector<float>& P);
+	void ToP(const AciCompSub& s, std::vector<float>& P, int f = 1);   // 24.12: f > 1 - mean of f consecutive samples (S / f rows)
 	bool Calc(const std::vector<const Slot*>& sl, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
 	void PrepMaps(const std::vector<const Slot*>& sl);
 	double OffsetFor(double deg, bool& found) const;
@@ -336,7 +357,8 @@ private:
 	void McMoved2(const Slot& s, const double* Kx, const double* Kz, double rx, double rz, bool ramp, std::vector<double>& o) const;   // b2h moved (0.32 mm)
 	void McModeChanged();
 	bool CalcMc(const std::vector<const Slot*>& sl, int newest, std::vector<float>& L, std::vector<uint8_t>* n, std::wstring* why);
-	std::vector<float> m_mcLr;                                     // 23.12: output of the ordinary rule for the blend
+	std::vector<float> m_mcLr;                                     // 23.12: output of the ordinary rule for the blend (unused since 24.12)
+	std::vector<float> m_mcLast; bool m_mcLastOk = false;          // 24.12: the last compensated L (one transition output after a loss)
 	std::vector<float> m_mcW; std::vector<uint8_t> m_mcV;          // scratch: warped subframe and its coverage (prep)
 	std::vector<Img> m_mcLoU, m_mcLoV, m_mcLoW;                    // lo sums of u / gray (on the coverage), coverage, weights
 	// 22.12e Intake / Output

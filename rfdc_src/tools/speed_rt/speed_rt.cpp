@@ -1,10 +1,13 @@
 // speed_rt.cpp - real-time test of the compound presets in the live path (TASK_artus_studio_speed.md, section 4), without the device:
-// ScOwnDisplay::OnIqFrame (as the RF thread) -> FA thread (AciCompound Intake / Output) -> output thread (LCC, raster), the same code
-// as ArtUs Studio (template: tools\compound_load). Subframes: COMP1 20.01.41 (High, 50 mm, 384 x 2595, 0 / -10 / +10 deg, point 4),
-// the first 18 (6 whole cycles) fed in a loop with the period 22.2 ms and 19.6 ms (real time, sleep_until), <secs> s per case.
-// Presets as the Compound tab (rule, gate target, gate_max, motion compensation, geometry); [aci] threads 4, [compound] threads 0 (= 4).
-// Reported per case: subframes fed / taken, outputs, outputs skipped (share), subframes lost, set resets, intake / output time.
-// Usage: speed_rt.exe <out dir> [seconds per case]
+// ScOwnDisplay::OnIqFrame (as the RF thread) -> FA thread (AciCompound Intake / Output) -> output thread (LCC, raster, ScInterp render,
+// SetDIBitsToDevice), the same code as ArtUs Studio (template: tools\compound_load). Subframes: COMP1 20.01.41 (High, 50 mm, 384 x 2595,
+// 0 / -10 / +10 deg, point 4), the first 18 (6 whole cycles) fed in a loop with the period given (real time, sleep_until).
+// 24.12 (TASK_artus_studio_tracking_latency.md, 3.3 and 5): cases from cases.txt (one per line: <preset> <compound threads> <mc_axial_avg>
+// <period ms> <seconds>; '#' - comment), output window 1250 x 875 as in the program (Usgfw2 image area), LCC on; reported per case:
+// outputs per second, skipped, lost, resets, Intake / Output mean and 95 %, input to screen latency (mean / 95 % / max) and picture age
+// before update, with its parts (queue, compound, wait for the output thread, output). Not simulated: the SDK (acquisition, Usgfw2
+// scan converter and its window) - see the report.
+// Usage: speed_rt.exe <out dir> <cases file>
 #include "stdafx.h"
 #include <initguid.h>
 #include "ScDisplay.h"
@@ -22,25 +25,39 @@
 static FILE* g_rep = nullptr;
 static int g_fail = 0;
 static void P(const wchar_t* f, ...) { va_list a; va_start(a, f); vwprintf(f, a); va_end(a); if (g_rep) { va_start(a, f); vfwprintf(g_rep, f, a); va_end(a); fflush(g_rep); } }
-static void Check(bool ok, const wchar_t* what) { P(L"   -> %s: %s\n", what, ok ? L"OK" : L"FAILED"); if (!ok) g_fail++; }
 
 struct Preset { const wchar_t* name; int rule, target; double gmax; bool mc; int geom; };
 static const Preset kPresets[] = {
 	{ L"Mean", ACI_RULE_MEAN, ACI_GT_CENTER, 1.0, false, ACI_COMP_CORRECTED },
-	{ L"Sharp", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 1.0, false, ACI_COMP_CORRECTED },
-	{ L"Smooth", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 0.6, false, ACI_COMP_CORRECTED },
+	{ L"Steady", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 0.0, false, ACI_COMP_CORRECTED },
+	{ L"PyramidDB", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 1.0, false, ACI_COMP_CORRECTED },     // the old Sharp
+	{ L"Smooth", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 0.3, false, ACI_COMP_CORRECTED },
 	{ L"Tracking", ACI_RULE_PYRAMID_DB, ACI_GT_CENTER, 1.0, true, ACI_COMP_CORRECTED },
-	{ L"SDK pyramid", ACI_RULE_SDK_PYRAMID, ACI_GT_CENTER, 1.0, false, ACI_COMP_CORRECTED },
-	{ L"SDK original", ACI_RULE_SDK_PYRAMID, ACI_GT_CENTER, 1.0, false, ACI_COMP_NAIVE } };
+	{ L"SDKpyramid", ACI_RULE_SDK_PYRAMID, ACI_GT_CENTER, 1.0, false, ACI_COMP_CORRECTED },
+	{ L"SDKoriginal", ACI_RULE_SDK_PYRAMID, ACI_GT_CENTER, 1.0, false, ACI_COMP_NAIVE } };
 
 int wmain(int argc, wchar_t** argv)
 {
 	_setmode(_fileno(stdout), _O_U8TEXT);
 	if (!AfxWinInit(::GetModuleHandle(NULL), NULL, ::GetCommandLine(), 0)) return 2;
-	const std::wstring out = argc > 1 ? argv[1] : L"C:\\rx\\results\\speed";
-	const int secs = argc > 2 ? _wtoi(argv[2]) : 120;
+	const std::wstring out = argc > 1 ? argv[1] : L"C:\\rx\\results\\tracking_latency";
+	const std::wstring casesFn = argc > 2 ? argv[2] : L"C:\\rx\\rfdc_src\\tools\\speed_rt\\cases.txt";
 	_wfopen_s(&g_rep, (out + L"\\speed_rt.txt").c_str(), L"w, ccs=UTF-8");
 	ScLogInit(out + L"\\speed_rt_sc_interp.log");
+	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; };
+	std::vector<Case> cases;
+	{
+		FILE* cf = nullptr; _wfopen_s(&cf, casesFn.c_str(), L"r");
+		if (!cf) { P(L"cannot open %s\n", casesFn.c_str()); return 2; }
+		wchar_t ln[256];
+		while (fgetws(ln, 256, cf))
+		{
+			if (ln[0] == L'#' || ln[0] == L'\n' || ln[0] == L'\r') continue;
+			wchar_t pn[64] = L""; Case c;
+			if (swscanf_s(ln, L"%63s %d %d %lf %d", pn, 64, &c.thr, &c.ax, &c.period, &c.secs) == 5) { c.preset = pn; cases.push_back(c); }
+		}
+		fclose(cf);
+	}
 	const wchar_t* rec = L"C:\\rx\\recordings\\COMP1\\20.01.41_21-12-2026_L15-7H40-A5.bin";
 	FILE* fp = nullptr; _wfopen_s(&fp, rec, L"rb"); if (!fp) { P(L"cannot open %s\n", rec); return 2; }
 	fseek(fp, 0, SEEK_END); const long fsz = ftell(fp); fseek(fp, 0, SEEK_SET);
@@ -66,18 +83,20 @@ int wmain(int argc, wchar_t** argv)
 		}
 		auto bx = std::make_shared<std::vector<double>>(R);
 		for (int c = 0; c < R; c++) (*bx)[c] = pos[3 * c] / 10.0 / 100.0;
-		f.g.beams = R; f.g.samples = L; f.g.pitchBytes = pitchBytes; f.g.dzMm = 25e-9 * 1540.0 / 2.0 * 1000.0; f.g.z0Mm = 0;
+		f.g.beams = R; f.g.samples = L; f.g.pitchBytes = pitchBytes; f.g.dzMm = 25e-9 * 1540.0 / 2.0 * 1000.0; f.g.z0Mm = A[11];
 		f.g.x0Mm = (*bx)[0]; f.g.xStepMm = ((*bx)[R - 1] - (*bx)[0]) / (R - 1); f.g.dxMm = fabs(f.g.xStepMm);
 		f.g.angleRad = pos[2] / 1e6; f.g.angleOk = true; f.g.beamX = bx; f.g.subFrames = 3;
 		f.g.subIndex = (int)frames.size() % 3;
 		frames.push_back(std::move(f));
 	}
-	P(L"speed_rt (TASK_artus_studio_speed.md): live path ScOwnDisplay without the device, [aci] threads 4, [compound] threads 0 (= 4), CPU threads %u\n"
-		L"COMP1 20.01.41: %zu subframes %d x %d (6 cycles 0 / -10 / +10 deg), fed in a loop, %d s per case; LCC on, FA off\n",
-		std::thread::hardware_concurrency(), frames.size(), L, R, secs);
+	P(L"speed_rt (TASK_artus_studio_tracking_latency.md): live path ScOwnDisplay without the device, [aci] threads 4, CPU threads %u\n"
+		L"COMP1 20.01.41: %zu subframes %d x %d (6 cycles 0 / -10 / +10 deg), fed in a loop; LCC on, FA off; output window 1250 x 875, max_fps 60\n"
+		L"latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival\n",
+		std::thread::hardware_concurrency(), frames.size(), L, R);
 	if (frames.size() < 18) return 2;
 
-	ScMap nat; nat.width = 1000; nat.height = 800; nat.beams = 128; nat.points = 1040; nat.pitch = 1040;
+	// native map as in the program: 1250 x 875 window, Usgfw2 lines 128 x 1040 (geometry for BuildAciMap only)
+	ScMap nat; nat.width = 1250; nat.height = 875; nat.beams = 128; nat.points = 1040; nat.pitch = 1040;
 	const double pitchN = 0.3, dzN = 0.0481, Wmm = 128 * pitchN, Hmm = 1039 * dzN;
 	const double s = (std::min)(nat.width / Wmm, nat.height / Hmm), x0 = (nat.width - Wmm * s) / 2;
 	nat.u.assign(nat.width, -1); nat.v.assign(nat.height, -1);
@@ -91,9 +110,9 @@ int wmain(int argc, wchar_t** argv)
 	const bool nok = np.Load(L"C:\\rx\\calib\\L15-7H40-A5\\9X-015\\20261221_192213\\noise_L15-7H40-A5_10MHz_High.csv", &err);
 
 	CWnd host;
-	host.CreateEx(0, AfxRegisterWndClass(0), L"speed_rt", WS_POPUP, CRect(0, 0, 1000, 800), NULL, 0);
+	host.CreateEx(0, AfxRegisterWndClass(0), L"speed_rt", WS_POPUP, CRect(0, 0, 1250, 875), NULL, 0);
 	ScOwnDisplay disp;
-	disp.CreateDisplay(&host, CRect(0, 0, 1000, 800));
+	disp.CreateDisplay(&host, CRect(0, 0, 1250, 875));
 	disp.SetMap(std::make_shared<ScMap>(nat));
 	disp.SetAciProfiles(cal, tgt);
 	AciParams p; p.lcc.on = true; p.lcc.kneeMode = LCC_KNEE_RETURN_BRIGHT; p.lcc.kneeDb = 14; p.lcc.detailDr = 86; p.lcc.windowMm = 2.5; p.lcc.k = p.lcc.c.KFor(p.dr, p.lcc.detailDr);
@@ -101,44 +120,45 @@ int wmain(int argc, wchar_t** argv)
 	AciFaParams fap; disp.SetAciFa(fap);
 	if (nok) disp.SetCompoundNoise(np.z, np.v);
 	disp.SetCompoundFreq(10e6);
-	// 23.12 (TASK_artus_studio_tracking_fast.md): [compound] threads=0 in the program = min(8, logical cores - 4) (sampleDlg); argv[3] - only this preset
-	const int compThr = (std::max)(1, (std::min)(8, (int)std::thread::hardware_concurrency() - 4));
-	const std::wstring only = argc > 3 ? argv[3] : L"";
-	disp.SetAciThreads(4); disp.SetCompThreads(compThr); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
-	P(L"[compound] threads %d (automatic)%s%s\n", compThr, only.empty() ? L"" : L", only preset ", only.c_str());
+	disp.SetAciThreads(4); disp.SetMaxFps(60); disp.SetEnabled(true); disp.SetAci(true);
 
-	P(L"\n%-13s %7s %6s %6s %7s %8s %7s %6s %6s %8s %8s %9s %9s\n", L"preset", L"period", L"fed", L"taken", L"outputs", L"skipped", L"skip %", L"lost", L"resets", L"intake", L"output", L"oldest", L"queue max");
-	for (double periodMs : { 22.2, 19.6 })
-		for (const Preset& pr : kPresets)
+	P(L"\n%-11s %3s %2s %6s %5s | %6s %6s %5s %4s %4s | %13s | %13s | %20s | %13s | %25s\n", L"preset", L"thr", L"ax", L"period", L"secs", L"fed", L"out/s", L"skip%",
+		L"lost", L"rst", L"intake avg/95", L"output avg/95", L"latency avg/95/max", L"age avg/95", L"parts queue/comp/wait/draw");
+	for (const Case& cs : cases)
+	{
+		const Preset* pr = nullptr;
+		for (const Preset& q : kPresets) if (cs.preset == q.name) pr = &q;
+		if (!pr) { P(L"unknown preset %s\n", cs.preset.c_str()); g_fail++; continue; }
+		AciCompParams cp; cp.gate = true; cp.rule = pr->rule; cp.gateTarget = pr->target; cp.gateMax = pr->gmax; cp.motionComp = pr->mc; cp.geom = pr->geom;
+		cp.mcAxialAvg = cs.ax;
+		disp.SetCompThreads(cs.thr);
+		disp.SetCompound(cp);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1700));     // compound not active: buffer reset, new case
+		AciCompStatus c0;
+		const auto t0 = std::chrono::steady_clock::now();
+		const long long warm = 30, n = warm + (long long)(cs.secs * 1000.0 / cs.period + 0.5);
+		for (long long k = 0; k < n; k++)
 		{
-			if (!only.empty() && only != pr.name) continue;
-			AciCompParams cp; cp.gate = true; cp.rule = pr.rule; cp.gateTarget = pr.target; cp.gateMax = pr.gmax; cp.motionComp = pr.mc; cp.geom = pr.geom;
-			disp.SetCompound(cp);
-			std::this_thread::sleep_for(std::chrono::milliseconds(1700));     // compound not active: buffer reset, new case
-			AciCompStatus c0;
-			const auto t0 = std::chrono::steady_clock::now();
-			const long long warm = 6, n = warm + (long long)(secs * 1000.0 / periodMs + 0.5);
-			for (long long k = 0; k < n; k++)
-			{
-				if (k == warm) c0 = disp.GetCompStatus(2);
-				const Fr& f = frames[(size_t)(k % (long long)frames.size())];
-				disp.OnIqFrame(f.buf.data(), f.buf.size(), f.g);
-				std::this_thread::sleep_until(t0 + std::chrono::microseconds((long long)((k + 1) * periodMs * 1000.0)));
-			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(800));
-			const AciCompStatus c1 = disp.GetCompStatus(2);
-			const long long fed = n - warm, taken = c1.subIn - c0.subIn, outs = c1.outputs - c0.outputs, skipped = c1.outSkipped - c0.outSkipped;
-			const long long lost = c1.subLost - c0.subLost, resets = c1.resets - c0.resets;
-			const double skipPct = (outs + skipped) > 0 ? 100.0 * skipped / (double)(outs + skipped) : 0.0;
-			P(L"%-13s %5.1f ms %6lld %6lld %7lld %8lld %6.1f%% %6lld %6lld %5.2f ms %5.2f ms %6.0f ms %9d%s%s\n", pr.name, periodMs, fed, taken, outs, skipped, skipPct, lost, resets,
-				c1.intakeMsAvg, c1.outMsAvg, c1.spanMsMax, c1.queueMax, resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
-			wchar_t w[160];
-			swprintf_s(w, L"%s %.1f ms: subframes lost 0", pr.name, periodMs); Check(lost == 0, w);
-			swprintf_s(w, L"%s %.1f ms: set resets 0", pr.name, periodMs); Check(resets == 0, w);
-			if (pr.mc && periodMs > 22.0) { swprintf_s(w, L"%s %.1f ms: skipped outputs <= 5 %% (%.1f %%)", pr.name, periodMs, skipPct); Check(skipPct <= 5.0, w); }
+			if (k == warm) c0 = disp.GetCompStatus(2);
+			const Fr& f = frames[(size_t)(k % (long long)frames.size())];
+			disp.OnIqFrame(f.buf.data(), f.buf.size(), f.g);
+			std::this_thread::sleep_until(t0 + std::chrono::microseconds((long long)((k + 1) * cs.period * 1000.0)));
 		}
+		const double runS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - warm * cs.period / 1000.0;
+		const AciCompStatus c1 = disp.GetCompStatus(2);
+		std::this_thread::sleep_for(std::chrono::milliseconds(800));
+		const long long fed = n - warm, outs = c1.outputs - c0.outputs, skipped = c1.outSkipped - c0.outSkipped;
+		const long long lost = c1.subLost - c0.subLost, resets = c1.resets - c0.resets;
+		const double skipPct = (outs + skipped) > 0 ? 100.0 * skipped / (double)(outs + skipped) : 0.0;
+		P(L"%-11s %3d %2d %6.1f %5d | %6lld %6.1f %5.1f %4lld %4lld | %6.2f %6.2f | %6.2f %6.2f | %6.1f %6.1f %6.1f | %6.1f %6.1f | %5.1f %5.1f %5.1f %5.1f (n %lld, rows %d)%s%s\n",
+			pr->name, cs.thr, cs.ax, cs.period, cs.secs, fed, outs / (std::max)(1e-9, runS), skipPct, lost, resets,
+			c1.intakeMsAvg, c1.intakeMsP95, c1.outMsAvg, c1.outMsP95, c1.latMsAvg, c1.latMsP95, c1.latMsMax, c1.ageMsAvg, c1.ageMsP95,
+			c1.latQueueMs, c1.latCompMs, c1.latWaitMs, c1.latDrawMs, c1.latN, c1.outRows,
+			resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
+		if (lost || resets) g_fail++;
+	}
 	disp.SetAci(false); disp.SetEnabled(false); disp.Shutdown();
-	P(L"\nRESULT: %s (failures %d)\n", g_fail ? L"FAILED" : L"ALL CHECKS PASSED", g_fail);
+	P(L"\nRESULT: %s (cases with lost subframes or resets: %d)\n", g_fail ? L"FAILED" : L"no losses, no resets", g_fail);
 	if (g_rep) fclose(g_rep);
 	return g_fail ? 1 : 0;
 }

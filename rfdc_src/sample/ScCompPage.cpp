@@ -55,8 +55,9 @@ static const wchar_t* kSlTip[CScCompPage::SL_COUNT] = {
 	L"Edges: edge strength of the pyramid (pyr_edges = Edges / 100). Double click: 100",
 	L"Reflectors: selection strength of the pyramid (pyr_reflectors = Reflectors / 100). Double click: 100",
 	L"Detail: weight of the returned fine detail (pyr_detail = Detail / 100). Double click: 100" };
-static const wchar_t* kPresetName[CScCompPage::PRESET_COUNT] = { L"sharp", L"smooth", L"tracking", L"sdk_pyramid", L"sdk_original", L"user1", L"user2" };
-static const wchar_t* kPresetTitle[CScCompPage::PRESET_COUNT] = { L"Sharp", L"Smooth", L"Tracking", L"SDK pyramid", L"SDK original", L"User 1", L"User 2" };
+// 24.12 (TASK_artus_studio_tracking_latency.md, 2.1): Steady in place of Sharp (Sharp is no longer on the tab)
+static const wchar_t* kPresetName[CScCompPage::PRESET_COUNT] = { L"steady", L"smooth", L"tracking", L"sdk_pyramid", L"sdk_original", L"user1", L"user2" };
+static const wchar_t* kPresetTitle[CScCompPage::PRESET_COUNT] = { L"Steady", L"Smooth", L"Tracking", L"SDK pyramid", L"SDK original", L"User 1", L"User 2" };
 
 const wchar_t* CScCompPage::SliderName(int i) { return i >= 0 && i < SL_COUNT ? kSlName[i] : L"?"; }
 int CScCompPage::SliderMin(int i) { return i >= 0 && i < SL_COUNT ? kSlMin[i] : 0; }
@@ -123,6 +124,7 @@ int CScCompPage::PresetFromName(const wchar_t* s)
 {
 	if (!s) return -1;
 	for (int k = 0; k < PRESET_COUNT; k++) if (_wcsicmp(s, kPresetName[k]) == 0) return k;
+	if (_wcsicmp(s, L"sharp") == 0) return PRESET_STEADY;     // 24.12: the old name
 	return -1;
 }
 
@@ -132,8 +134,8 @@ std::wstring CScCompPage::PresetDescr(int k)
 	const std::wstring c = L"; Sensitivity 50, Release 3, Smoothing 20, Edges 100, Reflectors 100, Detail 100, Show motion off, Motion target Center";
 	switch (k)
 	{
-	case PRESET_SHARP: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 100 %" + c;
-	case PRESET_SMOOTH: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 60 %" + c;
+	case PRESET_STEADY: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 0 % (the motion detector is not computed)" + c;
+	case PRESET_SMOOTH: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 30 %" + c;
 	case PRESET_TRACKING: return L"rule Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %" + c;
 	case PRESET_SDK_PYRAMID: return L"rule SDK pyramid, Geometry Corrected, motion compensation off, Motion 100 %" + c;
 	case PRESET_SDK_ORIGINAL: return L"rule SDK pyramid, Geometry Naive, motion compensation off, Motion 100 %" + c + L" (approximation of the standard scan converter; not compared with the Usgfw2 picture (F4))";
@@ -192,8 +194,9 @@ bool CScCompPage::PresetApply(int k, const std::wstring& userText, AciCompParams
 	};
 	switch (k)
 	{
-	case PRESET_SHARP: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 1.0; return true;
-	case PRESET_SMOOTH: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 0.6; return true;
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 2.1): Steady - Motion 0 %, the rest as the old Sharp; Smooth - Motion 30 %
+	case PRESET_STEADY: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 0.0; return true;
+	case PRESET_SMOOTH: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 0.3; return true;
 	case PRESET_TRACKING: common(p); p.rule = ACI_RULE_PYRAMID_DB; p.geom = ACI_COMP_CORRECTED; p.motionComp = true; p.gateMax = 1.0; return true;
 	case PRESET_SDK_PYRAMID: common(p); p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_CORRECTED; p.motionComp = false; p.gateMax = 1.0; return true;
 	case PRESET_SDK_ORIGINAL: common(p); p.rule = ACI_RULE_SDK_PYRAMID; p.geom = ACI_COMP_NAIVE; p.motionComp = false; p.gateMax = 1.0; return true;

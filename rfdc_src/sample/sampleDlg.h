@@ -427,6 +427,8 @@ private:
 	void ScOwnBuildMap(const wchar_t* why);		// карта img_w x img_h «по габариту»
 	void ScOwnSyncKernel();						// ядро вывода ScInterp = текущее (F6 — билинейное, иначе ядро F7)
 	void ScApplyMixerRect(const wchar_t* why);	// SetOutputRect: full (img) или tiny
+	bool ScMixerTinyWanted() const { return m_own_on && (m_own_tiny || m_aci_on) && !m_own_fallback; }   // 24.12: tiny also while the ACI chain is shown
+	int m_mixer_tiny = -1;                      // 24.12: state set by the last ScApplyMixerRect (-1 not set)
 	std::wstring ScOwnKernelId();
 	std::wstring m_own_map_note;
 	struct ScPerfSnap { ULONGLONG t = 0; long framesIn = 0; LONG bDrawn = 0; LONGLONG bScanned = 0; long long ownDrawn = 0, renderSumUs = 0, renderCnt = 0, renderMaxUs = 0;

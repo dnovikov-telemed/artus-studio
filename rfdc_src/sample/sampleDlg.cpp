@@ -2681,10 +2681,14 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	{
 		// C:\rx 25.11: вывод ScInterp в главном окне вкл/выкл (TASK_rfdc_own_display.md п.1.1)
 		m_own_on = !m_own_on;
+		const ULONGLONG tF4 = GetTickCount64();
 		ScOwnApply(L"F4");
+		const ULONGLONG dF4 = GetTickCount64() - tF4;
 		CString s;
-		if (m_own_on) s.Format(L"F4: ВЫВОД ScInterp ВКЛЮЧЁН — ядро %s, картинка Usgfw2 %s, не чаще %d к/с", ScKernelShort(m_own.Kernel()), m_own_tiny ? L"маленькая (tiny)" : L"под выводом ScInterp (full)", m_own.MaxFps());
+		if (m_own_on) s.Format(L"F4: ВЫВОД ScInterp ВКЛЮЧЁН — ядро %s, картинка Usgfw2 %s, не чаще %d к/с", ScKernelShort(m_own.Kernel()), ScMixerTinyWanted() ? L"маленькая (tiny)" : L"под выводом ScInterp (full)", m_own.MaxFps());
 		else s = L"F4: вывод ScInterp выключен — снова картинка Usgfw2";
+		ScLog(L"[F4] own output %s, Usgfw2 picture %s: switched in %llu ms (24.12, TASK_artus_studio_tracking_latency.md 4.1: full picture back within 0.3 s)",
+			m_own_on ? L"on" : L"off", m_mixer_tiny == 1 ? L"small" : L"full", dF4);
 		SetWindowText(ScStudioTitle(s));
 		m_sc_title_hold = GetTickCount64() + 4000;
 		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 4000, &CsampleDlg::ScTitleTimerProc);
@@ -3587,13 +3591,18 @@ void CsampleDlg::ScOwnBuildMap(const wchar_t* why)
 void CsampleDlg::ScApplyMixerRect(const wchar_t* why)
 {
 	if (mixer_control == NULL) return;
-	const bool tiny = m_own_on && m_own_tiny && !m_own_fallback;   // 21.12: own output gives nothing -> full Usgfw2 picture
+	// 21.12: own output gives nothing -> full Usgfw2 picture
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.1): while the ACI chain is shown the Usgfw2 picture is small (as native=tiny),
+	// the full Usgfw2 picture costs CPU (mixer, interim) that the compound needs; F4 (own output off) -> full at once
+	const bool tiny = ScMixerTinyWanted();
 	tagRECT r;
 	if (tiny) r = m_tiny_rc;
 	else { r.left = img_x; r.top = img_y; r.right = img_x + img_w; r.bottom = img_y + img_h; }
+	const ULONGLONG t0 = GetTickCount64();
 	HRESULT hr = mixer_control->SetOutputRect(&r);
-	ScLog(L"Mixer [%s]: SetOutputRect(%d,%d,%d,%d) hr=0x%08X — картинка Usgfw2 %s", why, r.left, r.top, r.right, r.bottom, (unsigned)hr,
-		tiny ? L"маленькая (native=tiny)" : L"полная (native=full)");
+	m_mixer_tiny = tiny ? 1 : 0;
+	ScLog(L"Mixer [%s]: SetOutputRect(%d,%d,%d,%d) hr=0x%08X in %llu ms - Usgfw2 picture %s", why, r.left, r.top, r.right, r.bottom, (unsigned)hr, GetTickCount64() - t0,
+		tiny ? (m_own_tiny ? L"small (native=tiny)" : L"small (ACI chain shown)") : L"full (native=full)");
 	if (!tiny) InvalidateRect(&m_tiny_rc, TRUE);          // стереть миниатюру
 	PostMessage(WM_MESSAGE_SC_REBUILD);                   // размер interim изменился -> перечитать формат и карты
 }
@@ -11045,6 +11054,7 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_CH_I
 // process received RF data sample
 void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO pFrameInfo, int nSubFrameIndex, bool updateGUI)
 {
+	const long long tCb = ScOwnDisplay::NowUs();     // 24.12 (TASK_artus_studio_tracking_latency.md, 3): arrival of the subframe (before PC Hilbert)
 	if (rf_data_source_point_id == 5)
 		channel_data = true;
 	else
@@ -11081,6 +11091,7 @@ void CsampleDlg::ProcessSample(PBYTE pBuffer, int nBufferLen, PULTRASOUNDRF_INFO
 			// 23.12 (TASK_artus_studio_tracking_fast.md, 1.2): the first sample is at the start depth of the RF window (IUsgWindowRF,
 			// mm; header start_depth of the RF records), read in the slow tick (ScRfWinRead) - before 23.12 always 0
 			g.z0Mm = (double)m_rf_start_depth_mm.load();
+			g.tCbUs = tCb;
 			if (!p3) m_own.OnIqFrame(pBuffer, (size_t)nBufferLen, g);
 			else
 			{
@@ -13924,6 +13935,7 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 	m_aci.lcc.k = m_aci.lcc.c.KFor(m_aci.dr, m_aci.lcc.detailDr);     // 15.12b: k = DR / Detail DR
 	m_own.SetAciParams(m_aci);
 	m_own.SetAci(m_aci_on);
+	if (mixer_control != NULL && m_mixer_tiny != (ScMixerTinyWanted() ? 1 : 0)) ScApplyMixerRect(m_aci_on ? L"ACI chain on" : L"ACI chain off");   // 24.12, 4.1
 	m_aci_page.SetValues(m_aci, m_aci_on);
 	ScAciSaveIni();
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); m_lcc_meta_json = ScLccJson(); m_aci_fa_meta_json = ScAciFaJson(); }	// 15.12c: aci_fa after_gray depends on DR
@@ -14543,6 +14555,11 @@ void CsampleDlg::ScAciTick()
 			ScLog(L"[COMPOUND] intake: subframes taken %lld (%.1f/s), outputs %.1f/s, outputs skipped %lld, subframes lost %lld, set resets %lld; intake %.2f / max %.2f ms per subframe, "
 				L"output %.2f / max %.2f ms; oldest angle at output %.0f / max %.0f ms; queue max %d",
 				c.subIn, c.subPerS, c.outPerS, c.outSkipped, c.subLost, c.resets, c.intakeMsAvg, c.intakeMsMax, c.outMsAvg, c.outMsMax, c.spanMsLast, c.spanMsMax, c.queueMax);
+		if (c.latN > 0)          // 24.12 (TASK_artus_studio_tracking_latency.md, section 3)
+			ScLog(L"[COMPOUND] Latency: input to screen %.1f ms (95 %% %.1f, max %.1f), picture age before update %.1f ms (95 %% %.1f, max %.1f), %lld pictures; parts: queue %.1f, compound %.1f, "
+				L"wait %.1f, output and draw %.1f ms; intake 95 %% %.2f ms, output 95 %% %.2f ms; axial average %d (ini mc_axial_avg=%d), %d rows",
+				c.latMsAvg, c.latMsP95, c.latMsMax, c.ageMsAvg, c.ageMsP95, c.ageMsMax, c.latN, c.latQueueMs, c.latCompMs, c.latWaitMs, c.latDrawMs, c.intakeMsP95, c.outMsP95,
+				c.axialAvg, m_comp.mcAxialAvg, c.outRows);
 	}
 }
 
@@ -14873,8 +14890,13 @@ static const wchar_t* kMcIniDefault = L"" SC_MC_INI_DEFAULT;
 	"pyr_edges=1.0\r\n" \
 	"pyr_reflectors=1.0\r\n" \
 	"pyr_detail=1.0\r\n" \
-	"; last preset chosen on the Compound tab: sharp | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2\r\n" \
-	"preset=tracking\r\n" \
+	"; 24.12 (TASK_artus_studio_tracking_latency.md): with motion compensation the power I^2 + Q^2 is averaged over mc_axial_avg samples\r\n" \
+	"; along the beam (mean, not decimation) and the tracking, rule, LCC and output use those rows (3: 2595 -> 865 rows); 1 - as before; F9\r\n" \
+	"mc_axial_avg=3\r\n" \
+	"; 24.12: this ini already has the Steady defaults (an older one is changed once at the start, the values before go to the log)\r\n" \
+	"migrated_steady_20261224=1\r\n" \
+	"; last preset chosen on the Compound tab: steady | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2 (sharp = steady)\r\n" \
+	"preset=steady\r\n" \
 	"; User 1 / User 2 presets (Save on the Compound tab): key=value;key=value... (geometry, rule, gate_target, motion_comp, gate_max,\r\n" \
 	"; gate_sensitivity, gate_release_cycles, pyr_smoothing, pyr_edges, pyr_reflectors, pyr_detail, show_motion); empty - not saved yet\r\n" \
 	"preset_user1=\r\n" \
@@ -14919,8 +14941,8 @@ static const char* kCompIniBlock =
 	"; motion gate target: center - where m > 0 the steered subframes go to the 0 deg one (P_j' = (1 - m) P_j + m P_0) |\r\n"
 	"; newest - the output goes to the newest subframe (as before). sdk_pyramid uses its own detector.\r\n"
 	"gate_target=center\r\n"
-	"; m = min(m, gate_max), 0..1 (Compound tab: Motion = gate_max * 100 %)\r\n"
-	"gate_max=1.0\r\n"
+	"; m = min(m, gate_max), 0..1 (Compound tab: Motion = gate_max * 100 %); 0 - the motion detector is not computed (Steady)\r\n"
+	"gate_max=0\r\n"
 	SC_COMP_INI_BLOCK_22D;
 
 std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
@@ -14980,6 +15002,26 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		}
 		else *k.dst = v;
 	}
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 2.3): an ini made before 24.12 is changed once to Steady: preset=steady, gate_max=0,
+	// motion_comp=0 (the values before are written to the log); marker key migrated_steady_20261224=1
+	{
+		wchar_t mk[16] = L"";
+		GetPrivateProfileStringW(L"compound", L"migrated_steady_20261224", L"", mk, 16, f);
+		if (!mk[0])
+		{
+			wchar_t op[512] = L"", og[64] = L"", om[64] = L"";
+			GetPrivateProfileStringW(L"compound", L"preset", L"(missing)", op, 512, f);
+			GetPrivateProfileStringW(L"compound", L"gate_max", L"(missing)", og, 64, f);
+			GetPrivateProfileStringW(L"compound", L"motion_comp", L"(missing)", om, 64, f);
+			ScIni::Put(L"compound", L"preset", L"steady");
+			ScIni::Put(L"compound", L"gate_max", L"0");
+			ScIni::Put(L"compound", L"motion_comp", L"0");
+			ScIni::Put(L"compound", L"migrated_steady_20261224", L"1");
+			const bool ok = ScIni::FlushSync(3000);
+			ScLog(L"[COMPOUND] [%s] ini [compound] changed to the Steady defaults (TASK_artus_studio_tracking_latency.md): preset %s -> steady, gate_max %s -> 0, "
+				L"motion_comp %s -> 0%s", why, op, og, om, ok ? L"" : L" (WRITE NOT CONFIRMED in 3 s)");
+		}
+	}
 	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md): keys missing in an older [compound] -> written with the defaults
 	{
 		ScIni::PutDefault(L"compound", L"motion_gate", L"1");
@@ -15030,7 +15072,7 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 	{
 		ScIni::PutDefault(L"compound", L"rule", L"pyramid_db");
 		ScIni::PutDefault(L"compound", L"gate_target", L"center");
-		ScIni::PutDefault(L"compound", L"gate_max", L"1.0");
+		ScIni::PutDefault(L"compound", L"gate_max", L"0");     // 24.12: Steady
 		GetPrivateProfileStringW(L"compound", L"rule", L"pyramid_db", b, 512, f);
 		const int r = AciCompRuleFromName(b);
 		if (r < 0) err(std::wstring(L"ERROR in ini [compound]: rule=") + b + L" (mean | sdk_pyramid | pyramid_db) - pyramid_db used");
@@ -15039,18 +15081,18 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		const int t = AciCompTargetFromName(b);
 		if (t < 0) err(std::wstring(L"ERROR in ini [compound]: gate_target=") + b + L" (center | newest) - center used");
 		c.gateTarget = t < 0 ? ACI_GT_CENTER : t;
-		GetPrivateProfileStringW(L"compound", L"gate_max", L"1.0", b, 512, f);
+		GetPrivateProfileStringW(L"compound", L"gate_max", L"0", b, 512, f);
 		wchar_t* e = nullptr;
-		const double v = b[0] ? wcstod(b, &e) : 1.0;
+		const double v = b[0] ? wcstod(b, &e) : 0.0;
 		if (b[0] && (!e || *e != 0 || !(v >= 0 && v <= 1)))
 		{
-			wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: gate_max=%s must be 0..1 - 1 used", b);
-			err(m); c.gateMax = 1.0;
+			wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: gate_max=%s must be 0..1 - 0 used", b);
+			err(m); c.gateMax = 0.0;
 		}
 		else c.gateMax = v;
 	}
 	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, presets (missing keys written)
-	std::wstring preset = L"tracking", user[2];
+	std::wstring preset = L"steady", user[2];     // 24.12
 	{
 		ScIni::PutDefault(L"compound", L"motion_comp", kMcIniDefault);
 		ScIni::PutDefault(L"compound", L"mc_search_mm", L"10");
@@ -15062,7 +15104,8 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		ScIni::PutDefault(L"compound", L"pyr_edges", L"1.0");
 		ScIni::PutDefault(L"compound", L"pyr_reflectors", L"1.0");
 		ScIni::PutDefault(L"compound", L"pyr_detail", L"1.0");
-		ScIni::PutDefault(L"compound", L"preset", L"tracking");
+		ScIni::PutDefault(L"compound", L"preset", L"steady");     // 24.12
+		ScIni::PutDefault(L"compound", L"mc_axial_avg", L"3");    // 24.12
 		ScIni::PutDefault(L"compound", L"preset_user1", L"");
 		ScIni::PutDefault(L"compound", L"preset_user2", L"");
 		auto flag = [&](const wchar_t* key, const wchar_t* def, bool& dst)
@@ -15093,8 +15136,15 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 			}
 			else *k.dst = v;
 		}
-		GetPrivateProfileStringW(L"compound", L"preset", L"tracking", b, 512, f);
-		if (CScCompPage::PresetFromName(b) < 0) err(std::wstring(L"ERROR in ini [compound]: preset=") + b + L" (sharp | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2) - tracking used");
+		{	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): mc_axial_avg 1..8
+			GetPrivateProfileStringW(L"compound", L"mc_axial_avg", L"3", b, 512, f);
+			wchar_t* e = nullptr;
+			const long v = wcstol(b, &e, 10);
+			if (!b[0] || !e || *e != 0 || v < 1 || v > 8) { err(std::wstring(L"ERROR in ini [compound]: mc_axial_avg=") + b + L" must be 1..8 - 3 used"); c.mcAxialAvg = 3; }
+			else c.mcAxialAvg = (int)v;
+		}
+		GetPrivateProfileStringW(L"compound", L"preset", L"steady", b, 512, f);
+		if (CScCompPage::PresetFromName(b) < 0) err(std::wstring(L"ERROR in ini [compound]: preset=") + b + L" (steady | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2; sharp = steady) - steady used");
 		else preset = CScCompPage::PresetName(CScCompPage::PresetFromName(b));
 		for (int u = 0; u < 2; u++)
 		{
@@ -15149,8 +15199,8 @@ std::wstring CsampleDlg::ScCompParamStr()
 		AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget), m_comp.gateMax);
 	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, preset
 	wchar_t d[400];
-	swprintf_s(d, L"; motion comp %s (search %g mm, min corr track %g / full %g, refine %s), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
-		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? L"on" : L"off", m_comp.gateSens, m_comp.SensShift(),
+	swprintf_s(d, L"; motion comp %s (search %g mm, min corr track %g / full %g, refine %s, axial average %d samples), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
+		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? L"on" : L"off", m_comp.mcAxialAvg, m_comp.gateSens, m_comp.SensShift(),
 		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, m_comp_preset.c_str(), ScCompPresetModified() ? L" (changed since)" : L"");
 	return std::wstring(b) + d;
 }
@@ -15264,6 +15314,12 @@ std::string CsampleDlg::ScCompJson()
 	j += b + ScJsonStr(why);
 	sprintf_s(b, ", \"level_correction\": %s, \"offsets_applied\": %s, \"outputs\": %lld, \"subframes_ignored\": %lld, \"subframes_in\": %lld, \"outputs_skipped\": %lld, \"subframes_lost\": %lld, \"set_resets\": %lld",
 		applied && s.levelOn ? "true" : "false", applied && s.offsetsOn ? "true" : "false", s.outputs, s.ignored, s.subIn, s.outSkipped, s.subLost, s.resets);     // 22.12e
+	j += b;
+	// 24.12 (TASK_artus_studio_tracking_latency.md, section 3): latency of the last 5 s, axial average of the compensation
+	sprintf_s(b, ", \"mc_axial_avg\": %d, \"axial_avg_used\": %d, \"output_rows\": %d, \"latency\": {\"frames\": %lld,\"input_to_screen_ms\": %.1f, \"input_to_screen_p95_ms\": %.1f, \"input_to_screen_max_ms\": %.1f, "
+		"\"picture_age_before_update_ms\": %.1f, \"picture_age_p95_ms\": %.1f, \"queue_ms\": %.1f, \"compute_ms\": %.1f, \"wait_ms\": %.1f, \"draw_ms\": %.1f, "
+		"\"rule\": \"input = time of the newest subframe in SampleCB; latency = time on screen (after SetDIBitsToDevice) - input; age = time of the next screen update - input of the picture shown\"}",
+		m_comp.mcAxialAvg, s.axialAvg, s.outRows, s.latN, s.latMsAvg, s.latMsP95, s.latMsMax, s.ageMsAvg, s.ageMsP95, s.latQueueMs, s.latCompMs, s.latWaitMs, s.latDrawMs);
 	j += b;
 	// 21.12 motion gate (TASK_artus_studio_compound_motion_gate.md)
 	// 22.12 (TASK_artus_studio_compound_gate_fill.md): fill, fill_mm, edge_mm and the rule
@@ -15469,6 +15525,21 @@ std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
 		wchar_t b[400];
 		swprintf_s(b, L"\nSubframes in %.1f/s, outputs %.1f/s | outputs skipped %lld | subframes lost %lld | set resets %lld\nIntake %.1f ms per subframe (max %.1f), output %.1f ms (max %.1f), oldest angle %.0f ms (max %.0f)",
 			s.subPerS, s.outPerS, s.outSkipped, s.subLost, s.resets, s.intakeMsAvg, s.intakeMsMax, s.outMsAvg, s.outMsMax, s.spanMsLast, s.spanMsMax);
+		t += b;
+	}
+	{	// 24.12 (TASK_artus_studio_tracking_latency.md, section 3): latency over about 1 s (the tab is refreshed more often - keep the last window)
+		static double lat = -1, latMax = 0, age = 0, acc[3] = {0, 0, 0}; static long long n = 0; static ULONGLONG t0 = 0;
+		const ULONGLONG now = GetTickCount64();
+		if (s.latN > 0)
+		{
+			if (n == 0) { acc[0] = 0; acc[1] = 0; acc[2] = 0; }
+			acc[0] += s.latMsAvg * s.latN; acc[1] = (std::max)(acc[1], s.latMsMax); acc[2] += s.ageMsAvg * s.latN; n += s.latN;
+		}
+		if (n > 0 && now - t0 >= 1000) { lat = acc[0] / n; latMax = acc[1]; age = acc[2] / n; n = 0; t0 = now; }
+		else if (n == 0 && now - t0 >= 3000) lat = -1;
+		wchar_t b[200];
+		if (lat >= 0) swprintf_s(b, L"\nLatency: input to screen %.0f ms (max %.0f), picture age before update %.0f ms", lat, latMax, age);
+		else swprintf_s(b, L"\nLatency: no pictures from the compound yet");
 		t += b;
 	}
 	if (m_comp_hold || s.holdZero) t += L"\nHOLD: 0 deg subframe only (Hold to compare)";

@@ -181,7 +181,14 @@ bool AciCompParams::operator==(const AciCompParams& o) const
 		&& gateFill == o.gateFill && gateFillMm == o.gateFillMm && gateEdgeMm == o.gateEdgeMm
 		&& rule == o.rule && gateTarget == o.gateTarget && gateMax == o.gateMax     // 22.12b
 		&& motionComp == o.motionComp && mcSearchMm == o.mcSearchMm && mcMinCorrTrack == o.mcMinCorrTrack && mcMinCorrFull == o.mcMinCorrFull && mcRefine == o.mcRefine   // 22.12d
-		&& gateSens == o.gateSens && pyrSpeckle == o.pyrSpeckle && pyrEdge == o.pyrEdge && pyrSelect == o.pyrSelect && pyrDetail == o.pyrDetail;
+		&& gateSens == o.gateSens && pyrSpeckle == o.pyrSpeckle && pyrEdge == o.pyrEdge && pyrSelect == o.pyrSelect && pyrDetail == o.pyrDetail
+		&& mcAxialAvg == o.mcAxialAvg;     // 24.12
+}
+
+// 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): samples of the native beam averaged into one compound row (power, mean of f samples)
+int AciCompound::AxialFactor(const AciCompParams& p)
+{
+	return p.motionComp && p.mcAxialAvg > 1 ? (std::min)(p.mcAxialAvg, 8) : 1;
 }
 
 std::wstring AciCompParams::OffsetsText() const
@@ -312,7 +319,8 @@ void AciCompound::Reset(const wchar_t* why)
 	m_sgG.clear();      // 22.12b SDK motion detector
 	m_est.ok = false; m_estLast.ok = false;     // 22.12d motion compensation
 	m_estGood.ok = false; m_trkNb = kTrkNb; m_estThis = false;     // 23.12
-	m_intakeOk = false;                        // 22.12e: Output only after the next Intake
+	m_mcLastOk = false;                        // 24.12
+	m_intakeOk = false;                       // 22.12e: Output only after the next Intake
 	m_resets++;
 	m_lastReset = why ? why : L"";
 }
@@ -612,11 +620,38 @@ static void BeamX(const AciCompSub& s, std::vector<double>& bx)
 	for (int j = 0; j < s.B; j++) bx[j] = s.beamX ? s.beamX[j] : s.x0Mm + j * s.xStepMm;
 }
 
-void AciCompound::ToP(const AciCompSub& s, std::vector<float>& P)
+void AciCompound::ToP(const AciCompSub& s, std::vector<float>& P, int f)
 {
-	const int S = s.S, B = s.B;
-	P.resize((size_t)S * B);
+	const int B = s.B;
 	const float bias = m_bias;
+	if (f > 1)
+	{	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): row r = mean of P over the samples f r .. f r + f - 1
+		const int So = s.S / f;
+		P.resize((size_t)So * B);
+		const float inv = 1.0f / (float)f;
+		Par(So, [&](int r0, int r1)
+		{
+			for (int c = 0; c < B; c++)
+			{
+				const int16_t* pi = s.I + c * s.beamStride;
+				const int16_t* pq = s.Q + c * s.beamStride;
+				for (int r = r0; r < r1; r++)
+				{
+					float acc = 0.0f;
+					for (int t = 0; t < f; t++)
+					{
+						const ptrdiff_t l = (ptrdiff_t)(r * f + t) * s.sampleStride;
+						const float a = (float)pi[l] + bias, b = (float)pq[l] + bias;
+						acc += a * a + b * b;
+					}
+					P[(size_t)r * B + c] = acc * inv;
+				}
+			}
+		});
+		return;
+	}
+	const int S = s.S;
+	P.resize((size_t)S * B);
 	Par(S, [&](int l0, int l1)
 	{
 		for (int lb = l0; lb < l1; lb += 32)
@@ -882,7 +917,11 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 	const auto t0 = std::chrono::steady_clock::now();
 	m_tIntake0 = t0;
 	Geo g; g.S = s.S; g.B = s.B; g.dz = s.dzMm; g.x0 = s.x0Mm; g.xs = s.xStepMm; g.z0 = s.z0Mm;
-	if (m_geoSet && !(g == m_geo)) Reset(L"subframe geometry changed (beams, samples, depth step or beam positions)");
+	const int fAx = AxialFactor(m_p);     // 24.12: compound grid S / f rows, dz f, centre of the first f samples
+	if (fAx > 1) { g.S = s.S / fAx; g.dz = s.dzMm * fAx; g.z0 = s.z0Mm + s.dzMm * (fAx - 1) / 2.0; }
+	if (g.S < 2) { if (why) *why = L"compound: too few samples for mc_axial_avg"; return -1; }
+	if (m_geoSet && !(g == m_geo)) Reset(fAx > 1 || m_geo.S != s.S ? L"subframe geometry changed (beams, samples, depth step, beam positions or mc_axial_avg with motion compensation)"
+	                                                          : L"subframe geometry changed (beams, samples, depth step or beam positions)");
 	m_geo = g; m_geoSet = true;
 	const int key = (int)std::lround(s.angleRad * 180.0 / 3.14159265358979323846 * 10.0);
 	if (!m_slots.empty())
@@ -918,7 +957,7 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 	sl->th = s.angleRad; sl->t = tUs;
 	BeamX(s, sl->bx);
 	for (double& x : m_stg) x = -1.0;
-	ToP(s, sl->P);
+	ToP(s, sl->P, fAx);
 	m_msP = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	m_stg[ST_P] = m_msP;
 	// 22.12d motion compensation (compound_mc.py run, hook_pre - before the gate update): motion grid images of every slot,
@@ -953,7 +992,8 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 			for (int a = 0; a < 4; a++) { m_mcPar[a] = e.px[a]; m_mcPar[4 + a] = e.pz[a]; }
 		}
 		const auto tq = std::chrono::steady_clock::now();
-		if (m_trkNb > 0) { if (sl->mcPrev && m_p.gate) { McGate(*sl); m_stg[ST_GATE_MAP] = MsSince(tq); } }
+		const bool gateNeed = m_p.gate && m_p.gateMax > 0;     // 24.12: Motion 0 % - the detector is not computed
+		if (m_trkNb > 0 && gateNeed) { if (sl->mcPrev) { McGate(*sl); m_stg[ST_GATE_MAP] = MsSince(tq); } }
 		else { m_gM.clear(); m_ggOk = false; }
 		m_msGate = MsSince(tq);
 		m_msMc = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
@@ -962,10 +1002,11 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 	const auto tp = std::chrono::steady_clock::now();
 	// 21.12 motion gate: L = 10 lg(P + 1) of the new subframe; with the previous one of this angle -> block map (compound_motion.py update)
 	// 23.12: not in the motion compensation mode (its own gate above)
-	if (m_p.motionComp) { sl->Lg.clear(); if (!m_p.gate) { m_gM.clear(); m_ggOk = false; } }
-	else if (m_p.gate)
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 2.2): gate_max = 0 (Motion 0 %) - the motion detector is not computed at all
+	if (m_p.motionComp) { sl->Lg.clear(); if (!m_p.gate || m_p.gateMax <= 0) { m_gM.clear(); m_ggOk = false; } }
+	else if (m_p.gate && m_p.gateMax > 0)
 	{
-		const int S = s.S, B = s.B;
+		const int S = m_geo.S, B = m_geo.B;
 		m_Lnew.resize((size_t)S * B);
 		Par(S, [&](int l0, int l1)
 		{
@@ -996,12 +1037,79 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 		m_msGate = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
 	}
 	else { sl->Lg.clear(); m_gM.clear(); m_ggOk = false; }
-	m_gateUse = m_p.gate && m_ggOk && m_gg.S == s.S && m_gg.B == s.B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx;
+	m_gateUse = m_p.gate && m_p.gateMax > 0 && m_ggOk && m_gg.S == m_geo.S && m_gg.B == m_geo.B && (int)m_gM.size() == m_gg.nbz * m_gg.nbx;
+	sl->ver = ++m_verCtr;     // 24.12 (4.6): the slot changed
 	m_newestKey = key;
 	m_intakeOk = true;
 	m_intakes++;
 	m_msIntake = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	return 0;
+}
+
+long long AciCompound::NewestUs() const
+{
+	long long b = 0;
+	for (const Slot& x : m_slots) b = (std::max)(b, x.t);
+	return b;
+}
+
+// 24.12 (TASK_artus_studio_tracking_latency.md, 4.6): state for Output from the Intake instance (see the header)
+void AciCompound::CopyStateFrom(const AciCompound& o)
+{
+	if (this == &o) return;
+	// parameters as Configure does it (live ones without a reset; others reset this instance - its slots are replaced below anyway)
+	Configure(o.m_p, o.m_freqHz, o.m_floor, o.m_bias);
+	if (o.m_resets != m_inResets)
+	{	// the Intake instance was reset: the Output side state starts anew (as Reset on one instance)
+		m_sgG.clear(); m_mcLastOk = false; m_inResets = o.m_resets;
+	}
+	if (o.m_offX != m_offX || o.m_offG != m_offG || o.m_dr != m_dr) { m_offX = o.m_offX; m_offG = o.m_offG; m_dr = o.m_dr; }
+	if (o.m_nz != m_nz || o.m_nv != m_nv) { m_nz = o.m_nz; m_nv = o.m_nv; }
+	// slots: same key and version - kept (moved), else copied
+	std::vector<Slot> ns(o.m_slots.size());
+	for (size_t i = 0; i < o.m_slots.size(); i++)
+	{
+		const Slot& s = o.m_slots[i];
+		Slot* mine = nullptr;
+		for (Slot& x : m_slots) if (x.key == s.key && x.ver == s.ver && x.ver > 0) { mine = &x; break; }
+		if (mine) { ns[i] = std::move(*mine); mine->ver = -1; }
+		else ns[i] = s;
+	}
+	m_slots.swap(ns);
+	m_set = o.m_set; m_setKnown = o.m_setKnown;
+	m_geo = o.m_geo; m_geoSet = o.m_geoSet;
+	// motion gate (ordinary and motion grid)
+	m_gg = o.m_gg;      // a few kB (vectors of S and B)
+	m_ggOk = o.m_ggOk; m_gM = o.m_gM; m_gC = o.m_gC; m_gNoise = o.m_gNoise; m_gFillMed = o.m_gFillMed; m_gateUse = o.m_gateUse; m_msGate = o.m_msGate;
+	// motion compensation: estimates, fallback step, grid
+	m_estLast = o.m_estLast; m_est = o.m_est; m_estGood = o.m_estGood; m_trkNb = o.m_trkNb; m_estThis = o.m_estThis;
+	m_mcCorr = o.m_mcCorr; m_mcSpeed = o.m_mcSpeed; m_mcDx = o.m_mcDx; m_mcDz = o.m_mcDz; m_mcDt = o.m_mcDt; m_cycleMs = o.m_cycleMs; m_msMc = o.m_msMc;
+	for (int a = 0; a < 8; a++) m_mcPar[a] = o.m_mcPar[a];
+	if (o.m_mgS != m_mgS || o.m_mgB != m_mgB || o.m_mgNz != m_mgNz || o.m_mgNx != m_mgNx || o.m_mgDz != m_mgDz || o.m_mgStep != m_mgStep || o.m_mgZ0 != m_mgZ0
+		|| o.m_mgNoise != m_mgNoise || o.m_mg2Nz != m_mg2Nz || o.m_mg2Nx != m_mg2Nx)
+	{
+		m_mgS = o.m_mgS; m_mgB = o.m_mgB; m_mgNz = o.m_mgNz; m_mgNx = o.m_mgNx; m_mgDz = o.m_mgDz; m_mgStep = o.m_mgStep; m_mgZ0 = o.m_mgZ0;
+		m_mzA = o.m_mzA; m_mzN = o.m_mzN; m_mzO = o.m_mzO; m_mxA = o.m_mxA; m_mxN = o.m_mxN; m_mxO = o.m_mxO; m_mzW = o.m_mzW; m_mxW = o.m_mxW; m_mzS = o.m_mzS; m_mxS = o.m_mxS;
+		m_muI0 = o.m_muI0; m_muJ0 = o.m_muJ0; m_muTi = o.m_muTi; m_muTj = o.m_muTj; m_mgNoise = o.m_mgNoise;
+		m_mg2Nz = o.m_mg2Nz; m_mg2Nx = o.m_mg2Nx; m_mu2I0 = o.m_mu2I0; m_mu2J0 = o.m_mu2J0; m_mu2Ti = o.m_mu2Ti; m_mu2Tj = o.m_mu2Tj;
+		m_mgBz = o.m_mgBz; m_mgBx = o.m_mgBx;
+	}
+	// intake state and times
+	m_intakeOk = o.m_intakeOk; m_newestKey = o.m_newestKey; m_intakes = o.m_intakes; m_msIntake = o.m_msIntake; m_tIntake0 = o.m_tIntake0; m_msP = o.m_msP;
+	for (int k = 0; k < ST_COUNT; k++) m_stg[k] = o.m_stg[k];
+	m_resets = o.m_resets; m_lastReset = o.m_lastReset; m_waiting = o.m_waiting; m_holdZero = o.m_holdZero;
+}
+
+int AciCompound::OutputReady(std::wstring* why)
+{
+	if (!m_intakeOk) { if (why) *why = L"compound: no subframe taken"; return -1; }
+	bool found = false;
+	for (const Slot& x : m_slots) if (x.key == m_newestKey) found = true;
+	if (!found) { if (why) *why = L"compound: newest subframe not in the buffer"; return -1; }
+	if (!m_setKnown) { m_waiting++; return 0; }
+	if (std::find(m_set.begin(), m_set.end(), 0) == m_set.end()) return 2;
+	if (m_slots.size() < m_set.size()) { m_waiting++; return 0; }
+	return 1;
 }
 
 long long AciCompound::SpanUs() const
@@ -1052,22 +1160,23 @@ int AciCompound::Output(std::vector<float>& L, std::vector<uint8_t>* n, std::wst
 		std::sort(v.begin() + 1, v.end(), [](const Slot* a, const Slot* b) { return a->key < b->key; });     // compound_trk: [0] + sorted
 		int jn = 0;
 		for (size_t k = 0; k < v.size(); k++) if (v[k] == sl) jn = (int)k;
+		// 24.12 (TASK_artus_studio_tracking_latency.md, 4.7): the ordinary rule is never computed together with the compensation.
+		// nb = 0 - compensated output only (kept as the last compensated L); after a loss the first output (nb = 1) is one transition
+		// 1/2 last compensated L (ready data, no new compensation) + 1/2 ordinary rule; then the ordinary rule alone
 		const int nb = m_trkNb;
 		const auto tm = std::chrono::steady_clock::now();
-		if (nb > 0)
-		{
-			std::vector<float>& Lr = nb < kTrkNb ? m_mcLr : L;
-			if (!CalcRules(v, Lr, n, why)) return -1;
-		}
-		if (nb < kTrkNb)
+		if (nb == 0)
 		{
 			if (!CalcMc(v, jn, L, n, why)) return -1;
-			m_mcUsed = nb == 0;
-			if (nb > 0)
-			{
-				const float beta = (float)nb / (float)kTrkNb;
-				for (size_t q = 0; q < L.size(); q++) L[q] = (float)((1.0 - beta) * (double)L[q] + beta * (double)m_mcLr[q]);
-			}
+			m_mcUsed = true;
+			m_mcLast = L; m_mcLastOk = true;
+		}
+		else
+		{
+			if (!CalcRules(v, L, n, why)) return -1;
+			if (nb == 1 && m_mcLastOk && m_mcLast.size() == L.size())
+				for (size_t q = 0; q < L.size(); q++) L[q] = 0.5f * (L[q] + m_mcLast[q]);
+			m_mcLastOk = false;
 		}
 		m_msMc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
 		m_outputs++;
@@ -1385,9 +1494,11 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 		};
 		if (n * perJ < 64 || m_threads <= 1) run(0, n * perJ); else Par(n * perJ, run);
 	};
+	// 24.12: sizes only, the memory kept (every element is written below; the reduced levels are zeroed row by row in the jobs)
+	auto sizeImg = [](Img& m, int hh, int ww) { m.h = hh; m.w = ww; m.d.resize((size_t)hh * ww); };
 	for (int j = 0; j < n; j++)
 	{
-		m_pG[j].resize(K); m_pG[j][0].Set(H, W);
+		m_pG[j].resize(K); sizeImg(m_pG[j][0], H, W);
 		if ((int)m_pHx.size() < n) m_pHx.resize(n);
 	}
 	parJ(H, [&](int j, int y0, int y1)
@@ -1402,9 +1513,13 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 	for (int k = 1; k < K; k++)
 	{	// PyrReduce of every subframe: horizontal pass of the input rows, then the vertical pass of the output rows
 		const int h = sz[k - 1].first, bw = sz[k].second;
-		for (int j = 0; j < n; j++) { m_pG[j][k].Set(sz[k].first, bw); m_pHx[j].resize((size_t)h * bw); }
+		for (int j = 0; j < n; j++) { sizeImg(m_pG[j][k], sz[k].first, bw); m_pHx[j].resize((size_t)h * bw); }
 		parJ(h, [&](int j, int y0, int y1) { PyrReduceH(m_pG[j][k - 1], m_pHx[j].data(), bw, y0, y1); });
-		parJ(sz[k].first, [&](int j, int y0, int y1) { PyrReduceV(m_pHx[j].data(), h, m_pG[j][k], y0, y1); });
+		parJ(sz[k].first, [&](int j, int y0, int y1)
+		{
+			for (int y = y0; y < y1; y++) memset(m_pG[j][k].Row(y), 0, (size_t)bw * sizeof(float));
+			PyrReduceV(m_pHx[j].data(), h, m_pG[j][k], y0, y1);
+		});
 	}
 	for (int k = 0; k < K; k++)
 	{
@@ -1428,7 +1543,7 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 			}
 			continue;
 		}
-		for (int j = 0; j < n; j++) m_pL[j].Set(h, w);
+		for (int j = 0; j < n; j++) sizeImg(m_pL[j], h, w);     // 24.12: every element written (l = g - expand)
 		parJ(h, [&](int j, int y0, int y1)
 		{	// Laplacian rows
 			std::vector<float> tmp(w);
@@ -2261,9 +2376,9 @@ static inline int RndI(double v) { return (int)floor(v + 0.5); }
 
 void AciCompound::McModeChanged()
 {	// motion_comp switched without a reset: the ordinary detector and the motion grid gate do not share state
-	for (Slot& x : m_slots) { x.Lg.clear(); x.mcOk = false; x.mcPrev = false; }
+	for (Slot& x : m_slots) { x.Lg.clear(); x.mcOk = false; x.mcPrev = false; x.ver = ++m_verCtr; }
 	m_gM.clear(); m_ggOk = false; m_gateUse = false;
-	m_est.ok = false; m_estLast.ok = false; m_estGood.ok = false; m_trkNb = kTrkNb; m_estThis = false; m_mcUsed = false;
+	m_est.ok = false; m_estLast.ok = false; m_estGood.ok = false; m_trkNb = kTrkNb; m_estThis = false; m_mcUsed = false; m_mcLastOk = false;
 }
 
 void AciCompound::McGridPrep(int S, int B, double dz, double step, double z0)
@@ -2305,7 +2420,7 @@ void AciCompound::McGridPrep(int S, int B, double dz, double step, double z0)
 	up(B, step, (std::max)(1, m_mg2Nx), kMcH2, m_mu2J0, m_mu2Tj);
 	m_mgNoise.assign(m_mgNz, -1e9);
 	if (NoiseOn()) for (int k = 0; k < m_mgNz; k++) m_mgNoise[k] = NoiseAt(z0 + (k + 0.5) * h - dz / 2);
-	for (Slot& s : m_slots) { s.mcOk = false; s.mcPrev = false; }
+	for (Slot& s : m_slots) { s.mcOk = false; s.mcPrev = false; s.ver = ++m_verCtr; }
 	m_est.ok = false; m_estLast.ok = false; m_estGood.ok = false; m_trkNb = kTrkNb;
 }
 
@@ -2313,6 +2428,7 @@ void AciCompound::McGridPrep(int S, int B, double dz, double step, double z0)
 // subframe; steered: bilinear in Pd at the cell centre mapped by the geometry, level correction at the cell depth
 void AciCompound::McPrepSlot(Slot& s)
 {
+	s.ver = ++m_verCtr;     // 24.12 (4.6)
 	const int B = m_geo.B, nz = m_mgNz, nx = m_mgNx;
 	const double h = kMcH, dz = m_geo.dz, z0 = m_geo.z0;
 	const Slot* ref = nullptr;
@@ -2686,6 +2802,7 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	const Slot* ref = sl[0];
 	PrepMaps(sl);
 	LoPrep(S, B, m_geo.dz, (ref->bx[B - 1] - ref->bx[0]) / (B - 1));
+	m_rt[2] = MsSince(tA);     // 24.12 parts (tests): 2 maps, 3 refinement scores, 4 misregistration, 5 lo images + weight pyramids, 9 clamp + output
 	L.resize((size_t)S * B);
 	if (nOut) nOut->assign((size_t)S * B, (uint8_t)sl.size());
 	const int rule = m_p.rule;
@@ -2728,6 +2845,44 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	}
 	// refinement to the newest and misregistration map on the 0.32 mm grid (one subframe per thread)
 	std::vector<double> mmk(ns, 0.0); std::vector<char> mmOn(ns, 0);
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4): the refinement (RefMatch2) was one subframe per thread - 2 threads busy;
+	// now the moved images per subframe, then the scores over (subframe x cell) in all threads (ScoreCells = the same sums per cell)
+	const auto tR = std::chrono::steady_clock::now();
+	if (m_p.mcRefine && act > 0)
+	{
+		std::vector<int> rk;
+		for (int k = 0; k < ns; k++) if (k != jn) rk.push_back(k);
+		const int nr = (int)rk.size();
+		if (nr > 0)
+		{
+			std::vector<DI> Ak(nr);
+			auto movJob = [&](int u0, int u1) { for (int u = u0; u < u1; u++) { const int k = rk[u]; Ak[u].h = nz2; Ak[u].w = nx2; McMoved2(*sl[k], &Kx[(size_t)k * 4], &Kz[(size_t)k * 4], 0.0, 0.0, false, Ak[u].d); } };
+			if (m_threads <= 1) movJob(0, nr); else Par(nr, movJob);
+			const double h2 = kMcH2;     // RefMatch2: rows 2..20 mm of the newest, +-4 mm lateral, +-1 mm axial
+			const int X = (int)(4 / h2), Z = (int)(1 / h2);
+			const int zr0 = (std::max)((int)(2 / h2), Z), zr1 = (std::min)((int)(20 / h2), bN2.h - Z);
+			const std::vector<Tpl> Tf(1, MakeTpl(bN2, zr0, X, zr1 - zr0, bN2.w - 2 * X));
+			const int cells = (2 * Z + 1) * (2 * X + 1);
+			std::vector<std::vector<double>> Rk(nr, std::vector<double>(cells));
+			auto scJob = [&](int p0, int p1)
+			{
+				int p = p0;
+				while (p < p1)
+				{
+					const int u = p / cells, c0 = p % cells, c1 = (std::min)(cells, c0 + (p1 - p));
+					ScoreCells(Tf, Ak[u], Z, X, 0, 0, Rk[u], c0, c1);
+					p += c1 - c0;
+				}
+			};
+			if (m_threads <= 1) scJob(0, nr * cells); else Par(nr * cells, scJob);
+			for (int u = 0; u < nr; u++)
+			{
+				const Pk pk = Peak(Rk[u], Z, X);
+				const double rx = -pk.sx * h2, rz = -pk.sz * h2, rc = pk.v;
+				if (rc >= kRefRc) { rxk[rk[u]] = rx * act; rzk[rk[u]] = rz * act; }
+			}
+		}
+	}
 	auto refineJob = [&](int k0, int k1)
 	{
 		for (int k = k0; k < k1; k++)
@@ -2735,12 +2890,6 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 			const Slot* s = sl[k];
 			if (k == jn || act <= 0) continue;
 			DI A; A.h = nz2; A.w = nx2;
-			if (m_p.mcRefine)
-			{
-				McMoved2(*s, &Kx[(size_t)k * 4], &Kz[(size_t)k * 4], 0.0, 0.0, false, A.d);
-				double rx, rz, rc; RefMatch2(A, bN2, rx, rz, rc);
-				if (rc >= kRefRc) { rxk[k] = rx * act; rzk[k] = rz * act; }
-			}
 			McMoved2(*s, &Kx[(size_t)k * 4], &Kz[(size_t)k * 4], rxk[k], rzk[k], true, A.d);
 			DI c2; CorrBlk(A, bN2, (int)(4.0 / kMcH2) | 1, c2);
 			DI mzr; mzr.Set(nz2, nx2);
@@ -2751,7 +2900,81 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 			mmk[k] = mzk[k].d.empty() ? 0.0 : s_ / mzk[k].d.size() * act; mmOn[k] = 1;
 		}
 	};
-	if (m_threads <= 1) refineJob(0, ns); else Par(ns, refineJob);
+	const auto tM = std::chrono::steady_clock::now();
+	m_rt[3] = std::chrono::duration<double, std::milli>(tM - tR).count();
+	if (m_threads <= 1) refineJob(0, ns);
+	else if (act > 0)
+	{	// 24.12 (TASK_artus_studio_tracking_latency.md, 4): refineJob in phases over all threads, the same operations per element:
+		// the box means of CorrBlk as separate jobs (those of the newest - b, b^2 - and the counts once for all subframes),
+		// the two Gaussians of NBlur as jobs (the denominator - mask of ones - once)
+		std::vector<int> rk;
+		for (int k = 0; k < ns; k++) if (k != jn) rk.push_back(k);
+		const int nr = (int)rk.size();
+		if (nr > 0)
+		{
+			const int kb = (int)(4.0 / kMcH2) | 1, rb = kb / 2;
+			std::vector<DI> Ak(nr), aa(nr), ab(nr), ma(nr), maa(nr), mab(nr), mz(nr), num(nr);
+			DI bb, mb, mbb, nOne, den;
+			bb = bN2; for (size_t q = 0; q < bN2.d.size(); q++) bb.d[q] = bN2.d[q] * bN2.d[q];
+			{ DI one, o1; one.Set(bN2.h, bN2.w, 1.0); BoxSum(one, rb, 0, o1); BoxSum(o1, rb, 1, nOne); }
+			auto boxMean = [&](const DI& a, DI& o)
+			{	// BoxMean with the counts nOne (= BoxMean: s / n)
+				DI s1, s; BoxSum(a, rb, 0, s1); BoxSum(s1, rb, 1, s);
+				o.Set(a.h, a.w);
+				for (size_t q = 0; q < a.d.size(); q++) o.d[q] = s.d[q] / nOne.d[q];
+			};
+			auto movJob = [&](int u0, int u1)
+			{
+				for (int u = u0; u < u1; u++)
+				{
+					const int k = rk[u];
+					Ak[u].h = nz2; Ak[u].w = nx2;
+					McMoved2(*sl[k], &Kx[(size_t)k * 4], &Kz[(size_t)k * 4], rxk[k], rzk[k], true, Ak[u].d);
+					aa[u] = Ak[u]; ab[u] = Ak[u];
+					for (size_t q = 0; q < Ak[u].d.size(); q++) { aa[u].d[q] = Ak[u].d[q] * Ak[u].d[q]; ab[u].d[q] = Ak[u].d[q] * bN2.d[q]; }
+				}
+			};
+			Par(nr, movJob);
+			const int nb = 3 * nr + 2;
+			Par(nb, [&](int t0, int t1)
+			{
+				for (int t = t0; t < t1; t++)
+				{
+					if (t == 3 * nr) boxMean(bN2, mb);
+					else if (t == 3 * nr + 1) boxMean(bb, mbb);
+					else { const int u = t / 3, w = t % 3; if (w == 0) boxMean(Ak[u], ma[u]); else if (w == 1) boxMean(aa[u], maa[u]); else boxMean(ab[u], mab[u]); }
+				}
+			});
+			for (int u = 0; u < nr; u++)
+			{	// CorrBlk -> c, then the misregistration m before the blur
+				mz[u].Set(nz2, nx2);
+				for (size_t q = 0; q < Ak[u].d.size(); q++)
+				{
+					const double va = maa[u].d[q] - ma[u].d[q] * ma[u].d[q], vb = mbb.d[q] - mb.d[q] * mb.d[q];
+					const double c = (mab[u].d[q] - ma[u].d[q] * mb.d[q]) / sqrt((std::max)(va * vb, 1e-3));
+					mz[u].d[q] = (std::min)(1.0, (std::max)(0.0, (chi - c) / (chi - clo)));
+				}
+			}
+			const double sB = 2.0 / kMcH2;
+			Par(nr + 1, [&](int t0, int t1)
+			{
+				for (int t = t0; t < t1; t++)
+				{
+					if (t == nr) { DI vv; vv.Set(nz2, nx2, 1.0); G3(vv, sB, den); }
+					else { DI av; av.Set(nz2, nx2); for (size_t q = 0; q < mz[t].d.size(); q++) av.d[q] = mz[t].d[q] * 1.0; G3(av, sB, num[t]); }
+				}
+			});
+			for (int u = 0; u < nr; u++)
+			{
+				const int k = rk[u];
+				DI& o = mzk[k]; o.Set(nz2, nx2);
+				for (size_t q = 0; q < o.d.size(); q++) o.d[q] = den.d[q] > 1e-9 ? num[u].d[q] / den.d[q] : 0.0;
+				double s_ = 0; for (double v : o.d) s_ += v;
+				mmk[k] = o.d.empty() ? 0.0 : s_ / o.d.size() * act; mmOn[k] = 1;
+			}
+		}
+	}
+	m_rt[4] = MsSince(tM);
 	double mmSum = 0; int mmN = 0;
 	for (int k = 0; k < ns; k++) if (mmOn[k]) { mmSum += mmk[k]; mmN++; }
 	m_mcMean = mmN ? mmSum / mmN : 0.0;
@@ -2765,7 +2988,9 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	if (pyr)
 	{
 		m_mcLoU.resize(nsH); m_mcLoV.resize(nsH); m_mcLoW.resize(nsH);
-		for (int k = 0; k < nsH; k++) { m_mcLoU[k].Set(lnz, lnx); m_mcLoV[k].Set(lnz, lnx); m_mcLoW[k].Set(lnz, lnx); }
+		// 24.12: sizes only - every lo cell is written by the row pass (rows of the lo grid split over the threads, all of them)
+		for (int k = 0; k < nsH; k++)
+			for (Img* m : { &m_mcLoU[k], &m_mcLoV[k], &m_mcLoW[k] }) { m->h = lnz; m->w = lnx; m->d.resize((size_t)lnz * lnx); }
 		m_base.resize((size_t)S * B);
 	}
 	const int* tj = m_lxT.data(); const float* tw = m_lxTw.data();
@@ -2787,11 +3012,16 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	for (int k = 0; k < ns; k++) { const double th = sl[k]->th; tCos[k] = cos(th); tTan[k] = tan(th); tSin[k] = sin(th); tCl[k] = 1.0 / sqrt(1.0 + sin(th) * sin(th)); }
 	auto job = [&](int r0, int r1, int o0, int o1, int c0, int c1)
 	{
-		std::vector<std::vector<float>> Ph(nsH, std::vector<float>(B)), C(nsH, std::vector<float>(B)), Wk(nsH, std::vector<float>(B)), Dh(ns, std::vector<float>(B));
-		std::vector<std::vector<uint8_t>> vh(nsH, std::vector<uint8_t>(B));
-		std::vector<float> lv(B), ur(B), acc(B), sw(B);
+		// 24.12: scratch kept per thread (before: allocated every output - page faults); the row buffers are written in full for every
+		// row, the lo sums cU / cV / cW are zeroed as before
+		thread_local std::vector<std::vector<float>> Ph, C, Wk, Dh, cU, cV, cW;
+		thread_local std::vector<std::vector<uint8_t>> vh;
+		thread_local std::vector<float> lv, ur, acc, sw;
+		auto rowBuf = [](auto& v, int n, size_t len) { v.resize(n); for (auto& x : v) x.resize(len); };
+		rowBuf(Ph, nsH, B); rowBuf(C, nsH, B); rowBuf(Wk, nsH, B); rowBuf(Dh, ns, B); rowBuf(vh, nsH, B);
+		lv.resize(B); ur.resize(B); acc.resize(B); sw.resize(B);
 		const int nc = (std::max)(0, c1 - c0);
-		std::vector<std::vector<float>> cU(nsH, std::vector<float>((size_t)nc * B, 0.0f)), cV(cU), cW(cU);
+		for (auto* cc : { &cU, &cV, &cW }) { cc->resize(nsH); for (auto& x : *cc) x.assign((size_t)nc * B, 0.0f); }
 		std::vector<double> xn(B);
 		std::vector<double> Xj(B);     // uniform beams of the 0 deg grid (compound_trk.py: x = bx0[0] + j step0)
 		for (int j = 0; j < B; j++) { xn[j] = (j * step0) / Xn * 2 - 1; Xj[j] = ref->bx[0] + j * step0; }
@@ -2953,13 +3183,30 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	m_rt[1] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count() - m_rt[0];
 	if (!pyr) { m_msRule = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count(); return true; }
 	// lo images (mean over the moved coverage), weights (area mean), weight pyramids (dynamic: not cached)
-	m_loA.resize(nsH); m_loV.resize(nsH); m_loWt.resize(nsH); m_WP.assign(nsH, {});
+	m_loA.resize(nsH); m_loV.resize(nsH); m_loWt.resize(nsH); m_WP.resize(nsH);     // 24.12: memory kept (was assign - freed every output)
 	std::vector<std::pair<int, int>> szl; LevelSizes(lnz, lnx, szl);
-	Par(nsH, [&](int k0, int k1) {
-	for (int k = k0; k < k1; k++)
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4): before - one layer per thread (4 layers, 4 threads busy); now the rows of all
+	// layers over all threads, the weight pyramids by the two passes of PyrReduce (PyrReduceH / V, the same sums as in Fuse)
+	// sizes only (every element is written below; the memory is kept between outputs - no zeroing / page faults in this thread)
+	auto sizeImg = [](Img& m, int hh, int ww) { m.h = hh; m.w = ww; m.d.resize((size_t)hh * ww); };
+	for (int k = 0; k < nsH; k++)
 	{
-		m_loA[k].Set(lnz, lnx); m_loV[k].assign((size_t)lnz * lnx, 0); m_loWt[k].Set(lnz, lnx);
-		for (int r = 0; r < lnz; r++)
+		sizeImg(m_loA[k], lnz, lnx); m_loV[k].resize((size_t)lnz * lnx); sizeImg(m_loWt[k], lnz, lnx);
+		m_WP[k].resize(szl.size());
+		for (size_t l = 0; l < szl.size(); l++) sizeImg(m_WP[k][l], szl[l].first, szl[l].second);
+	}
+	auto parK = [&](int perK, const std::function<void(int, int, int)>& f)     // f(k, y0, y1) over k = 0..nsH-1, rows 0..perK-1
+	{
+		auto run = [&](int u0, int u1)
+		{
+			int u = u0;
+			while (u < u1) { const int k = u / perK, y0 = u % perK, y1 = (std::min)(perK, y0 + (u1 - u)); f(k, y0, y1); u += y1 - y0; }
+		};
+		if (nsH * perK < 64 || m_threads <= 1) run(0, nsH * perK); else Par(nsH * perK, run);
+	};
+	parK(lnz, [&](int k, int r0, int r1)
+	{
+		for (int r = r0; r < r1; r++)
 		{
 			const float* su = m_mcLoU[k].Row(r); const float* sv = m_mcLoV[k].Row(r); const float* sww = m_mcLoW[k].Row(r);
 			float* a = m_loA[k].Row(r); float* wt = m_loWt[k].Row(r); uint8_t* vv = &m_loV[k][(size_t)r * lnx];
@@ -2969,11 +3216,23 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 				const double cc = m_lzS[r] * m_lxS[q];
 				wt[q] = cc > 0 ? (float)(sww[q] / cc) : 0.0f;
 			}
+			memcpy(m_WP[k][0].Row(r), wt, (size_t)lnx * sizeof(float));
 		}
-		m_WP[k].resize(szl.size()); m_WP[k][0] = m_loWt[k];
-		for (size_t l = 1; l < szl.size(); l++) PyrReduce(m_WP[k][l - 1], m_WP[k][l]);
-	}
 	});
+	{
+		std::vector<std::vector<float>> hxk(nsH);
+		for (size_t l = 1; l < szl.size(); l++)
+		{
+			const int h = szl[l - 1].first, bw = szl[l].second;
+			for (int k = 0; k < nsH; k++) hxk[k].resize((size_t)h * bw);
+			parK(h, [&](int k, int y0, int y1) { PyrReduceH(m_WP[k][l - 1], hxk[k].data(), bw, y0, y1); });
+			parK(szl[l].first, [&](int k, int y0, int y1)
+			{	// rows zeroed here (as Set before PyrReduce), then the vertical pass adds onto them
+				for (int y = y0; y < y1; y++) memset(m_WP[k][l].Row(y), 0, (size_t)bw * sizeof(float));
+				PyrReduceV(hxk[k].data(), h, m_WP[k][l], y0, y1);
+			});
+		}
+	}
 	m_inv0.Set(lnz, lnx);
 	Rows(lnz, [&](int r0, int r1)
 	{
@@ -2982,6 +3241,14 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	m_wpOk = false;      // the rules path rebuilds its cached weights
 	std::vector<Img*> subs(nsH);
 	for (int k = 0; k < nsH; k++) subs[k] = &m_loA[k];
+	{	// 24.12 (4.4): the hole fill layer with all weights 0 (no holes) is left out of the pyramid fusion - its terms are exact zeros
+		// there (w * x = +-0 added; max with 0 of the select part; fill with weight 0), so the result is the same
+		bool empty = true;
+		for (float wv : m_loWt[ns].d) if (wv != 0.0f) { empty = false; break; }
+		if (empty) subs.resize(ns);
+	}
+	m_rt[5] = MsSince(tA) - m_rt[0] - m_rt[1];
+	const auto tF = std::chrono::steady_clock::now();
 	if (sdk)
 	{
 		std::vector<Img*> s3(subs.begin(), subs.begin() + ns);
@@ -3058,5 +3325,6 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 		}
 	});
 	m_msRule = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tA).count();
+	m_rt[9] = MsSince(tF) - m_rt[6] - m_rt[7] - m_rt[8];
 	return true;
 }

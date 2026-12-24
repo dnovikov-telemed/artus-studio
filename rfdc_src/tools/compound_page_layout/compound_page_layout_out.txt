@@ -2,7 +2,8 @@ compound_page_layout (TASK_artus_studio_compound_panel.md 4.5): Compound tab off
 === static helpers ===
 PASS: slider position -> value -> position for every position of the 7 sliders
 PASS: struct defaults of AciCompParams = slider defaults (100, 50, 3, 20, 100, 100, 100)
-PASS: Smooth: Pyramid dB, motion comp off, Motion 60 %, Corrected; Sensitivity / Smoothing / Compound checkbox kept
+PASS: Smooth: Pyramid dB, motion comp off, Motion 30 %, Corrected, Sensitivity 50, Smoothing 20; Compound checkbox kept
+PASS: Steady: Pyramid dB, motion comp off, Motion 0 %, Corrected; ini name sharp read as steady
 PASS: Tracking: motion comp on, Motion 100 %
 PASS: SDK original: SDK pyramid, Naive, motion comp off, Motion kept
 PASS: PresetMatches
@@ -27,7 +28,7 @@ font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
   ComboBox          317,  84 -  457, 105  Motion: Center
   Static             10, 118 -  170, 138  Presets:
   Static            170, 118 -  457, 138  Preset: Tracking
-  Button             10, 140 -   96, 166  Sharp
+  Button             10, 140 -   96, 166  Steady
   Button            100, 140 -  186, 166  Smooth
   Button            190, 140 -  276, 166  Tracking
   Button            280, 140 -  366, 166  SDK pyramid
@@ -83,7 +84,7 @@ font MS Shell Dlg 14 px; page = IDD_B_CONTROLS 311 x 433 DLU = 622 x 866 px
   ComboBox          423, 106 -  609, 130  Motion: Center
   Static             13, 149 -  227, 174  Presets:
   Static            227, 149 -  609, 174  Preset: Tracking
-  Button             13, 177 -  128, 210  Sharp
+  Button             13, 177 -  128, 210  Steady
   Button            133, 177 -  248, 210  Smooth
   Button            253, 177 -  368, 210  Tracking
   Button            373, 177 -  488, 210  SDK pyramid
@@ -140,7 +141,7 @@ font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
   ComboBox          317,  84 -  457, 105  Motion: Center
   Static             10, 118 -  170, 138  Presets:
   Static            170, 118 -  457, 138  Preset: Tracking
-  Button             10, 140 -   96, 166  Sharp
+  Button             10, 140 -   96, 166  Steady
   Button            100, 140 -  186, 166  Smooth
   Button            190, 140 -  276, 166  Tracking
   Button            280, 140 -  366, 166  SDK pyramid
@@ -197,7 +198,7 @@ font MS Shell Dlg 11 px; page = IDD_B_CONTROLS 311 x 433 DLU = 467 x 704 px
   ComboBox          317,  84 -  457, 105  Motion: Center
   Static             10, 118 -  170, 138  Presets:
   Static            170, 118 -  457, 138  Preset: Tracking
-  Button             10, 140 -   96, 166  Sharp
+  Button             10, 140 -   96, 166  Steady
   Button            100, 140 -  186, 166  Smooth
   Button            190, 140 -  276, 166  Tracking
   Button            280, 140 -  366, 166  SDK pyramid

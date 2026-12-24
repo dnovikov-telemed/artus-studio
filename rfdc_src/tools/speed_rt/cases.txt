@@ -1,0 +1,4 @@
+# preset threads mc_axial_avg period_ms seconds (TASK_artus_studio_tracking_latency.md)
+Tracking 8 3 22.2 120
+Tracking 8 1 22.2 60
+Steady 8 1 22.2 60

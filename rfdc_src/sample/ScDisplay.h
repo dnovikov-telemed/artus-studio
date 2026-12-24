@@ -36,6 +36,9 @@ struct AciIqGeom
 	// 22.12e (TASK_artus_studio_pc_hilbert.md): RF point of the I+Q (4 - device Hilbert; 3 - Hilbert on the PC, buffer already in the
 	// point 4 layout) and its depth shift, samples (part of ==: a source change = new geometry for FA, calibration, capture)
 	int iqSrc = 4, shift = 0;
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 3.1): arrival time of the sample in SampleCB (ScOwnDisplay::NowUs, us; 0 - unknown),
+	// not part of ==
+	long long tCbUs = 0;
 	bool operator==(const AciIqGeom& o) const { return beams == o.beams && samples == o.samples && pitchBytes == o.pitchBytes && dzMm == o.dzMm && dxMm == o.dxMm && x0Mm == o.x0Mm && xStepMm == o.xStepMm && z0Mm == o.z0Mm && iqSrc == o.iqSrc && shift == o.shift; }
 	bool operator!=(const AciIqGeom& o) const { return !(*this == o); }
 };
@@ -102,6 +105,16 @@ struct AciCompStatus
 	double outMsAvg = 0, outMsMax = 0;  // Output per output (rule + compensation + output, slot)
 	double spanMsLast = 0, spanMsMax = 0;      // age of the oldest angle at an output (newest - oldest subframe time), last / max (slot)
 	int queueMax = 0;                   // longest queue of subframes waiting (slot)
+	// 24.12 (TASK_artus_studio_tracking_latency.md, section 3): input to screen, per picture drawn from a compound output (slot):
+	// latency = shown (after SetDIBitsToDevice) - arrival in SampleCB of the newest subframe in it; picture age before update =
+	// next shown - that arrival; parts: wait in the queue (SampleCB -> start of Intake), compound (Intake + Output), wait for the output
+	// thread, output (LCC, raster, ScInterp render, draw)
+	long long latN = 0;
+	double latMsAvg = 0, latMsMax = 0, latMsP95 = 0, ageMsAvg = 0, ageMsMax = 0, ageMsP95 = 0;
+	double latQueueMs = 0, latCompMs = 0, latWaitMs = 0, latDrawMs = 0;   // means of the parts
+	double outMsP95 = 0, intakeMsP95 = 0;   // 95 % of Output / Intake (slot)
+	int axialAvg = 1;                   // rows averaged into one in the compound (mc_axial_avg with motion compensation)
+	int outRows = 0;                    // rows of the compound output L
 };
 struct AciStatus
 {
@@ -142,6 +155,7 @@ class ScOwnDisplay : public CWnd, public ScFrameSink
 public:
 	ScOwnDisplay();
 	virtual ~ScOwnDisplay();
+	static long long NowUs();                            // 24.12: steady clock of the display (QueryPerformanceCounter), us
 	BOOL CreateDisplay(CWnd* parent, const CRect& rc);  // дочернее окно (скрыто) + поток вывода
 	void Shutdown();                                     // остановить поток (до уничтожения окна)
 	void SetEnabled(bool on);                            // показать/скрыть и рисовать/не рисовать
@@ -331,6 +345,9 @@ private:
 	std::mutex m_avgLock;                   // m_avgL, m_avgGeom, m_avgT, m_avgFresh, m_avgPub, m_fath*
 	std::vector<float> m_avgL;              // last averaged L [L][R]
 	AciIqGeom m_avgGeom; long long m_avgT = 0; bool m_avgFresh = false;
+	long long m_avgCalc0 = 0, m_avgCalc1 = 0;   // 24.12: start / end of the computation of m_avgL in the FA thread (NowUs); arrival - m_avgGeom.tCbUs
+	struct LatAcc { std::vector<double> lat, age, q, comp, wait, draw; };
+	LatAcc m_lat[3];                        // 24.12 latency per slot (under m_cntLock)
 	std::atomic<long long> m_avgSeq{ 0 };   // changed under m_inLock (output thread wait)
 	struct FaPub { int mode = 0; long long frames = 0; double dtMs = 0, alpha = 0, kLo = 0, kHi = 0; };
 	FaPub m_avgPub;
@@ -354,6 +371,7 @@ private:
 	double m_inSum[3] = { 0, 0, 0 }, m_inMax[3] = { 0, 0, 0 }; long long m_inCnt[3] = { 0, 0, 0 };
 	double m_coSum[3] = { 0, 0, 0 }, m_coMax[3] = { 0, 0, 0 }; long long m_coCnt[3] = { 0, 0, 0 };
 	double m_spanMax[3] = { 0, 0, 0 }; int m_qMax[3] = { 0, 0, 0 };
+	std::vector<double> m_coV[3], m_inV[3];     // 24.12: Output / Intake times per slot for the 95 % (at most 20000)
 	std::atomic<long long> m_compLost{ 0 }, m_compSkipped{ 0 }, m_compIntakes{ 0 };
 	static const int kCompQueue = 16;       // subframes waiting for the compound (a slow output: 130 ms = 6 subframes of 22 ms)
 	// 21.12 motion gate: noise profile (under m_aciLock); mean m of the last 5 s, gate time (under m_avgLock);

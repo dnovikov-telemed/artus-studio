@@ -209,13 +209,18 @@ static void HelperChecks()
 	{
 		AciCompParams p; p.gateSens = 70; p.pyrSpeckle = 0.4; p.enabled = false;
 		CScCompPage::PresetApply(CScCompPage::PRESET_SMOOTH, L"", p, nullptr);
-		Check(p.rule == ACI_RULE_PYRAMID_DB && !p.motionComp && p.gateMax == 0.6 && p.geom == ACI_COMP_CORRECTED && p.gateSens == 70 && p.pyrSpeckle == 0.4 && !p.enabled,
-			L"Smooth: Pyramid dB, motion comp off, Motion 60 %, Corrected; Sensitivity / Smoothing / Compound checkbox kept");
+		// 24.12 (TASK_artus_studio_tracking_latency.md, 2): Smooth - Motion 30 %; since 22.12e the presets set the whole set (Sensitivity 50,
+		// Smoothing 20), the Compound checkbox is kept
+		Check(p.rule == ACI_RULE_PYRAMID_DB && !p.motionComp && p.gateMax == 0.3 && p.geom == ACI_COMP_CORRECTED && p.gateSens == 50 && p.pyrSpeckle == 0.2 && !p.enabled,
+			L"Smooth: Pyramid dB, motion comp off, Motion 30 %, Corrected, Sensitivity 50, Smoothing 20; Compound checkbox kept");
+		CScCompPage::PresetApply(CScCompPage::PRESET_STEADY, L"", p, nullptr);
+		Check(p.rule == ACI_RULE_PYRAMID_DB && !p.motionComp && p.gateMax == 0.0 && p.geom == ACI_COMP_CORRECTED && CScCompPage::PresetFromName(L"sharp") == CScCompPage::PRESET_STEADY,
+			L"Steady: Pyramid dB, motion comp off, Motion 0 %, Corrected; ini name sharp read as steady");
 		CScCompPage::PresetApply(CScCompPage::PRESET_TRACKING, L"", p, nullptr);
 		Check(p.motionComp && p.gateMax == 1.0, L"Tracking: motion comp on, Motion 100 %");
 		CScCompPage::PresetApply(CScCompPage::PRESET_SDK_ORIGINAL, L"", p, nullptr);
 		Check(p.rule == ACI_RULE_SDK_PYRAMID && p.geom == ACI_COMP_NAIVE && !p.motionComp && p.gateMax == 1.0, L"SDK original: SDK pyramid, Naive, motion comp off, Motion kept");
-		Check(CScCompPage::PresetMatches(CScCompPage::PRESET_SDK_ORIGINAL, L"", p) && !CScCompPage::PresetMatches(CScCompPage::PRESET_SHARP, L"", p), L"PresetMatches");
+		Check(CScCompPage::PresetMatches(CScCompPage::PRESET_SDK_ORIGINAL, L"", p) && !CScCompPage::PresetMatches(CScCompPage::PRESET_STEADY, L"", p), L"PresetMatches");
 	}
 	// user presets: text round trip, empty, errors
 	{

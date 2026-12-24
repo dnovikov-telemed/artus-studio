@@ -1,6 +1,6 @@
 // ScCompPage.h - tab "Compound" of ArtUs Studio (22.12.2026, C:\rx\tasks\running\TASK_artus_studio_compound_panel.md, section 3).
 // The compound controls moved here from the ACI tab: Compound checkbox, Geometry (Shift+F3), Rule (Ctrl+F3), Motion target;
-// presets Sharp / Smooth / Tracking / SDK pyramid / SDK original / User 1 / User 2 (+ Save), Motion compensation, Show motion,
+// presets Steady (24.12, in place of Sharp) / Smooth / Tracking / SDK pyramid / SDK original / User 1 / User 2 (+ Save), Motion compensation, Show motion,
 // sliders Motion / Sensitivity / Release / Smoothing / Edges / Reflectors / Detail (number next to each, double click = default),
 // Hold to compare (0 deg subframe only while the button is held down), status line.
 // The page only shows values and reports changes; the main window decides (ini, display, header.json, title message + beep).
@@ -25,7 +25,8 @@ class CScCompPage : public CWnd
 {
 public:
 	enum { SL_MOTION = 0, SL_SENS, SL_RELEASE, SL_SMOOTH, SL_EDGES, SL_REFL, SL_DETAIL, SL_COUNT };
-	enum { PRESET_SHARP = 0, PRESET_SMOOTH, PRESET_TRACKING, PRESET_SDK_PYRAMID, PRESET_SDK_ORIGINAL, PRESET_USER1, PRESET_USER2, PRESET_COUNT };
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 2.1): Steady in place of Sharp (first button); the ini name "sharp" is read as steady
+	enum { PRESET_STEADY = 0, PRESET_SMOOTH, PRESET_TRACKING, PRESET_SDK_PYRAMID, PRESET_SDK_ORIGINAL, PRESET_USER1, PRESET_USER2, PRESET_COUNT };
 
 	BOOL CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFont* font);
 	// values on the controls, without notification; preset - title shown as "Preset: <preset>"; modified - settings differ from it
@@ -41,9 +42,9 @@ public:
 	static void SliderApply(AciCompParams& p, int i, int pos);   // position -> value
 	static std::wstring SliderText(int i, int pos);              // "100 %", "50", "3", "0.20" ... (number next to the slider)
 	static bool SliderUsed(const AciCompParams& p, int i);       // false: the slider does not affect the chosen rule (disabled)
-	static const wchar_t* PresetName(int k);          // ini: sharp, smooth, tracking, sdk_pyramid, sdk_original, user1, user2
-	static const wchar_t* PresetTitle(int k);         // Sharp, Smooth, Tracking, SDK pyramid, SDK original, User 1, User 2
-	static int PresetFromName(const wchar_t* s);      // -1 unknown
+	static const wchar_t* PresetName(int k);          // ini: steady, smooth, tracking, sdk_pyramid, sdk_original, user1, user2
+	static const wchar_t* PresetTitle(int k);         // Steady, Smooth, Tracking, SDK pyramid, SDK original, User 1, User 2
+	static int PresetFromName(const wchar_t* s);      // -1 unknown; "sharp" (before 24.12) -> PRESET_STEADY
 	// built-in preset k (0..4): sets the settings it names, the rest of p stays. User presets (5, 6): text from PresetText.
 	// false: user text empty / invalid (err).
 	static bool PresetApply(int k, const std::wstring& userText, AciCompParams& p, std::wstring* err);

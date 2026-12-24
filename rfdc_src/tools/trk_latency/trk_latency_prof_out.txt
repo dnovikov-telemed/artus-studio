@@ -1,0 +1,106 @@
+trk_latency prof (TASK_artus_studio_tracking_latency.md): old = 48bb952 (tools\trk_latency\ref), new = rfdc_src\sample; CPU threads 12
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record vivo : 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+
+== prof: Tracking, time per subframe (Intake + Output of every subframe), ms: mean / 95 % / max; subframes 0..5 warm-up, then 40
+   vivo  ax 1, 1 thread(s): Intake 18.06 / 23.33 / 25.01, Output 79.93 / 95.46 / 104.49 (compensated 33 of 40)
+   vivo  ax 1, 4 thread(s): Intake 11.00 / 12.20 / 12.36, Output 40.37 / 47.62 / 47.93 (compensated 33 of 40)
+      [P = I^2 + Q^2                       ]   0.89 /   1.15 /   1.24
+      [motion detector: blocks + map       ]   0.40 /   0.42 /   0.42
+      [MC: motion grid images              ]   4.62 /   5.37 /   5.59
+      [MC: shift search                    ]   5.41 /   6.35 /   6.50
+      [MC: refinement + misregistration    ]   2.88 /   3.53 /   3.64
+      [MC: row pass (shift, lo sums)       ]  27.34 /  28.56 /  28.74
+      [MC: lo images + pyramid + output    ]  13.99 /  15.09 /  15.78
+        means: maps 0.00, refinement scores 0.86, misregistration 1.98 | lo images + weight pyramids 3.67, fuse fill 0.53, fuse build 5.68, fuse reconstruction 1.75, clamp + output 2.37
+   vivo  ax 1, 6 thread(s): Intake 9.02 / 10.35 / 10.80, Output 30.80 / 36.51 / 38.96 (compensated 33 of 40)
+   vivo  ax 1, 8 thread(s): Intake 7.72 / 8.45 / 9.42, Output 25.05 / 29.46 / 31.32 (compensated 33 of 40)
+      [P = I^2 + Q^2                       ]   0.52 /   0.67 /   0.72
+      [motion detector: blocks + map       ]   0.38 /   0.43 /   0.43
+      [MC: motion grid images              ]   3.96 /   4.53 /   4.84
+      [MC: shift search                    ]   3.17 /   3.64 /   4.06
+      [MC: refinement + misregistration    ]   2.48 /   2.97 /   3.80
+      [MC: row pass (shift, lo sums)       ]  14.50 /  15.15 /  15.61
+      [MC: lo images + pyramid + output    ]  10.17 /  11.23 /  12.61
+        means: maps 0.00, refinement scores 0.65, misregistration 1.81 | lo images + weight pyramids 2.70, fuse fill 0.39, fuse build 4.39, fuse reconstruction 1.04, clamp + output 1.65
+   vivo  ax 2, 8 thread(s): Intake 7.57 / 8.44 / 8.58, Output 18.62 / 21.52 / 23.17 (compensated 33 of 40)
+      [P = I^2 + Q^2                       ]   0.46 /   0.57 /   0.60
+      [motion detector: blocks + map       ]   0.38 /   0.47 /   0.47
+      [MC: motion grid images              ]   3.88 /   4.40 /   4.42
+      [MC: shift search                    ]   3.17 /   3.72 /   3.79
+      [MC: refinement + misregistration    ]   2.40 /   2.84 /   3.12
+      [MC: row pass (shift, lo sums)       ]   7.86 /   8.20 /   8.39
+      [MC: lo images + pyramid + output    ]   9.58 /  10.92 /  12.05
+        means: maps 0.00, refinement scores 0.65, misregistration 1.72 | lo images + weight pyramids 2.73, fuse fill 0.42, fuse build 3.91, fuse reconstruction 1.04, clamp + output 1.47
+   vivo  ax 3, 1 thread(s): Intake 15.76 / 17.91 / 18.50, Output 45.82 / 55.85 / 57.18 (compensated 33 of 40)
+   vivo  ax 3, 4 thread(s): Intake 8.81 / 10.23 / 10.25, Output 22.70 / 27.67 / 28.67 (compensated 33 of 40)
+      [P = I^2 + Q^2                       ]   0.58 /   0.66 /   0.79
+      [motion detector: blocks + map       ]   0.35 /   0.43 /   0.43
+      [MC: motion grid images              ]   3.38 /   3.99 /   4.40
+      [MC: shift search                    ]   4.78 /   5.88 /   5.94
+      [MC: refinement + misregistration    ]   2.34 /   3.18 /   3.31
+      [MC: row pass (shift, lo sums)       ]   9.95 /  11.08 /  11.53
+      [MC: lo images + pyramid + output    ]  12.17 /  13.42 /  14.98
+        means: maps 0.00, refinement scores 0.72, misregistration 1.60 | lo images + weight pyramids 3.12, fuse fill 0.50, fuse build 5.09, fuse reconstruction 1.67, clamp + output 1.80
+   vivo  ax 3, 6 thread(s): Intake 7.80 / 8.58 / 8.75, Output 18.05 / 20.98 / 21.31 (compensated 33 of 40)
+   vivo  ax 3, 8 thread(s): Intake 7.35 / 8.00 / 8.14, Output 16.47 / 18.90 / 19.93 (compensated 33 of 40)
+      [P = I^2 + Q^2                       ]   0.37 /   0.48 /   0.51
+      [motion detector: blocks + map       ]   0.36 /   0.41 /   0.41
+      [MC: motion grid images              ]   3.79 /   4.31 /   4.73
+      [MC: shift search                    ]   3.13 /   3.59 /   3.82
+      [MC: refinement + misregistration    ]   2.44 /   2.81 /   2.95
+      [MC: row pass (shift, lo sums)       ]   5.67 /   5.96 /   6.75
+      [MC: lo images + pyramid + output    ]   9.34 /  10.18 /  11.21
+        means: maps 0.00, refinement scores 0.65, misregistration 1.77 | lo images + weight pyramids 2.65, fuse fill 0.40, fuse build 3.89, fuse reconstruction 1.03, clamp + output 1.37
+   neck  ax 1, 1 thread(s): Intake 15.40 / 19.66 / 20.75, Output 54.87 / 88.06 / 90.57 (compensated 21 of 40)
+   neck  ax 1, 4 thread(s): Intake 8.64 / 10.43 / 11.17, Output 26.60 / 41.54 / 43.81 (compensated 21 of 40)
+      [P = I^2 + Q^2                       ]   0.86 /   1.03 /   1.26
+      [motion detector: blocks + map       ]   0.28 /   0.35 /   0.36
+      [MC: motion grid images              ]   3.32 /   3.84 /   4.45
+      [MC: shift search                    ]   4.32 /   5.97 /   6.08
+      [MC: refinement + misregistration    ]   2.14 /   3.09 /   3.23
+      [MC: row pass (shift, lo sums)       ]  24.22 /  26.69 /  26.72
+      [MC: lo images + pyramid + output    ]  12.15 /  13.33 /  13.53
+        means: maps 0.00, refinement scores 0.67, misregistration 1.45 | lo images + weight pyramids 3.07, fuse fill 0.46, fuse build 4.86, fuse reconstruction 1.59, clamp + output 2.17
+   neck  ax 1, 6 thread(s): Intake 7.84 / 8.82 / 9.76, Output 20.68 / 31.49 / 32.11 (compensated 21 of 40)
+   neck  ax 1, 8 thread(s): Intake 7.12 / 8.04 / 8.34, Output 18.12 / 27.09 / 27.96 (compensated 21 of 40)
+      [P = I^2 + Q^2                       ]   0.47 /   0.60 /   0.64
+      [motion detector: blocks + map       ]   0.35 /   0.39 /   0.45
+      [MC: motion grid images              ]   3.48 /   3.99 /   4.14
+      [MC: shift search                    ]   3.00 /   3.85 /   4.22
+      [MC: refinement + misregistration    ]   2.11 /   2.79 /   2.92
+      [MC: row pass (shift, lo sums)       ]  13.77 /  14.28 /  14.43
+      [MC: lo images + pyramid + output    ]   9.19 /  10.16 /  10.58
+        means: maps 0.00, refinement scores 0.57, misregistration 1.52 | lo images + weight pyramids 2.55, fuse fill 0.39, fuse build 3.67, fuse reconstruction 1.00, clamp + output 1.58
+   neck  ax 2, 8 thread(s): Intake 7.17 / 7.82 / 8.58, Output 14.11 / 20.57 / 22.12 (compensated 21 of 40)
+      [P = I^2 + Q^2                       ]   0.38 /   0.49 /   0.52
+      [motion detector: blocks + map       ]   0.35 /   0.40 /   0.44
+      [MC: motion grid images              ]   3.58 /   4.03 /   4.26
+      [MC: shift search                    ]   3.05 /   3.82 /   4.79
+      [MC: refinement + misregistration    ]   2.13 /   2.85 /   2.93
+      [MC: row pass (shift, lo sums)       ]   7.57 /   8.17 /  10.24
+      [MC: lo images + pyramid + output    ]   9.09 /   9.79 /  10.04
+        means: maps 0.00, refinement scores 0.59, misregistration 1.51 | lo images + weight pyramids 2.72, fuse fill 0.39, fuse build 3.57, fuse reconstruction 0.99, clamp + output 1.42
+   neck  ax 3, 1 thread(s): Intake 14.77 / 18.83 / 19.70, Output 33.94 / 52.59 / 54.86 (compensated 21 of 40)
+   neck  ax 3, 4 thread(s): Intake 8.55 / 10.06 / 10.27, Output 17.64 / 25.83 / 26.37 (compensated 21 of 40)
+      [P = I^2 + Q^2                       ]   0.56 /   0.63 /   0.68
+      [motion detector: blocks + map       ]   0.30 /   0.34 /   0.39
+      [MC: motion grid images              ]   3.30 /   3.77 /   3.97
+      [MC: shift search                    ]   4.54 /   6.19 /   6.41
+      [MC: refinement + misregistration    ]   2.24 /   2.94 /   3.00
+      [MC: row pass (shift, lo sums)       ]   9.84 /  10.37 /  10.58
+      [MC: lo images + pyramid + output    ]  11.96 /  12.97 /  13.34
+        means: maps 0.00, refinement scores 0.68, misregistration 1.54 | lo images + weight pyramids 3.16, fuse fill 0.48, fuse build 4.97, fuse reconstruction 1.62, clamp + output 1.72
+   neck  ax 3, 6 thread(s): Intake 7.41 / 8.29 / 8.68, Output 13.69 / 19.91 / 20.11 (compensated 21 of 40)
+   neck  ax 3, 8 thread(s): Intake 7.13 / 8.26 / 8.50, Output 12.60 / 17.67 / 19.59 (compensated 21 of 40)
+      [P = I^2 + Q^2                       ]   0.33 /   0.43 /   0.60
+      [motion detector: blocks + map       ]   0.35 /   0.43 /   0.45
+      [MC: motion grid images              ]   3.61 /   3.94 /   4.09
+      [MC: shift search                    ]   3.02 /   3.94 /   4.49
+      [MC: refinement + misregistration    ]   2.12 /   2.74 /   2.80
+      [MC: row pass (shift, lo sums)       ]   5.36 /   5.49 /   6.43
+      [MC: lo images + pyramid + output    ]   8.95 /   9.48 /  10.26
+        means: maps 0.00, refinement scores 0.58, misregistration 1.52 | lo images + weight pyramids 2.73, fuse fill 0.38, fuse build 3.60, fuse reconstruction 0.94, clamp + output 1.30
+
+RESULT: ALL CHECKS PASSED (failures 0)

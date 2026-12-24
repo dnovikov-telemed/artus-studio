@@ -1,0 +1,97 @@
+trk_latency cmp (TASK_artus_studio_tracking_latency.md): old = 48bb952 (tools\trk_latency\ref), new = rfdc_src\sample; CPU threads 12
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record vivo : 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+
+== cmp: new vs 48bb952 with the same parameters, 4 threads, every subframe (Intake + Output), z0 from the header for both
+   leeds mean         outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 4.17 / 4.50 ms, new 4.15 / 4.31 ms (mean / 95 %)
+   -> leeds mean: new = 48bb952 bit for bit: OK
+   leeds pyramid_db   outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 14.64 / 15.59 ms, new 14.09 / 15.16 ms (mean / 95 %)
+   -> leeds pyramid_db: new = 48bb952 bit for bit: OK
+   leeds smooth_30    outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 14.89 / 16.15 ms, new 14.56 / 15.27 ms (mean / 95 %)
+   -> leeds smooth_30: new = 48bb952 bit for bit: OK
+   leeds sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.81 / 17.25 ms, new 15.19 / 16.21 ms (mean / 95 %)
+   -> leeds sdk_pyramid: new = 48bb952 bit for bit: OK
+   leeds sdk_original outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 16.30 / 16.87 ms, new 15.89 / 16.31 ms (mean / 95 %)
+   -> leeds sdk_original: new = 48bb952 bit for bit: OK
+   leeds steady       outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.12 / 16.49 ms, new 13.09 / 13.83 ms (mean / 95 %)
+   -> leeds steady: new = 48bb952 bit for bit: OK
+   leeds tracking     outputs  37, bit for bit  37, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 50.36 / 52.93 ms, new 47.07 / 49.81 ms (mean / 95 %)
+         compensated in both 36, of them bit for bit 36; transition / ordinary-rule outputs (changed 24.12) 0
+   -> leeds tracking mc_axial_avg 1: compensated outputs bit for bit: OK
+   vivo  mean         outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 3.75 / 4.26 ms, new 3.78 / 4.18 ms (mean / 95 %)
+   -> vivo mean: new = 48bb952 bit for bit: OK
+   vivo  pyramid_db   outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 13.61 / 14.72 ms, new 12.83 / 14.16 ms (mean / 95 %)
+   -> vivo pyramid_db: new = 48bb952 bit for bit: OK
+   vivo  smooth_30    outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 14.15 / 15.52 ms, new 13.71 / 14.73 ms (mean / 95 %)
+   -> vivo smooth_30: new = 48bb952 bit for bit: OK
+   vivo  sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.31 / 16.95 ms, new 14.87 / 16.30 ms (mean / 95 %)
+   -> vivo sdk_pyramid: new = 48bb952 bit for bit: OK
+   vivo  sdk_original outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.74 / 16.38 ms, new 15.22 / 15.88 ms (mean / 95 %)
+   -> vivo sdk_original: new = 48bb952 bit for bit: OK
+   vivo  steady       outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 14.35 / 15.37 ms, new 12.41 / 13.55 ms (mean / 95 %)
+   -> vivo steady: new = 48bb952 bit for bit: OK
+   vivo  tracking     outputs  37, bit for bit  35, result codes differ 0, max |dL| 33.53479 dB; time per subframe 48bb952 56.12 / 63.60 ms, new 49.37 / 55.28 ms (mean / 95 %)
+         compensated in both 33, of them bit for bit 33; transition / ordinary-rule outputs (changed 24.12) 2
+   -> vivo tracking mc_axial_avg 1: compensated outputs bit for bit: OK
+   neck  mean         outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 3.69 / 4.00 ms, new 3.38 / 3.52 ms (mean / 95 %)
+   -> neck mean: new = 48bb952 bit for bit: OK
+   neck  pyramid_db   outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 13.42 / 14.39 ms, new 12.83 / 13.66 ms (mean / 95 %)
+   -> neck pyramid_db: new = 48bb952 bit for bit: OK
+   neck  smooth_30    outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 12.80 / 13.99 ms, new 12.34 / 13.14 ms (mean / 95 %)
+   -> neck smooth_30: new = 48bb952 bit for bit: OK
+   neck  sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.47 / 15.76 ms, new 14.87 / 15.46 ms (mean / 95 %)
+   -> neck sdk_pyramid: new = 48bb952 bit for bit: OK
+   neck  sdk_original outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 15.02 / 16.89 ms, new 14.63 / 15.47 ms (mean / 95 %)
+   -> neck sdk_original: new = 48bb952 bit for bit: OK
+   neck  steady       outputs  17, bit for bit  17, result codes differ 0, max |dL| 0.00000 dB; time per subframe 48bb952 14.38 / 15.06 ms, new 12.45 / 13.17 ms (mean / 95 %)
+   -> neck steady: new = 48bb952 bit for bit: OK
+   neck  tracking     outputs  37, bit for bit  35, result codes differ 0, max |dL| 33.68590 dB; time per subframe 48bb952 51.68 / 61.08 ms, new 45.73 / 53.48 ms (mean / 95 %)
+         compensated in both 33, of them bit for bit 33; transition / ordinary-rule outputs (changed 24.12) 2
+   -> neck tracking mc_axial_avg 1: compensated outputs bit for bit: OK
+
+== split: Intake -> stage -> Output instances (CopyStateFrom) vs one instance (new code), every subframe
+   leeds mean         outputs  17, bit for bit  17, result codes differ 0
+   -> leeds mean: split = one instance bit for bit: OK
+   leeds pyramid_db   outputs  17, bit for bit  17, result codes differ 0
+   -> leeds pyramid_db: split = one instance bit for bit: OK
+   leeds sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0
+   -> leeds sdk_pyramid: split = one instance bit for bit: OK
+   leeds sdk_original outputs  17, bit for bit  17, result codes differ 0
+   -> leeds sdk_original: split = one instance bit for bit: OK
+   leeds steady       outputs  17, bit for bit  17, result codes differ 0
+   -> leeds steady: split = one instance bit for bit: OK
+   leeds tracking_ax1 outputs  37, bit for bit  37, result codes differ 0
+   -> leeds tracking_ax1: split = one instance bit for bit: OK
+   leeds tracking_ax3 outputs  37, bit for bit  37, result codes differ 0
+   -> leeds tracking_ax3: split = one instance bit for bit: OK
+   vivo  mean         outputs  17, bit for bit  17, result codes differ 0
+   -> vivo mean: split = one instance bit for bit: OK
+   vivo  pyramid_db   outputs  17, bit for bit  17, result codes differ 0
+   -> vivo pyramid_db: split = one instance bit for bit: OK
+   vivo  sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0
+   -> vivo sdk_pyramid: split = one instance bit for bit: OK
+   vivo  sdk_original outputs  17, bit for bit  17, result codes differ 0
+   -> vivo sdk_original: split = one instance bit for bit: OK
+   vivo  steady       outputs  17, bit for bit  17, result codes differ 0
+   -> vivo steady: split = one instance bit for bit: OK
+   vivo  tracking_ax1 outputs  37, bit for bit  37, result codes differ 0
+   -> vivo tracking_ax1: split = one instance bit for bit: OK
+   vivo  tracking_ax3 outputs  37, bit for bit  37, result codes differ 0
+   -> vivo tracking_ax3: split = one instance bit for bit: OK
+   neck  mean         outputs  17, bit for bit  17, result codes differ 0
+   -> neck mean: split = one instance bit for bit: OK
+   neck  pyramid_db   outputs  17, bit for bit  17, result codes differ 0
+   -> neck pyramid_db: split = one instance bit for bit: OK
+   neck  sdk_pyramid  outputs  17, bit for bit  17, result codes differ 0
+   -> neck sdk_pyramid: split = one instance bit for bit: OK
+   neck  sdk_original outputs  17, bit for bit  17, result codes differ 0
+   -> neck sdk_original: split = one instance bit for bit: OK
+   neck  steady       outputs  17, bit for bit  17, result codes differ 0
+   -> neck steady: split = one instance bit for bit: OK
+   neck  tracking_ax1 outputs  37, bit for bit  37, result codes differ 0
+   -> neck tracking_ax1: split = one instance bit for bit: OK
+   neck  tracking_ax3 outputs  37, bit for bit  37, result codes differ 0
+   -> neck tracking_ax3: split = one instance bit for bit: OK
+
+RESULT: ALL CHECKS PASSED (failures 0)

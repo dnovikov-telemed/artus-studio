@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <climits>
+#include <algorithm>
 
 BEGIN_MESSAGE_MAP(ScOwnDisplay, CWnd)
 	ON_WM_PAINT()
@@ -57,6 +58,8 @@ static long long DispNowUs()
 	LARGE_INTEGER c, fq; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&fq);
 	return (c.QuadPart / fq.QuadPart) * 1000000LL + (c.QuadPart % fq.QuadPart) * 1000000LL / fq.QuadPart;
 }
+
+long long ScOwnDisplay::NowUs() { return DispNowUs(); }
 
 ScOwnDisplay::ScOwnDisplay()
 {
@@ -291,6 +294,7 @@ void ScOwnDisplay::ThreadProc()
 	std::shared_ptr<ScMap> aciMap, aciMapNat;
 	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; AciIqGeom emG;
 	std::wstring emNote;
+	long long frCb = 0, frC0 = 0, frC1 = 0, frR0 = 0, prevCb = 0;     // 24.12 latency of the picture being made / of the one on the screen
 	while (!m_stop.load())
 	{
 		std::shared_ptr<ScMap> map;
@@ -348,6 +352,8 @@ void ScOwnDisplay::ThreadProc()
 		}
 		lastDraw = steady_clock::now();
 		std::wstring why;
+		frCb = 0;     // 24.12 latency: set for a picture from a compound / FA thread output (takeAvg) or a live I+Q frame
+		if (aci && takeIq && !redrawOnly) { frCb = iqGeom.tCbUs; frC0 = frC1 = 0; frR0 = DispNowUs(); }
 		if (aci)
 		{
 			// ACI-цепочка: I/Q -> 8 бит на растре reference ([nx][nz], луч-major) -> вывод ScInterp с картой растра reference
@@ -357,6 +363,7 @@ void ScOwnDisplay::ThreadProc()
 				if (!m_avgFresh) continue;          // already taken
 				avgHeld.swap(m_avgL); m_avgFresh = false;
 				avgGeom = m_avgGeom; avgT = m_avgT; avgPub = m_avgPub;
+				frCb = m_avgGeom.tCbUs; frC0 = m_avgCalc0; frC1 = m_avgCalc1; frR0 = DispNowUs();     // 24.12 latency
 				haveAvg = true;
 				gateHeldOn = m_avgGateOn; if (gateHeldOn) gateHeld = m_avgGate;   // 21.12 show_motion
 			}
@@ -575,6 +582,20 @@ void ScOwnDisplay::ThreadProc()
 				HDC dc = m_hWnd ? ::GetDC(m_hWnd) : NULL;
 				if (dc) { BlitBuf(dc, rb.data(), use32 ? o32.data() : nullptr, W, H, bmiT); DrawBanner(dc, W, H); ::ReleaseDC(m_hWnd, dc); }
 				tb = DispNowUs() - t1;
+				if (aci && frCb > 0)
+				{	// 24.12 (TASK_artus_studio_tracking_latency.md, 3.1): shown now; picture age of the previous one = now - its arrival
+					const long long tShow = t1 + tb;
+					std::lock_guard<std::mutex> lc(m_cntLock);
+					for (LatAcc& a : m_lat)
+					{
+						if (a.lat.size() > 20000) continue;
+						a.lat.push_back((tShow - frCb) / 1000.0);
+						if (prevCb > 0 && prevCb < frCb) a.age.push_back((tShow - prevCb) / 1000.0);
+						if (frC0 > 0) { a.q.push_back((frC0 - frCb) / 1000.0); a.comp.push_back((frC1 - frC0) / 1000.0); a.wait.push_back((frR0 - frC1) / 1000.0); }
+						a.draw.push_back((tShow - frR0) / 1000.0);
+					}
+					prevCb = frCb;
+				}
 				std::lock_guard<std::mutex> g(m_outLock);   // только обмен буферов — для WM_PAINT главного потока
 				m_out.swap(rb);
 				if (use32) m_out32.swap(o32);
@@ -776,6 +797,110 @@ void ScOwnDisplay::FaThreadProc()
 	std::vector<double> rOffX, rOffG; int rS = -1; double rDz = 0, rZ0 = 0; int rVer = -1; AciParams rP; bool rPOk = false;
 	AciProfile rCal, rTgt;
 	int qLen = 0;                           // 22.12e: queue length when the subframe was taken
+	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.6): Intake here (every subframe), Output in its own thread (coTh) from the
+	// freshest state: the state after an Intake goes to the stage (ready queue of 1: a newer state replaces the one not taken yet -
+	// output skipped); the output thread finishes the current output, then takes the stage. Publishing of L (FA, m_avgL) - under pubM.
+	AciCompound compStage, compOut;
+	std::mutex stM, pubM; std::condition_variable stCv;
+	bool stFresh = false, coStop = false;
+	struct CoMeta { AciIqGeom g; long long tUs = 0, t0 = 0; bool late = false; AciFaParams fap; int thr = 4, cthr = 4; AciCompParams cp; double fHz = 0; bool hold = false; };
+	CoMeta stMeta;
+	auto publish = [&](std::vector<float>& xl, const AciIqGeom& og, long long tUs, bool late, const AciFaParams& fp, long long t0, long long t1, bool compUsed, int axAvg,
+		const AciGateMap* gm)
+	{	// caller holds pubM
+		const bool faOn = fp.mode != ACI_FA_OFF && fp.order == ACI_FA_BEFORE_LCC;
+		const bool tap = (bool)m_faTap && faOn;
+		if (tap) keep = xl;
+		if (faOn && !late)
+		{
+			if (og != faGeom) { fa.Reset(); faGeom = og; }
+			fa.ProcessL(xl.data(), og.samples, og.beams, og.dzMm, og.dxMm, tUs);
+		}
+		const double levMs = (t1 - t0) / 1000.0, faMs = faOn && !late ? fa.LastMs() : 0.0;
+		if (tap) m_faTap(keep, xl, og, tUs);
+		{
+			std::lock_guard<std::mutex> a(m_avgLock);
+			m_avgL.swap(xl);
+			m_avgGeom = og; m_avgT = tUs; m_avgFresh = true;
+			m_avgCalc0 = t0; m_avgCalc1 = DispNowUs();     // 24.12 latency: computation of this L (intake start of its newest subframe .. now)
+			m_compPub.axialAvg = axAvg; m_compPub.outRows = og.samples;
+			m_avgGateOn = gm != nullptr && compUsed;   // 21.12 show_motion: block map of this frame
+			if (m_avgGateOn) m_avgGate = *gm;
+			m_avgPub.mode = faOn ? fa.Params().mode : ACI_FA_OFF; m_avgPub.frames = faOn ? fa.Frames() : 0; m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
+			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
+			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
+			for (int s = 0; s < 2; s++)
+			{
+				m_fathSum[s] += faMs; if (faMs > m_fathMax[s]) m_fathMax[s] = faMs;
+				m_levSum[s] += levMs; if (levMs > m_levMax[s]) m_levMax[s] = levMs;
+				m_fathCnt[s]++;
+			}
+		}
+		m_faThFrames++;
+		{ std::lock_guard<std::mutex> g(m_inLock); m_avgSeq++; }
+		m_cv.notify_all();
+	};
+	std::thread coTh([&]()
+	{
+		std::vector<float> xo; AciGateMap gm;
+		while (true)
+		{
+			CoMeta m;
+			{
+				std::unique_lock<std::mutex> lk(stM);
+				stCv.wait_for(lk, milliseconds(200), [&] { return coStop || stFresh; });
+				if (coStop) break;
+				if (!stFresh) continue;
+				compOut.SetThreads(stMeta.cthr);
+				compOut.CopyStateFrom(compStage);
+				m = stMeta; stFresh = false;
+			}
+			std::wstring cwhy;
+			const int r = compOut.Output(xo, nullptr, &cwhy);
+			bool gOn = false;
+			{
+				std::lock_guard<std::mutex> a(m_avgLock);
+				AciCompStatus& c = m_compPub;
+				const double sp = compOut.SpanUs() / 1000.0;
+				if (r == 1)
+				{
+					const double om = compOut.OutputMs();
+					for (int s = 0; s < 3; s++)
+					{
+						m_coSum[s] += om; m_coCnt[s]++; if (om > m_coMax[s]) m_coMax[s] = om;
+						if (m_coV[s].size() < 20000) m_coV[s].push_back(om);
+						if (sp > m_spanMax[s]) m_spanMax[s] = sp;
+						m_compSum[s] += compOut.LastMs(); m_compPSum[s] += compOut.LastPMs(); m_compCnt[s]++; m_compOutN[s]++; if (compOut.LastMs() > m_compMax[s]) m_compMax[s] = compOut.LastMs();
+					}
+					c.spanMsLast = sp;
+					c.outputs = compOut.Outputs();
+					c.levelOn = compOut.LevelOn(); c.offsetsOn = compOut.OffsetsOn(); c.note = compOut.CalibNote(); c.problem.clear();
+					c.mcActive = compOut.McActive(); c.mcCorr = compOut.McCorr(); c.mcSpeedMmS = compOut.McSpeedMmS(); c.mcDxMm = compOut.McDxMm(); c.mcDzMm = compOut.McDzMm();
+					c.mcMean = compOut.McMean(); c.cycleMs = compOut.CycleMs();
+					c.z0Mm = m.g.z0Mm;
+					c.mcStep = compOut.McStep(); c.mcMode = compOut.McEstimated() ? compOut.McMode() : 0; c.mcAccepted = compOut.McAccepted();     // 23.12
+					if (m.cp.motionComp) { const double mm = compOut.McMs(); for (int s = 0; s < 3; s++) { m_mcSum[s] += mm; m_mcCnt[s]++; if (mm > m_mcMax[s]) m_mcMax[s] = mm; } }
+					c.ruleUsed = compOut.RuleUsed(); c.centerUsed = compOut.CenterUsed(); c.ruleNote = compOut.RuleNote(); c.sdkGateMean = compOut.SdkGateMean();
+					const double rm = compOut.RuleMs();
+					for (int s = 0; s < 3; s++) { m_ruleSum[s] += rm; m_ruleCnt[s]++; if (rm > m_ruleMax[s]) m_ruleMax[s] = rm; }
+					c.gateActive = compOut.GateActive();
+					c.gateMeanLast = c.gateActive ? compOut.GateMean() : 0.0;
+					m_gateHist.push_back({ m.tUs, c.gateMeanLast });
+					while (!m_gateHist.empty() && (m_gateHist.size() > 2000 || m.tUs - m_gateHist.front().first > 5000000)) m_gateHist.pop_front();
+					double gs = 0; for (const auto& h : m_gateHist) gs += h.second;
+					c.gateMean5s = m_gateHist.empty() ? 0.0 : gs / m_gateHist.size();
+				}
+				else if (r < 0) c.problem = cwhy;
+			}
+			if (r != 1) continue;
+			if (m.cp.gate && m.cp.showMotion && compOut.GateActive()) { compOut.GetGateMap(gm); gOn = gm.Valid(); }
+			AciIqGeom og = m.g;
+			og.samples = compOut.OutS(); og.dzMm = compOut.OutDzMm(); og.z0Mm = compOut.OutZ0Mm();
+			std::lock_guard<std::mutex> pg(pubM);
+			if (m_stop.load()) break;
+			publish(xo, og, m.tUs, m.late, m.fap, m.t0, DispNowUs(), true, AciCompound::AxialFactor(compOut.Params()), gOn ? &gm : nullptr);
+		}
+	});
 	while (!m_stop.load())
 	{
 		FaQItem it;
@@ -796,20 +921,25 @@ void ScOwnDisplay::FaThreadProc()
 			p = m_aciP; fap = m_aciFaP; thr = m_aciThreads;
 			cthr = m_compThreads > 0 ? m_compThreads : m_aciThreads;     // 22.12f [compound] threads (0 - as [aci] threads)
 		}
-		fa.SetThreads(thr);     // 22.12f: FA adaptive before_lcc split over rows (TASK_artus_studio_speed.md)
+		{ std::lock_guard<std::mutex> pg(pubM); fa.SetThreads(thr); }     // 22.12f: FA adaptive before_lcc split over rows (TASK_artus_studio_speed.md)
 		// 18.12: the thread also runs for the compound (steered subframes arrive), with FA off or after_gray
 		const bool compAct = m_compActive.load();
 		const bool faOn = fap.mode != ACI_FA_OFF && fap.order == ACI_FA_BEFORE_LCC;
-		if (compAct != compWas) { if (!compAct) comp.Reset(L"compound not active (no steered subframes or compound off)"); compWas = compAct; }
-		if (!m_faThOn.load() || (!faOn && !compAct)) { fa.Reset(); recycle(); continue; }
+		if (compAct != compWas)
+		{
+			if (!compAct) { comp.Reset(L"compound not active (no steered subframes or compound off)"); std::lock_guard<std::mutex> sg(stM); stFresh = false; }
+			compWas = compAct;
+		}
+		if (!m_faThOn.load() || (!faOn && !compAct)) { { std::lock_guard<std::mutex> pg(pubM); fa.Reset(); } recycle(); continue; }
 		const bool frozen = m_frozen.load();
 		const bool late = frozen && it.tUs > m_frozenAtUs.load() + 200000;     // Cine: shown (compound), not averaged
 		if (late && !compAct) { m_faCineSkip++; recycle(); continue; }
 		if (it.buf.size() < (size_t)it.g.pitchBytes * it.g.beams || it.g.beams < 2 || it.g.samples < 2) { recycle(); continue; }
 		if (faOn)
 		{
+			std::lock_guard<std::mutex> pg(pubM);
 			if (fap != fa.Params()) fa.SetParams(fap);
-			if ((!frozen && m_faResetTh.exchange(false)) || it.g != faGeom) { fa.Reset(); faGeom = it.g; }
+			if (!frozen && m_faResetTh.exchange(false)) fa.Reset();     // 24.12: the geometry check is at ProcessL (grid of the L given)
 		}
 		const long long t0 = DispNowUs();
 		AciInput in;
@@ -833,11 +963,14 @@ void ScOwnDisplay::FaThreadProc()
 			if (it.g.beamX && (int)it.g.beamX->size() == in.R) cs.beamX = it.g.beamX->data();
 			if (cp.rule != ACI_RULE_MEAN)
 			{	// 22.12b row offsets for the pyramid rules (recomputed on a new geometry, profiles, gain, DR or TGC)
+				// 24.12: on the rows of the compound (mc_axial_avg: S / f rows, dz f, z0 + dz (f - 1) / 2)
+				const int fAx = AciCompound::AxialFactor(cp);
+				const int eS = in.L / fAx; const double eDz = it.g.dzMm * fAx, eZ0 = it.g.z0Mm + it.g.dzMm * (fAx - 1) / 2.0;
 				int ver;
 				{ std::lock_guard<std::mutex> g(m_aciLock); ver = m_aciProfVer; if (ver != rVer) { rCal = m_aciCal; rTgt = m_aciTgt; } }
-				if (ver != rVer || in.L != rS || it.g.dzMm != rDz || it.g.z0Mm != rZ0 || !rPOk || !(p == rP))
+				if (ver != rVer || eS != rS || eDz != rDz || eZ0 != rZ0 || !rPOk || !(p == rP))
 				{
-					rVer = ver; rS = in.L; rDz = it.g.dzMm; rZ0 = it.g.z0Mm; rP = p; rPOk = true;
+					rVer = ver; rS = eS; rDz = eDz; rZ0 = eZ0; rP = p; rPOk = true;
 					rOffX.clear(); rOffG.clear();
 					if (rCal.Valid() && rTgt.Valid())
 					{
@@ -859,100 +992,60 @@ void ScOwnDisplay::FaThreadProc()
 			const bool hold = m_compHold.load();      // 22.12d Hold to compare (Compound tab)
 			if (hold != comp.HoldZero()) comp.SetHoldZero(hold);
 			// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): every subframe is taken (Intake: P, level, gate / compensation state of its
-			// angle); the output (rule, compensation) only for the newest one: a newer subframe already waiting -> output skipped
+			// angle); 24.12 (4.6): the output (rule, compensation) in the output thread from the freshest state (stage of 1)
 			const int ri = comp.Intake(cs, it.tUs, &cwhy);
 			m_compIntakes++;
-			bool more = false;
-			{ std::lock_guard<std::mutex> q(m_fqLock); more = !m_fq.empty(); }
-			const bool skip = ri == 0 && more;
-			if (skip) m_compSkipped++;
-			const int r = ri < 0 ? -1 : (skip ? 0 : comp.Output(x, nullptr, &cwhy));
+			const int pre = ri < 0 ? -1 : comp.OutputReady(&cwhy);
+			if (pre == 1)
+			{
+				bool was;
+				{
+					std::lock_guard<std::mutex> sg(stM);
+					was = stFresh;
+					compStage.CopyStateFrom(comp);
+					stMeta.g = it.g; stMeta.tUs = it.tUs; stMeta.t0 = t0; stMeta.late = late; stMeta.fap = fap; stMeta.thr = thr; stMeta.cthr = cthr;
+					stMeta.cp = cp; stMeta.fHz = fHz; stMeta.hold = hold;
+					stFresh = true;
+				}
+				stCv.notify_one();
+				if (was) m_compSkipped++;      // the state not taken by the output thread is replaced: output skipped
+			}
 			{
 				std::lock_guard<std::mutex> a(m_avgLock);
 				AciCompStatus& c = m_compPub;
-				{	// 22.12e intake / output counters and times (slots 0..2)
-					const double im = comp.IntakeMs(), sp = comp.SpanUs() / 1000.0;
+				{	// 22.12e intake counters and times (slots 0..2); the output ones - in the output thread
+					const double im = comp.IntakeMs();
 					for (int s = 0; s < 3; s++)
 					{
 						m_compSubN[s]++; m_inSum[s] += im; m_inCnt[s]++; if (im > m_inMax[s]) m_inMax[s] = im;
+						if (m_inV[s].size() < 20000) m_inV[s].push_back(im);
 						if (qLen > m_qMax[s]) m_qMax[s] = qLen;
-						if (r == 1)
-						{
-							const double om = comp.OutputMs();
-							m_coSum[s] += om; m_coCnt[s]++; if (om > m_coMax[s]) m_coMax[s] = om;
-							if (sp > m_spanMax[s]) m_spanMax[s] = sp;
-						}
 					}
-					if (r == 1) c.spanMsLast = sp;
 				}
-				c.geom = cp.geom; c.angles = comp.AnglesDeg(); c.freqHz = fHz; c.outputs = comp.Outputs(); c.waiting = comp.Waiting(); c.resets = comp.Resets(); c.lastReset = comp.LastReset();
-				if (r == 1) { c.levelOn = comp.LevelOn(); c.offsetsOn = comp.OffsetsOn(); c.note = comp.CalibNote(); c.problem.clear(); for (int s = 0; s < 3; s++) { m_compSum[s] += comp.LastMs(); m_compPSum[s] += comp.LastPMs(); m_compCnt[s]++; m_compOutN[s]++; if (comp.LastMs() > m_compMax[s]) m_compMax[s] = comp.LastMs(); } }
+				c.geom = cp.geom; c.angles = comp.AnglesDeg(); c.freqHz = fHz; c.waiting = comp.Waiting(); c.resets = comp.Resets(); c.lastReset = comp.LastReset();
 				// 22.12d motion compensation state (TASK_artus_studio_compound_panel.md)
 				c.mcOn = cp.motionComp; c.holdZero = hold;
-				if (r == 1)
-				{
-					c.mcActive = comp.McActive(); c.mcCorr = comp.McCorr(); c.mcSpeedMmS = comp.McSpeedMmS(); c.mcDxMm = comp.McDxMm(); c.mcDzMm = comp.McDzMm();
-					c.mcMean = comp.McMean(); c.cycleMs = comp.CycleMs();
-					c.z0Mm = it.g.z0Mm;
-					c.mcStep = comp.McStep(); c.mcMode = comp.McEstimated() ? comp.McMode() : 0; c.mcAccepted = comp.McAccepted();     // 23.12
-					if (cp.motionComp) { const double mm = comp.McMs(); for (int s = 0; s < 3; s++) { m_mcSum[s] += mm; m_mcCnt[s]++; if (mm > m_mcMax[s]) m_mcMax[s] = mm; } }
-				}
-				else if (r == 2) c.noZero++;
-				else if (r < 0) c.problem = cwhy;
-				// 21.12 motion gate: state, mean m of the last 5 s, time
+				if (pre == 2) c.noZero++;
+				else if (pre < 0) c.problem = cwhy;
+				// 21.12 motion gate: state, time
 				c.gateOn = cp.gate; c.gateNoise = comp.NoiseOn(); c.gateNoiseBlocks = comp.GateNoiseBlocks(); c.gateBlocks = comp.GateBlocks();
-				// 22.12b compound rules: parameters, rule of the last output, time of the rule part
+				// 22.12b compound rules: parameters
 				c.rule = cp.rule; c.gateTarget = cp.gateTarget; c.gateMax = cp.gateMax;
-				if (r == 1)
-				{
-					c.ruleUsed = comp.RuleUsed(); c.centerUsed = comp.CenterUsed(); c.ruleNote = comp.RuleNote(); c.sdkGateMean = comp.SdkGateMean();
-					const double rm = comp.RuleMs();
-					for (int s = 0; s < 3; s++) { m_ruleSum[s] += rm; m_ruleCnt[s]++; if (rm > m_ruleMax[s]) m_ruleMax[s] = rm; }
-				}
 				if (cp.gate)
 					for (int s = 0; s < 3; s++) { m_gateSum[s] += comp.GateMs(); m_gateCnt[s]++; if (comp.GateMs() > m_gateMax[s]) m_gateMax[s] = comp.GateMs(); }
-				if (r == 1)
-				{
-					c.gateActive = comp.GateActive();
-					c.gateMeanLast = c.gateActive ? comp.GateMean() : 0.0;
-					m_gateHist.push_back({ it.tUs, c.gateMeanLast });
-				}
-				while (!m_gateHist.empty() && (m_gateHist.size() > 2000 || it.tUs - m_gateHist.front().first > 5000000)) m_gateHist.pop_front();
-				double gs = 0; for (const auto& h : m_gateHist) gs += h.second;
-				c.gateMean5s = m_gateHist.empty() ? 0.0 : gs / m_gateHist.size();
 			}
-			if (r == 1 && cp.gate && cp.showMotion && comp.GateActive()) { comp.GetGateMap(gmap); gmapOn = gmap.Valid(); }
-			if (r == 0 || r < 0) { recycle(); continue; }     // set of angles not complete yet / error: no new frame
-			compUsed = r == 1;                                 // r == 2: no 0 deg subframe in the set - the subframe alone
+			if (pre != 2) { recycle(); continue; }     // output in the output thread / set of angles not complete yet / error
+			// pre == 2: no 0 deg subframe in the set - the subframe alone (below)
 		}
 		if (!compUsed) lev.LevelL(in, p, x);
 		const long long t1 = DispNowUs();
 		recycle();
-		const bool tap = (bool)m_faTap && faOn;
-		if (tap) keep = x;
-		if (faOn && !late) fa.ProcessL(x.data(), in.L, in.R, in.dzMm, in.dxMm, it.tUs);
-		const double levMs = (t1 - t0) / 1000.0, faMs = faOn && !late ? fa.LastMs() : 0.0;
-		if (tap) m_faTap(keep, x, it.g, it.tUs);
-		{
-			std::lock_guard<std::mutex> a(m_avgLock);
-			m_avgL.swap(x);
-			m_avgGeom = it.g; m_avgT = it.tUs; m_avgFresh = true;
-			m_avgGateOn = gmapOn && compUsed;   // 21.12 show_motion: block map of this frame
-			if (m_avgGateOn) m_avgGate = gmap;
-			m_avgPub.mode = faOn ? fa.Params().mode : ACI_FA_OFF; m_avgPub.frames = faOn ? fa.Frames() : 0; m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
-			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
-			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
-			for (int s = 0; s < 2; s++)
-			{
-				m_fathSum[s] += faMs; if (faMs > m_fathMax[s]) m_fathMax[s] = faMs;
-				m_levSum[s] += levMs; if (levMs > m_levMax[s]) m_levMax[s] = levMs;
-				m_fathCnt[s]++;
-			}
-		}
-		m_faThFrames++;
-		{ std::lock_guard<std::mutex> g(m_inLock); m_avgSeq++; }
-		m_cv.notify_all();
+		std::lock_guard<std::mutex> pg(pubM);
+		publish(x, it.g, it.tUs, late, fap, t0, t1, false, 1, nullptr);
 	}
+	{ std::lock_guard<std::mutex> sg(stM); coStop = true; }
+	stCv.notify_all();
+	coTh.join();
 }
 
 // 15.12d A2
@@ -1026,6 +1119,10 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 			s.intakeMsAvg = m_inCnt[slot] ? m_inSum[slot] / m_inCnt[slot] : 0; s.intakeMsMax = m_inMax[slot];
 			s.outMsAvg = m_coCnt[slot] ? m_coSum[slot] / m_coCnt[slot] : 0; s.outMsMax = m_coMax[slot];
 			s.spanMsMax = m_spanMax[slot]; s.queueMax = m_qMax[slot];
+			{	// 24.12: 95 % of Output / Intake
+				auto p95 = [](std::vector<double>& v) { if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); const double r = v[(std::min)(v.size() - 1, (size_t)std::floor(0.95 * (v.size() - 1) + 0.5))]; v.clear(); return r; };
+				s.outMsP95 = p95(m_coV[slot]); s.intakeMsP95 = p95(m_inV[slot]);
+			}
 			m_inSum[slot] = 0; m_inMax[slot] = 0; m_inCnt[slot] = 0; m_coSum[slot] = 0; m_coMax[slot] = 0; m_coCnt[slot] = 0; m_spanMax[slot] = 0; m_qMax[slot] = 0;
 			s.mcMsAvg = m_mcCnt[slot] ? m_mcSum[slot] / m_mcCnt[slot] : 0; s.mcMsMax = m_mcMax[slot];
 			m_mcSum[slot] = 0; m_mcMax[slot] = 0; m_mcCnt[slot] = 0;
@@ -1044,6 +1141,16 @@ AciCompStatus ScOwnDisplay::GetCompStatus(int slot)
 	s.steeredIn = m_compSteerIn.load();
 	s.ignored = m_compIgnored.load();
 	s.subIn = m_compIntakes.load(); s.outSkipped = m_compSkipped.load(); s.subLost = m_compLost.load();   // 22.12e
+	{	// 24.12 (TASK_artus_studio_tracking_latency.md, 3.2): input to screen since the previous call of this slot
+		LatAcc a;
+		{ std::lock_guard<std::mutex> lc(m_cntLock); std::swap(a, m_lat[slot]); }
+		auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
+		auto pct = [](std::vector<double> v, double p) { if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); return v[(std::min)(v.size() - 1, (size_t)std::floor(p * (v.size() - 1) + 0.5))]; };
+		s.latN = (long long)a.lat.size();
+		s.latMsAvg = mean(a.lat); s.latMsMax = a.lat.empty() ? 0.0 : *std::max_element(a.lat.begin(), a.lat.end()); s.latMsP95 = pct(a.lat, 0.95);
+		s.ageMsAvg = mean(a.age); s.ageMsMax = a.age.empty() ? 0.0 : *std::max_element(a.age.begin(), a.age.end()); s.ageMsP95 = pct(a.age, 0.95);
+		s.latQueueMs = mean(a.q); s.latCompMs = mean(a.comp); s.latWaitMs = mean(a.wait); s.latDrawMs = mean(a.draw);
+	}
 	const long long su = m_compSteerUs.load();
 	s.steerAgoS = su > 0 ? (DispNowUs() - su) / 1e6 : -1.0;
 	return s;
@@ -1255,6 +1362,7 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 			}
 			else if (!compQ && m_fq.size() >= 3) { m_fqFree.push_back(std::move(m_fq.front().buf)); m_fq.pop_front(); m_faDropped++; }
 			FaQItem it; it.buf.swap(b); it.g = g; it.tUs = tNow;
+			if (it.g.tCbUs <= 0) it.g.tCbUs = tNow;     // 24.12: no SampleCB time (tests) - arrival here
 			m_fq.push_back(std::move(it));
 			m_faQueued++;
 		}
@@ -1265,6 +1373,7 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 		if (!lk.owns_lock()) { m_iqLastUs = tNow; return; }
 		m_iq.assign(buf, buf + need);
 		m_iqGeom = g;
+		if (m_iqGeom.tCbUs <= 0) m_iqGeom.tCbUs = tNow;     // 24.12
 		m_iqSeq++;
 		m_iqT = tNow;
 		m_iqLastUs = m_iqT;
