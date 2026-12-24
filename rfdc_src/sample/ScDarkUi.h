@@ -27,7 +27,8 @@ namespace ScDarkUi
 		COLORREF bg = RGB(37, 37, 38), ctl = RGB(51, 51, 55), border = RGB(63, 63, 70);
 		COLORREF text = RGB(200, 200, 200), value = RGB(215, 215, 215), accent = RGB(90, 120, 150);
 		COLORREF disabled = RGB(130, 130, 135);     // 16.12: ui_text_disabled
-		bool operator==(const Palette& o) const { return bg == o.bg && ctl == o.ctl && border == o.border && text == o.text && value == o.value && accent == o.accent && disabled == o.disabled; }
+		COLORREF warn = RGB(222, 168, 72), error = RGB(232, 96, 86);   // 24.12c: ui_warn, ui_error - message line (warnings / recording, errors); not muted
+		bool operator==(const Palette& o) const { return bg == o.bg && ctl == o.ctl && border == o.border && text == o.text && value == o.value && accent == o.accent && disabled == o.disabled && warn == o.warn && error == o.error; }
 		bool operator!=(const Palette& o) const { return !(*this == o); }
 	};
 	void SetPalette(const Palette& p);  // new brushes; call Apply again (or Redraw) to repaint

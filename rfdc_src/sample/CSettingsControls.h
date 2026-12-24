@@ -43,6 +43,8 @@ public:
 	afx_msg void OnRendererChange();
 	void SetRenderer(int active, const wchar_t* msg);
 	CStatic m_lRend, m_lRendSt; CComboBox m_cbRend;
+	CStatic m_lSys;            // 24.12c (TASK_artus_studio_fa_single.md, item 8): CPU, cores, SIMD, threads, GPU, driver
+	void UpdateSys();
 
 	int current_cine_size_mb;
 	CEdit cine_size_edit;

@@ -527,7 +527,7 @@ namespace
 			::DefSubclassProc(h, msg, w, l);                 // the program may set its own text colour (e.g. red warning)
 			const COLORREF t = ::GetTextColor(dc);
 			const bool plain = t == RGB(0, 0, 0) || t == ::GetSysColor(COLOR_WINDOWTEXT) || t == ::GetSysColor(COLOR_BTNTEXT) || t == ::GetSysColor(COLOR_GRAYTEXT);
-			COLORREF tc = plain ? g_p.text : ScDarkUi::Mute(t);
+			COLORREF tc = plain ? g_p.text : (t == g_p.warn || t == g_p.error) ? t : ScDarkUi::Mute(t);   // 24.12c: message line colours as they are
 			if (msg == WM_CTLCOLORSTATIC && plain && IsBig((HFONT)::SendMessageW((HWND)l, WM_GETFONT, 0, 0))) tc = g_p.value;
 			if (t == ::GetSysColor(COLOR_GRAYTEXT) || !::IsWindowEnabled((HWND)l)) tc = g_p.disabled;     // 16.12 item 3
 			::SetTextColor(dc, tc);

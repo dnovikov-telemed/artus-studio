@@ -161,6 +161,9 @@ public:
 	double LastAlpha() const { return m_alpha; }
 	double LastMs() const { return m_ms; }
 	FaStats AdStats() const { return m_ad.Stats(); }
+	// 24.12c (TASK_artus_studio_fa_single.md, item 4): motion flags of the adaptive mode (1 - m > T), FrameAverager layout:
+	// ProcessL - [L][R] (rows = depth samples), Process (after gray) - [nx][nz]; valid after a frame of the adaptive mode
+	const std::vector<uint8_t>& AdMotion() const { return m_ad.Motion(); }
 	const std::vector<float>& TradState() const { return m_y; }
 private:
 	AciFaParams m_p;

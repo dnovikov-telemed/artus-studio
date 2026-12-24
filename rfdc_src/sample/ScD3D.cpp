@@ -154,11 +154,31 @@ struct ScD3DOut::Impl
 			}
 		}
 		if (!Gdi(gdi, err)) return false;
-		const HRESULT hr = sc->Present(0, 0);
-		if (FAILED(hr)) { wchar_t b[96]; swprintf_s(b, L"Present failed (0x%08X)", (unsigned)hr); if (err) *err = b; return false; }
+		HRESULT hr = sc->Present(0, 0);
+		presents++;
+		if (s_loseAfter > 0 && presents == s_loseAfter) hr = DXGI_ERROR_DEVICE_REMOVED;      // test: simulated device loss
+		if (FAILED(hr))
+		{
+			wchar_t b[160];
+			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+			{
+				const HRESULT why = dev->GetDeviceRemovedReason();
+				swprintf_s(b, L"graphics device lost: %s, reason 0x%08X%s", hr == DXGI_ERROR_DEVICE_RESET ? L"DXGI_ERROR_DEVICE_RESET" : L"DXGI_ERROR_DEVICE_REMOVED",
+					(unsigned)why, s_loseAfter > 0 && presents == s_loseAfter ? L" (simulated, ini [test] d3d_lose_after)" : L"");
+			}
+			else swprintf_s(b, L"Present failed (0x%08X)", (unsigned)hr);
+			if (err) *err = b;
+			return false;
+		}
 		return true;
 	}
+	long long presents = 0;
+	static bool s_warp;
+	static int s_loseAfter;
 };
+bool ScD3DOut::Impl::s_warp = false;
+int ScD3DOut::Impl::s_loseAfter = 0;
+void ScD3DOut::TestSet(bool warp, int loseAfter) { Impl::s_warp = warp; Impl::s_loseAfter = loseAfter; }
 
 ScD3DOut::ScD3DOut() : d(new Impl) {}
 ScD3DOut::~ScD3DOut() {}
@@ -172,12 +192,22 @@ bool ScD3DOut::Init(HWND hwnd, std::wstring* err)
 	if (!hwnd) { if (err) *err = L"no window"; return false; }
 	const D3D_FEATURE_LEVEL lv[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
 	D3D_FEATURE_LEVEL got{};
-	HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 3, D3D11_SDK_VERSION, &d->dev, &got, &d->ctx);
+	const bool warp = Impl::s_warp;
+	HRESULT hr = D3D11CreateDevice(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 3, D3D11_SDK_VERSION, &d->dev, &got, &d->ctx);
 	if (FAILED(hr)) { wchar_t b[96]; swprintf_s(b, L"D3D11CreateDevice failed (0x%08X)", (unsigned)hr); if (err) *err = b; d.reset(new Impl); return false; }
 	ComPtr<IDXGIDevice1> xd; ComPtr<IDXGIAdapter> ad; ComPtr<IDXGIFactory> f;
 	if (FAILED(d->dev.As(&xd)) || FAILED(xd->GetAdapter(&ad)) || FAILED(ad->GetParent(IID_PPV_ARGS(&f)))) { if (err) *err = L"DXGI factory not found"; d.reset(new Impl); return false; }
 	xd->SetMaximumFrameLatency(1);
-	{ DXGI_ADAPTER_DESC a{}; if (SUCCEEDED(ad->GetDesc(&a))) d->adapter = a.Description; }
+	{
+		DXGI_ADAPTER_DESC a{}; if (SUCCEEDED(ad->GetDesc(&a))) d->adapter = a.Description;
+		LARGE_INTEGER v{}; wchar_t b[128];
+		const wchar_t* fl = got >= D3D_FEATURE_LEVEL_11_0 ? L"11_0" : got >= D3D_FEATURE_LEVEL_10_1 ? L"10_1" : L"10_0";
+		if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &v)))
+			swprintf_s(b, L", feature level %s, driver %u.%u.%u.%u", fl, HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart));
+		else swprintf_s(b, L", feature level %s", fl);
+		d->adapter += b;
+		if (warp) d->adapter += L", WARP (ini [test] d3d_warp=1)";
+	}
 	RECT rc{}; ::GetClientRect(hwnd, &rc);
 	DXGI_SWAP_CHAIN_DESC s{};
 	s.BufferDesc.Width = (std::max)(1L, rc.right - rc.left); s.BufferDesc.Height = (std::max)(1L, rc.bottom - rc.top);

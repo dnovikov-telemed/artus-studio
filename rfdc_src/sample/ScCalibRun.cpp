@@ -124,6 +124,7 @@ void CsampleDlg::ScCalMsg(const std::wstring& s, bool error, bool beep)
 	m_sc_title_hold = GetTickCount64() + 6000;
 	::SetTimer(CDialog::m_hWnd, kCalTitleTimer, 6000, &CsampleDlg::ScTitleTimerProc);
 	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(s.c_str());
+	ScMsgLine(s, error ? SC_MSG_ERROR : SC_MSG_INFO);     // 24.12c (TASK_artus_studio_fa_single.md, item 7): message line
 	if (beep || error) MessageBeep(error ? MB_ICONHAND : MB_OK);
 	SYSTEMTIME t; GetLocalTime(&t);
 	if (m_cal.Running() || error) m_cal.log.push_back(CalTs(t, false) + L" " + (error ? L"ERROR: " : L"") + s);

@@ -292,6 +292,7 @@ void ScOwnDisplay::ThreadProc()
 	AciIqGeom avgGeom; long long avgT = 0; FaPub avgPub;
 	bool haveAvg = false, lastLiveFromAvg = false;
 	AciGateMap gateHeld; bool gateHeldOn = false;   // 21.12 motion gate block map of the held averaged frame (show_motion)
+	std::vector<uint8_t> faMotHeld; bool faMotHeldOn = false;   // 24.12c: adaptive FA motion flags [L][R] of the held averaged frame (F3)
 	std::shared_ptr<ScMap> aciMap, aciMapNat;
 	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; AciIqGeom emG;
 	std::wstring emNote;
@@ -415,6 +416,7 @@ void ScOwnDisplay::ThreadProc()
 				frCb = m_avgGeom.tCbUs; frC0 = m_avgCalc0; frC1 = m_avgCalc1; frR0 = DispNowUs();     // 24.12 latency
 				haveAvg = true;
 				gateHeldOn = m_avgGateOn; if (gateHeldOn) gateHeld = m_avgGate;   // 21.12 show_motion
+				faMotHeldOn = m_avgFaMotOn; if (faMotHeldOn) faMotHeld.swap(m_avgFaMot);   // 24.12c F3 of the adaptive FA
 			}
 			const bool frozen = m_frozen.load();
 			if (frozen != wasFrozen) { cineN = 0; wasFrozen = frozen; }
@@ -521,6 +523,29 @@ void ScOwnDisplay::ThreadProc()
 								flags[(size_t)ix * nz + iz] = gateHeld.M[(size_t)kz[iz] * gateHeld.nbx + qx[ix]] > 0.5f ? 1 : 0;
 						flagsP = nz; flagKind = 1;
 					}
+					// 24.12c (TASK_artus_studio_fa_single.md, item 4): F3 motion map of the adaptive FA in the ACI chain (red, as the
+					// native FA): before LCC - flags [L][R] of the averaged L, nearest I+Q sample of every raster point; after gray -
+					// flags of the FA of this thread, already [nx][nz]. The show_motion map of the compound gate has priority.
+					else if (m_motionMap.load() && fap.mode == ACI_FA_ADAPTIVE && !single)
+					{
+						if (useL && faMotHeldOn && faMotHeld.size() == (size_t)curG.samples * curG.beams && curG.dzMm > 0 && curG.dxMm > 0 && fap.order == ACI_FA_BEFORE_LCC)
+						{
+							const double fz = dzO / curG.dzMm, fx = dxO / curG.dxMm;
+							std::vector<int> kz(nz), qx(nx);
+							for (int iz = 0; iz < nz; iz++) kz[iz] = (std::min)(curG.samples - 1, (std::max)(0, (int)std::lround(iz * fz)));
+							for (int ix = 0; ix < nx; ix++) qx[ix] = (std::min)(curG.beams - 1, (std::max)(0, (int)std::lround(ix * fx)));
+							flags.assign((size_t)nx * nz, 0);
+							for (int ix = 0; ix < nx; ix++)
+								for (int iz = 0; iz < nz; iz++)
+									flags[(size_t)ix * nz + iz] = faMotHeld[(size_t)kz[iz] * curG.beams + qx[ix]];
+							flagsP = nz; flagKind = 0;
+						}
+						else if (fap.order == ACI_FA_AFTER_GRAY && aciFa.Params().mode == ACI_FA_ADAPTIVE && aciFa.Frames() > 0 && aciFa.AdMotion().size() == (size_t)nx * nz)
+						{
+							flags = aciFa.AdMotion();
+							flagsP = nz; flagKind = 0;
+						}
+					}
 				}
 				else if (eok) { why = L"ACI: raster map not built - " + emNote; eok = false; }
 			}
@@ -540,14 +565,14 @@ void ScOwnDisplay::ThreadProc()
 					{	// 18.12: compound + FA after_gray (in this thread)
 						m_aciSt.faMode = aciFa.Params().mode; m_aciSt.faOrder = ACI_FA_AFTER_GRAY; m_aciSt.faFrames = aciFa.Frames();
 						m_aciSt.faDtMs = aciFa.LastDtMs(); m_aciSt.faAlpha = aciFa.LastAlpha();
-						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; }
-						else m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha();
+						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; m_aciSt.faMotionPct = as.motionPct; }
+						else { m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha(); m_aciSt.faMotionPct = -1; }
 					}
 					else if (takeAvg)
 					{
 						// 15.12d: state of the FA thread for the frame shown
 						m_aciSt.faMode = avgPub.mode; m_aciSt.faOrder = ACI_FA_BEFORE_LCC; m_aciSt.faFrames = avgPub.frames;
-						m_aciSt.faDtMs = avgPub.dtMs; m_aciSt.faAlpha = avgPub.alpha; m_aciSt.faKLo = avgPub.kLo; m_aciSt.faKHi = avgPub.kHi;
+						m_aciSt.faDtMs = avgPub.dtMs; m_aciSt.faAlpha = avgPub.alpha; m_aciSt.faKLo = avgPub.kLo; m_aciSt.faKHi = avgPub.kHi; m_aciSt.faMotionPct = avgPub.motionPct;
 					}
 					else if (!fromAvg)
 					{
@@ -555,8 +580,8 @@ void ScOwnDisplay::ThreadProc()
 						m_aciSt.faOrder = aciFa.Params().order;
 						m_aciSt.faFrames = m_aciSt.single ? 0 : aciFa.Frames();
 						m_aciSt.faDtMs = aciFa.LastDtMs(); m_aciSt.faAlpha = aciFa.LastAlpha();
-						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; }
-						else m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha();
+						if (aciFa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = aciFa.AdStats(); m_aciSt.faKLo = as.kLo; m_aciSt.faKHi = as.kHi; m_aciSt.faMotionPct = m_aciSt.single ? -1 : as.motionPct; }
+						else { m_aciSt.faKLo = m_aciSt.faKHi = aciFa.LastAlpha(); m_aciSt.faMotionPct = -1; }
 					}
 					m_aciSt.nz = nz; m_aciSt.nx = nx; m_aciSt.outDz = chain.OutDzMm(); m_aciSt.outDx = chain.OutDxMm(); m_aciSt.g = curG;
 					m_aciSt.mapNote = emNote;
@@ -781,6 +806,19 @@ void ScOwnDisplay::SetBanner(const std::wstring& text, int ms)
 	m_cv.notify_all();
 }
 
+// 24.12c (TASK_artus_studio_fa_single.md, item 7): small gray note in the lower left corner of the image (the message line of the
+// main window is not visible); no large text over the picture
+void ScOwnDisplay::SetCornerNote(const std::wstring& text, int ms)
+{
+	{
+		std::lock_guard<std::mutex> g(m_bannerLock);
+		m_corner = text;
+		m_cornerUntil = GetTickCount64() + (unsigned long long)(std::max)(ms, 0);
+	}
+	if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE);
+	m_cv.notify_all();
+}
+
 void ScOwnDisplay::SetStripOverlay(bool on, double x1Mm, double x2Mm, const std::wstring& text, COLORREF color)
 {
 	// window columns found here (caller's thread, no lock held) - DrawBanner runs under m_outLock and must not take m_inLock
@@ -814,11 +852,12 @@ int ScOwnDisplay::StripPixel(double xMm)
 
 void ScOwnDisplay::DrawBanner(HDC dc, int w, int h)
 {
-	std::wstring t;
+	std::wstring t, ct;
 	bool so = false; double sx1 = 0, sx2 = 0; std::wstring st; COLORREF sc = 0;
 	{
 		std::lock_guard<std::mutex> g(m_bannerLock);
 		if (GetTickCount64() < m_bannerUntil) t = m_banner;
+		if (GetTickCount64() < m_cornerUntil) ct = m_corner;
 		so = m_stripOn; sx1 = m_stripX1; sx2 = m_stripX2; st = m_stripText; sc = m_stripColor;
 	}
 	if (so && dc && w > 0 && h > 0)
@@ -844,6 +883,18 @@ void ScOwnDisplay::DrawBanner(HDC dc, int w, int h)
 			::TextOutW(dc, x, y, st.c_str(), (int)st.size());
 			::SelectObject(dc, of); ::DeleteObject(f);
 		}
+	}
+	if (!ct.empty() && dc && w > 0 && h > 0)
+	{	// 24.12c: corner note - small gray text, no background box
+		const int fh = (std::max)(12, (std::min)(h / 45, 16));
+		HFONT f = ::CreateFontW(-fh, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+		HGDIOBJ of = ::SelectObject(dc, f);
+		::SetBkMode(dc, TRANSPARENT);
+		::SetTextColor(dc, RGB(150, 150, 150));
+		SIZE sz{}; ::GetTextExtentPoint32W(dc, ct.c_str(), (int)ct.size(), &sz);
+		::TextOutW(dc, fh / 2, h - sz.cy - fh / 2, ct.c_str(), (int)ct.size());
+		::SelectObject(dc, of); ::DeleteObject(f);
 	}
 	if (t.empty() || !dc || w <= 0 || h <= 0) return;
 	const int fh = (std::max)(24, (std::min)(h / 8, w / 6));
@@ -942,8 +993,11 @@ void ScOwnDisplay::FaThreadProc()
 			m_avgGateOn = gm != nullptr && compUsed;   // 21.12 show_motion: block map of this frame
 			if (m_avgGateOn) m_avgGate = *gm;
 			m_avgPub.mode = faOn ? fa.Params().mode : ACI_FA_OFF; m_avgPub.frames = faOn ? fa.Frames() : 0; m_avgPub.dtMs = fa.LastDtMs(); m_avgPub.alpha = fa.LastAlpha();
-			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; }
-			else m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha();
+			if (fa.Params().mode == ACI_FA_ADAPTIVE) { const FaStats as = fa.AdStats(); m_avgPub.kLo = as.kLo; m_avgPub.kHi = as.kHi; m_avgPub.motionPct = faOn ? as.motionPct : -1; }
+			else { m_avgPub.kLo = m_avgPub.kHi = fa.LastAlpha(); m_avgPub.motionPct = -1; }
+			// 24.12c (TASK_artus_studio_fa_single.md, item 4): motion map (F3) of the adaptive FA before LCC - flags of this L
+			m_avgFaMotOn = faOn && !late && fa.Params().mode == ACI_FA_ADAPTIVE && m_motionMap.load() && fa.AdMotion().size() == (size_t)og.samples * og.beams;
+			if (m_avgFaMotOn) m_avgFaMot = fa.AdMotion();
 			for (int s = 0; s < 2; s++)
 			{
 				m_fathSum[s] += faMs; if (faMs > m_fathMax[s]) m_fathMax[s] = faMs;
@@ -1502,6 +1556,17 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 		m_iqLastUs = m_iqT;
 	}
 	m_cv.notify_one();
+}
+
+// 24.12c (TASK_artus_studio_fa_single.md, item 3): status line of the Frame Averaging tab, ~2 times a second; no timing slot is reset
+AciStatus ScOwnDisplay::GetAciFaLive()
+{
+	std::lock_guard<std::mutex> g(m_aciLock);
+	AciStatus s = m_aciSt;
+	s.on = m_aciOn.load();
+	s.faThread = m_faThOn.load();
+	s.iqIn = m_iqIn.load();
+	return s;
 }
 
 AciStatus ScOwnDisplay::GetAciStatus(int slot)

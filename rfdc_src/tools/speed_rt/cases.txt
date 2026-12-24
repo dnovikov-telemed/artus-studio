@@ -1,12 +1,14 @@
-# preset threads mc_axial_avg period_ms seconds [simd auto|sse2] [cpus 0=all|N] [axial_avg 1..3] [renderer gdi|d3d11|d3d11check] [max_fps] [aci threads] (TASK_artus_studio_speed2.md)
-# results\speed2\rt_after (24.12 21:20); rt_after2: Steady 4 / Tracking 4 / Tracking 8 without the affinity, 40 s
-Steady 8 1 22.2 120 auto 0 1 d3d11 60 4
-Tracking 8 3 22.2 120 auto 0 1 d3d11 60 4
-Steady 8 1 22.2 60 auto 0 1 gdi 60 4
-Tracking 8 3 22.2 60 auto 0 1 gdi 60 4
-Steady 4 1 22.2 60 auto 4 1 d3d11 60 4
-Tracking 4 3 22.2 60 auto 4 1 d3d11 60 4
-Steady 8 1 22.2 60 auto 0 2 d3d11 60 4
-Steady 8 1 22.2 60 auto 0 3 d3d11 60 4
-Steady 8 1 22.2 20 auto 0 1 d3d11check 60 4
-Tracking 8 3 22.2 20 auto 0 1 d3d11check 60 4
+# preset threads mc_axial_avg period_ms seconds [simd auto|sse2] [cpus 0=all|N] [axial_avg 1..3] [renderer gdi|d3d11|d3d11check] [max_fps] [aci threads] [fa off|trad1..3|adaptive] [map 0|1] [test -|warp|loseN]
+# 24.12c (TASK_artus_studio_fa_single.md): FA modes of the ACI chain in the live path, 4 CPUs, WARP vs CPU picture, simulated device loss; results\fa_single\rt
+Steady 8 1 22.2 30 auto 0 1 gdi 60 4 off 0 -
+Steady 8 1 22.2 30 auto 0 1 gdi 60 4 trad3 0 -
+Steady 8 1 22.2 30 auto 0 1 gdi 60 4 adaptive 1 -
+Tracking 8 3 22.2 30 auto 0 1 gdi 60 4 off 0 -
+Tracking 8 3 22.2 30 auto 0 1 gdi 60 4 trad3 0 -
+Tracking 8 3 22.2 30 auto 0 1 gdi 60 4 adaptive 1 -
+Tracking 8 3 22.2 30 sse2 0 1 gdi 60 4 adaptive 0 -
+Steady 4 1 22.2 30 auto 4 1 gdi 60 4 adaptive 0 -
+Tracking 4 3 22.2 30 auto 4 1 gdi 60 4 adaptive 0 -
+Tracking 4 3 22.2 30 auto 8 1 gdi 60 4 adaptive 0 -
+Steady 8 1 22.2 20 auto 0 1 d3d11check 60 4 adaptive 0 warp
+Steady 8 1 22.2 20 auto 0 1 d3d11 60 4 adaptive 0 lose200

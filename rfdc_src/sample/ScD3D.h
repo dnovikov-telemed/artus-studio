@@ -21,7 +21,11 @@ public:
 	~ScD3DOut();
 	bool Init(HWND hwnd, std::wstring* err);          // device, swap chain on hwnd, shaders; false - err says why
 	bool Ok() const;
-	std::wstring Adapter() const;                     // adapter name (log)
+	std::wstring Adapter() const;                     // adapter name, feature level, driver version (log)
+	// 24.12c (TASK_artus_studio_fa_single.md, item 8): test hooks, set before Init (ini [test] / tests only):
+	// warp - the Microsoft software rasterizer instead of the hardware adapter; loseAfter > 0 - Present number loseAfter
+	// returns DXGI_ERROR_DEVICE_REMOVED (simulated device loss)
+	static void TestSet(bool warp, int loseAfter);
 	// in: 8 bit, beam j at in[j * m.pitch], point i; map, kernel (ScKernel), palette (256 RGBQUAD);
 	// gdi: drawn on the back buffer after the picture (banner, strip), may be empty; rb: if not null - the picture (BGRA, map width x
 	// height) read back before the GDI part (tests)

@@ -90,6 +90,9 @@
     <ClCompile Include="ScD3D.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ScSysInfo.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="AciSimdAvx2.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -36,6 +36,12 @@ BOOL CSettingsControls::OnInitDialog()
 		const int r = glob ? glob->ScRendererActive() : 0;
 		m_cbRend.SetCurSel(r);
 		m_lRendSt.SetWindowText(r ? L"in use: Direct3D 11" : L"in use: GDI");
+		// 24.12c (TASK_artus_studio_fa_single.md, item 8): this computer - CPU, cores, SIMD path, threads, GPU, driver
+		CRect d(7, 194, 300, 240);
+		MapDialogRect(&d);
+		m_lSys.Create(L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, d, this);
+		if (f) m_lSys.SetFont(f);
+		UpdateSys();
 	}
 	return TRUE;
 }
@@ -54,6 +60,15 @@ void CSettingsControls::SetRenderer(int active, const wchar_t* msg)
 	std::wstring t = active == 1 ? L"in use: Direct3D 11" : L"in use: GDI";
 	if (msg && *msg) { t += L" - "; t += msg; }
 	m_lRendSt.SetWindowText(t.c_str());
+	UpdateSys();
+}
+
+void CSettingsControls::UpdateSys()
+{
+	if (!m_lSys.GetSafeHwnd() || !glob) return;
+	const std::wstring s = glob->ScSysLine(true);
+	CString old; m_lSys.GetWindowText(old);
+	if (old != s.c_str()) m_lSys.SetWindowText(s.c_str());
 }
 
 void CSettingsControls::OnClose()

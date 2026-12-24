@@ -141,6 +141,7 @@ struct AciStatus
 	double faDtMs = 0, faAlpha = 0;     // last interval between acquisition frames and weight of the new frame (adaptive: kmin)
 	int faOrder = 0;                    // 15.12c: ACI_FA_BEFORE_LCC / ACI_FA_AFTER_GRAY of the last frame
 	double faKLo = 0, faKHi = 0;        // 15.12c adaptive: min / max weight of the new frame
+	double faMotionPct = -1;            // 24.12c adaptive: moving samples (m > T) in the last frame, % (-1 - not adaptive)
 	bool fromAvg = false;               // 15.12c: frozen frame recomputed from the stored averaged L (before_lcc)
 	int avgMode = 0; long long avgFrames = 0;   // mode and frames of that averaged L
 	long long cineFrames = 0;           // I/Q frames received while frozen (Cine), shown one by one without averaging
@@ -212,9 +213,11 @@ public:
 	bool WantsIq() const { return (m_on.load() && m_aciOn.load()) || m_calibLeft.load() > 0 || m_grabLeft.load() > 0; }
 	void OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g);   // поток RF: только копия под try_lock
 	AciStatus GetAciStatus(int slot);                      // slot 0 — вкладка/лог, 1 — резерв
+	AciStatus GetAciFaLive();                              // 24.12c: frame averaging fields of the last frame only (no timing reset; FA tab status)
 	// 15.12d tests (tools\fa_rate): called in the FA thread for every averaged frame: L given to FA, averaged L, geometry, time, us
 	void SetFaTap(std::function<void(const std::vector<float>& inL, const std::vector<float>& avgL, const AciIqGeom& g, long long tUs)> f) { m_faTap = f; }
-	void SetBanner(const std::wstring& text, int ms);       // 15.12: large text on the image for ms (e.g. "LCC ON" after F12)
+	void SetBanner(const std::wstring& text, int ms);       // 15.12: large text on the image for ms (e.g. "LCC ON" after F12); 24.12c: only with ini [display] messages=overlay
+	void SetCornerNote(const std::wstring& text, int ms);   // 24.12c: small gray text in the lower left corner for ms (message line not visible)
 	// 18.12d (TASK_artus_studio_calib_strip.md): calibration strip on the image - two vertical lines at x1, x2 mm (lateral, from the
 	// centre of the array, as ScMap::lineXmm) and a text line in the colour given; on = false removes it
 	void SetStripOverlay(bool on, double x1Mm, double x2Mm, const std::wstring& text, COLORREF color);
@@ -375,8 +378,9 @@ private:
 	struct LatAcc { std::vector<double> lat, age, q, comp, wait, draw; };
 	LatAcc m_lat[3];                        // 24.12 latency per slot (under m_cntLock)
 	std::atomic<long long> m_avgSeq{ 0 };   // changed under m_inLock (output thread wait)
-	struct FaPub { int mode = 0; long long frames = 0; double dtMs = 0, alpha = 0, kLo = 0, kHi = 0; };
+	struct FaPub { int mode = 0; long long frames = 0; double dtMs = 0, alpha = 0, kLo = 0, kHi = 0, motionPct = -1; };
 	FaPub m_avgPub;
+	std::vector<uint8_t> m_avgFaMot; bool m_avgFaMotOn = false;   // 24.12c: motion flags [L][R] of the adaptive FA for this L (F3), under m_avgLock
 	double m_fathSum[2] = { 0, 0 }, m_fathMax[2] = { 0, 0 }, m_levSum[2] = { 0, 0 }, m_levMax[2] = { 0, 0 }; long long m_fathCnt[2] = { 0, 0 };
 	std::function<void(const std::vector<float>&, const std::vector<float>&, const AciIqGeom&, long long)> m_faTap;
 	AciShot m_shot;                        // under m_aciLock   // 15.12c: time of Freeze (I/Q frames within 200 ms after it - still live)
@@ -413,6 +417,7 @@ private:
 	std::mutex m_bannerLock;
 	std::wstring m_banner;
 	unsigned long long m_bannerUntil = 0;
+	std::wstring m_corner; unsigned long long m_cornerUntil = 0;   // 24.12c corner note, under m_bannerLock
 	bool m_stripOn = false; double m_stripX1 = -1, m_stripX2 = -1; std::wstring m_stripText; COLORREF m_stripColor = 0;   // 18.12d, under m_bannerLock: window columns (-1 none)
 	int StripPixel(double xMm);             // 18.12d: window column of a lateral position (current map), -1 unknown
 	bool m_bannerShown = false;            // output thread: banner was drawn on the last frame

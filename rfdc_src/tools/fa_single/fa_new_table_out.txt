@@ -1,0 +1,53 @@
+fa_single new table (TASK_artus_studio_fa_single.md): rfdc_src\sample (current); CPU threads 12, SIMD AVX2
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+
+== table: FA before LCC on the compound L (defaults [aci_fa]: Traditional 3 tau 50 ms; Adaptive tau 0.20 s, threshold 2.34 dB, window 1.00 mm)
+   change = mean |L_k - L_(k-1)| over the zone between adjacent outputs, dB (outputs 2.. of the record);
+   moving = Adaptive: share of samples with m > T (FaStats motionPct), mean; weight = new-frame weight: Adaptive kMean, Traditional alpha
+   rec   preset   mode          outputs    dL 5-15   dL 35-45  moving%  weight   dt ms
+   -- neck: 20 subframes, depth 2.0..50.0 mm, 22.2 ms apart
+   neck  Steady   Off                17      2.996      1.444        -       1       -
+   neck  Steady   Traditional 3      17      1.718      0.699        -   0.359    22.2
+   neck  Steady   Adaptive           17      2.234      0.389     38.2   0.270    22.2
+   neck  Tracking Off                17      3.929      1.890        -       1       -
+   neck  Tracking Traditional 3      17      1.773      0.679        -   0.359    22.2
+   neck  Tracking Adaptive           17      2.849      0.381     42.0   0.312    22.2
+   -- leeds: 20 subframes, depth 0.0..50.0 mm, 36.0 ms apart
+   leeds Steady   Off                17      0.018      0.319        -       1       -
+   leeds Steady   Traditional 3      17      0.011      0.200        -   0.513    36.0
+   leeds Steady   Adaptive           17      0.004      0.077      0.0   0.164    36.0
+   leeds Tracking Off                17      0.015      0.272        -       1       -
+   leeds Tracking Traditional 3      17      0.009      0.170        -   0.513    36.0
+   leeds Tracking Adaptive           17      0.003      0.065      0.0   0.164    36.0
+
+== Adaptive threshold sweep (thr_adaptive_db; tau 0.20 s, window 1.00 mm), both records, both presets
+   rec   preset   threshold     outputs    dL 5-15   dL 35-45  moving%  weight   dt ms
+   neck  Steady   1.00 dB            17      2.804      1.055     77.3   0.601    22.2
+   neck  Steady   2.34 dB            17      2.234      0.389     38.2   0.270    22.2
+   neck  Steady   3.00 dB            17      2.006      0.335     26.9   0.216    22.2
+   neck  Steady   4.00 dB            17      1.745      0.302     17.8   0.173    22.2
+   neck  Steady   5.00 dB            17      1.555      0.287     12.8   0.151    22.2
+   neck  Steady   6.00 dB            17      1.409      0.279      9.7   0.137    22.2
+   neck  Steady   8.00 dB            17      1.193      0.271      6.1   0.122    22.2
+   neck  Tracking 1.00 dB            17      3.701      1.340     90.8   0.733    22.2
+   neck  Tracking 2.34 dB            17      2.849      0.381     42.0   0.312    22.2
+   neck  Tracking 3.00 dB            17      2.500      0.319     30.5   0.244    22.2
+   neck  Tracking 4.00 dB            17      2.095      0.282     20.2   0.190    22.2
+   neck  Tracking 5.00 dB            17      1.813      0.265     14.4   0.162    22.2
+   neck  Tracking 6.00 dB            17      1.604      0.256     10.8   0.144    22.2
+   neck  Tracking 8.00 dB            17      1.302      0.248      6.5   0.125    22.2
+   leeds Steady   1.00 dB            17      0.004      0.077      0.6   0.165    36.0
+   leeds Steady   2.34 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Steady   3.00 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Steady   4.00 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Steady   5.00 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Steady   6.00 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Steady   8.00 dB            17      0.004      0.077      0.0   0.164    36.0
+   leeds Tracking 1.00 dB            17      0.003      0.065      0.1   0.164    36.0
+   leeds Tracking 2.34 dB            17      0.003      0.065      0.0   0.164    36.0
+   leeds Tracking 3.00 dB            17      0.003      0.065      0.0   0.164    36.0
+   leeds Tracking 4.00 dB            17      0.003      0.065      0.0   0.164    36.0
+   leeds Tracking 5.00 dB            17      0.003      0.065      0.0   0.164    36.0
+   leeds Tracking 6.00 dB            17      0.003      0.065      0.0   0.164    36.0
+   leeds Tracking 8.00 dB            17      0.003      0.065      0.0   0.164    36.0

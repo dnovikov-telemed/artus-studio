@@ -43,6 +43,7 @@
 #include "ScRfWin.h"         // C:\rx 16.12: full-frame RF window while the ACI chain is on
 #include "ScAciCompat.h"     // C:\rx 17.12: old names ([edan] sections, edan_raster, old target file) after the ACI rename
 #include "ScCalibRun.h"      // C:\rx 18.12: Calibration tab (passes, set folder, active.json)
+#include "ScSysInfo.h"       // 24.12c: CPU / GPU of this computer (TASK_artus_studio_fa_single.md, item 8)
 #include "AciHilbert.h"      // C:\rx 22.12e: Hilbert on the PC for RF point 3 (TASK_artus_studio_pc_hilbert.md)
 
 #include <iostream>
@@ -472,8 +473,31 @@ private:
 	FaParams m_fa_preset[3];
 	void ScFaLoadIni(const wchar_t* why);
 	void ScFaSaveIni();
-	void ScFaApply(const wchar_t* why, const wchar_t* msg);	// параметры -> вывод ScInterp, вкладка, ini; msg — видимое сообщение (или NULL)
+	void ScFaApply(const wchar_t* why, const wchar_t* msg, bool log = true);	// параметры -> вывод ScInterp, вкладка, ini; msg — видимое сообщение (или NULL)
 	std::wstring ScFaMetricsText(bool forLog);
+	// 24.12c (TASK_artus_studio_fa_single.md): one Frame Averaging tab for the picture on the screen, slider log once per stop, messages
+	void ScFaLogParams(const wchar_t* why);
+	void ScFaPageSync();                     // tab: ACI on -> [aci_fa] controls, off -> [fa]
+	std::wstring ScAciFaLiveText();          // status line of the tab (ACI picture)
+	std::wstring ScFaMapMsg(const wchar_t* why);
+	void ScFaSliderMoved(bool aci, bool released);
+	void ScFaSliderLog(const wchar_t* why);
+	static void CALLBACK ScFaSlTimerProc(HWND, UINT, UINT_PTR, DWORD);
+	bool m_fa_sl_aci = false, m_fa_sl_nat = false;
+	enum { SC_MSG_INFO = 0, SC_MSG_WARN = 1, SC_MSG_ERROR = 2, SC_MSG_REC_START = 3, SC_MSG_REC_END = 4 };
+	CStatic m_lblMsg;                        // 5th status line under the image: messages of the program (ini [display] messages)
+	int m_msg_level = 0; ULONGLONG m_msg_until = 0;
+	bool m_msg_overlay = false, m_msg_init = false;   // ini [display] messages=overlay: banners on the image as before
+public:   // 24.12c: ScSysLine for the Settings tab
+	std::wstring m_simd_ini = L"auto";                // ini [aci] simd (auto | avx2 | sse2) - item 8
+	int m_thr_comp = 0, m_thr_aci = 4;                // threads in use (compound, ACI chain) - item 8
+	std::wstring ScSysLine(bool shortForm);           // CPU, cores, SIMD path, GPU, driver, output (log / Settings tab)
+	std::string ScSysJson();                          // header.json block "system"
+	void ScMsgLine(const std::wstring& text, int level);              // the message line only (title set by the caller)
+	void ScMsg(const std::wstring& text, int level, bool beep);       // title + message line (+ beep)
+	void ScBanner(const std::wstring& text);                          // large text on the image - only with messages=overlay
+	void ScMsgTick(ULONGLONG now);
+	COLORREF ScMsgColor() const;
 	void ScFaTick();						// раз в 200 мс: метрики на вкладке (0,5 с), [FA] в лог (2 с)
 	ULONGLONG m_fa_metrics_t = 0, m_fa_log_t = 0, m_fa_zlog_t = 0;
 	double m_fa_ms_avg = 0, m_fa_ms_max = 0, m_fa_log_sum = 0, m_fa_log_max = 0; long long m_fa_log_cnt = 0;
@@ -615,6 +639,7 @@ private:
 	std::string ScLccJson();						// block lcc for header.json (UTF-8)
 	std::string ScDeviceJson();						// block device for header.json (main thread only: SDK calls)
 	std::string m_device_meta_json;					// under m_aci_meta_lock (read in StopRfWrite)
+	std::string m_sys_meta_json;					// 24.12c: block system, under m_aci_meta_lock
 	std::string m_lcc_meta_json;					// under m_aci_meta_lock
 	ULONGLONG m_lcc_banner_until = 0;				// repaint the image when the F12 banner expires
 	ULONGLONG m_device_json_t = 0;

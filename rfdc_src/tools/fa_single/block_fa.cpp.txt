@@ -1,0 +1,298 @@
+// 24.12c (TASK_artus_studio_fa_single.md): [fa] - frame averaging of the native picture; the Frame Averaging tab acts on the picture
+// on the screen (ACI on: [aci_fa], ScFaPageSync); slider moves are logged once, 250 ms after the last step (ScFaSliderMoved)
+void CsampleDlg::ScFaApply(const wchar_t* why, const wchar_t* msg, bool log)
+{
+	ScWdScope wd_(L"ScFaApply (FA parameters, ini, title)");
+	m_own.SetFaParams(m_fa);
+	m_fa = m_own.GetFaParams();             // with the range limits
+	m_own.SetMotionMap(m_fa_map);
+	m_fa_page.SetValues(m_fa, m_fa_map);
+	for (int i = 0; i < 3; i++)
+	{
+		wchar_t b[64];
+		if (m_fa.mode == 0) swprintf_s(b, L"tau %.2f, T %.0f lev., %.2f mm", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
+		else swprintf_s(b, L"tau %.2f, T %.1f sigma_t, %.2f mm", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
+		m_fa_page.SetPresetText(i, b);
+	}
+	ScFaPageSync();
+	ScFaSaveIni();
+	if (log) ScFaLogParams(why);
+	if (msg) ScMsg(msg, SC_MSG_INFO, true);
+}
+
+void CsampleDlg::ScFaLogParams(const wchar_t* why)
+{
+	if (m_fa.mode == 0)
+		ScLog(L"[FA] [%s] native FA %s: mode simple, tau %.2f s, T %.0f levels, window %.2f mm; motion map %s", why, m_fa.on ? L"ON" : L"off",
+			m_fa.tauS, m_fa.thrLevels, m_fa.winMm, m_fa_map ? L"on" : L"off");
+	else
+		ScLog(L"[FA] [%s] native FA %s: mode %s, tau %.2f s, T %.1f sigma_t, window %.2f mm; motion map %s", why, m_fa.on ? L"ON" : L"off",
+			ScFaModeName(m_fa.mode), m_fa.tauS, m_fa.thr, m_fa.winMm, m_fa_map ? L"on" : L"off");
+}
+
+// 24.12c: the tab shows the controls of the picture on the screen (ACI on: [aci_fa]; off: [fa]); called on every ACI / ACI FA change
+void CsampleDlg::ScFaPageSync()
+{
+	if (m_fa_page.GetSafeHwnd()) m_fa_page.SetAci(m_aci_on, m_aci_fa);
+}
+
+// 24.12c item 6: a slider move applies at once; the log line (and the ini write) - once, 250 ms after the last step or at release
+static const UINT_PTR kScFaSlTimer = 0x5C31;
+void CALLBACK CsampleDlg::ScFaSlTimerProc(HWND h, UINT, UINT_PTR id, DWORD)
+{
+	::KillTimer(h, id);
+	CsampleDlg* dlg = (CsampleDlg*)CWnd::FromHandlePermanent(h);
+	if (dlg) dlg->ScFaSliderLog(L"slider stopped 250 ms");
+}
+
+void CsampleDlg::ScFaSliderMoved(bool aci, bool released)
+{
+	if (aci) m_fa_sl_aci = true; else m_fa_sl_nat = true;
+	if (released) { ScFaSliderLog(L"slider released"); return; }
+	::SetTimer(CDialog::m_hWnd, kScFaSlTimer, 250, &CsampleDlg::ScFaSlTimerProc);
+}
+
+void CsampleDlg::ScFaSliderLog(const wchar_t* why)
+{
+	::KillTimer(CDialog::m_hWnd, kScFaSlTimer);
+	if (m_fa_sl_aci)
+	{
+		m_fa_sl_aci = false;
+		ScLog(L"[ACI] [Frame Averaging tab, %s] ini [aci_fa]: %s", why, ScAciFaParamStr().c_str());
+		ScIni::FlushSoon();
+		ScMsgLine(L"Frame averaging (ACI picture): " + ScAciFaStr().substr(17), SC_MSG_INFO);
+	}
+	if (m_fa_sl_nat)
+	{
+		m_fa_sl_nat = false;
+		ScFaLogParams(why);
+		ScIni::FlushSoon();
+		wchar_t b[200];
+		if (m_fa.mode == 0) swprintf_s(b, L"Frame averaging (native picture): tau %.2f s, T %.0f levels, window %.2f mm", m_fa.tauS, m_fa.thrLevels, m_fa.winMm);
+		else swprintf_s(b, L"Frame averaging (native picture): tau %.2f s, T %.1f sigma_t, window %.2f mm", m_fa.tauS, m_fa.thr, m_fa.winMm);
+		ScMsgLine(b, SC_MSG_INFO);
+	}
+}
+
+// F3 / motion map checkbox: text of the message (native picture, or the ACI picture - Adaptive only)
+std::wstring CsampleDlg::ScFaMapMsg(const wchar_t* why)
+{
+	std::wstring m = std::wstring(why) + L": motion map ";
+	if (!m_fa_map) return m + L"off";
+	if (!m_aci_on) return m + L"ON - red where the frame difference D > T (native picture, frame averaging " + (m_fa.on ? L"on)" : L"off - turn it on: Shift+F2)");
+	if (m_aci_fa.mode == ACI_FA_ADAPTIVE) return m + L"ON - red where the adaptive frame averaging of the ACI chain sees motion (m > T)";
+	return m + L"on - shown with ACI frame averaging Adaptive only (now " + AciFaModeTitle(m_aci_fa.mode) + L"; Shift+F12)";
+}
+
+LRESULT CsampleDlg::OnScFa(WPARAM w, LPARAM l)
+{
+	ScWdScope wd_(L"OnScFa (Frame Averaging tab)");
+	CString s;
+	const wchar_t* unit = m_fa.mode == 0 ? L"levels" : L"sigma_t";
+	switch (w)
+	{
+	case 1:     // [fa] sliders (lParam 1 - released)
+	{
+		if (l == 0)
+		{
+			FaParams p = m_fa_page.GetValues();
+			m_fa.tauS = p.tauS; m_fa.thr = p.thr; m_fa.thrLevels = p.thrLevels; m_fa.winMm = p.winMm;
+			ScFaApply(L"slider", NULL, false);
+		}
+		ScFaSliderMoved(false, l != 0);
+		break;
+	}
+	case 2:     // load a set
+		if (l >= 0 && l < 3)
+		{
+			m_fa.tauS = m_fa_preset[l].tauS; m_fa.winMm = m_fa_preset[l].winMm;
+			if (m_fa.mode == 0) m_fa.thrLevels = m_fa_preset[l].thr; else m_fa.thr = m_fa_preset[l].thr;
+			s.Format(L"Frame averaging (native picture): set %c loaded - tau %.2f s, T %.1f %s, window %.2f mm", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
+			ScFaApply(L"set", s);
+		}
+		break;
+	case 3:     // save to a set
+		if (l >= 0 && l < 3)
+		{
+			m_fa_preset[l] = m_fa; m_fa_preset[l].on = true; m_fa_preset[l].thr = ScFaThrOf(m_fa);
+			s.Format(L"Frame averaging (native picture): set %c saved in sc_interp.ini - tau %.2f s, T %.1f %s, window %.2f mm", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
+			ScFaApply(L"save set", s);
+		}
+		break;
+	case 4:     // [fa] checkbox
+		m_fa.on = l != 0;
+		ScFaApply(L"checkbox", m_fa.on ? (m_own_on ? L"Frame averaging (native picture) ON" : L"Frame averaging (native picture) on - works with the ScInterp output (F4), which is off now")
+		                               : L"Frame averaging (native picture) off - ScInterp output without averaging");
+		break;
+	case 5:     // motion map
+		m_fa_map = l != 0;
+		ScFaApply(L"motion map", ScFaMapMsg(L"checkbox").c_str());
+		break;
+	case 10:    // 24.12c: [aci_fa] mode list of this tab (lParam ACI_FA_*) - the same as the list of the ACI tab
+		if (l >= 0 && l < ACI_FA_MODES) { m_aci_fa.mode = (int)l; ScAciFaApply(L"Frame Averaging tab", true); }
+		break;
+	case 11:    // 24.12c: [aci_fa] sliders Strength / Motion threshold / Window (lParam 1 - released); no reset of the averaging
+	{
+		const AciFaParams a = m_fa_page.GetAciValues();
+		m_aci_fa.tauAdS = a.tauAdS; m_aci_fa.thrAdDb = a.thrAdDb; m_aci_fa.winAdMm = a.winAdMm;
+		m_own.SetAciFa(m_aci_fa);
+		ScAciFaSaveIni();
+		{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_fa_meta_json = ScAciFaJson(); }
+		ScFaSliderMoved(true, l != 0);
+		break;
+	}
+	}
+	return 0;
+}
+
+std::wstring CsampleDlg::ScFaMetricsText(bool forLog)
+{
+	wchar_t b[1200];
+	if (!m_own_on) return L"ScInterp output is off (F4) - frame averaging does not run";
+	if (!m_fa.on) return L"Frame averaging (native picture) off (Shift+F2 or the checkbox)";
+	if (m_aci_on) return L"ACI chain is shown (F2) - the native frame averaging does not run now";
+	FaStats s = m_own.GetFaStats();
+	if (s.frames < 2) return L"Frame averaging: waiting for frames";
+	wchar_t settle[48];
+	if (s.settleS >= 0) swprintf_s(settle, L"%.2f s", s.settleS); else swprintf_s(settle, L"not yet");
+	auto fmtX = [](double v, wchar_t* o, size_t n) { if (v <= 0) swprintf_s(o, n, L"?"); else if (v >= 999) swprintf_s(o, n, L"> 100x"); else swprintf_s(o, n, L"%.2fx", v); };
+	wchar_t sup[32], fl[32]; fmtX(s.suppression, sup, 32); fmtX(s.flicker, fl, 32);
+	wchar_t thr[64];
+	if (m_fa.mode == 0) swprintf_s(thr, L"T %.0f levels (simple)", m_fa.thrLevels); else swprintf_s(thr, L"T %.1f sigma_t (%s), sigma_t %.2f", m_fa.thr, ScFaModeName(m_fa.mode), s.sigma);
+	if (forLog)
+		swprintf_s(b, L"motion %.1f %%, noise suppression (S/256) %s, flicker on the screen (8 bit) lower %s, settling %s, FA %.2f / max %.2f ms, input %.1f fr/s, window %d beams x %d points, kmin %.4f, dt %.2f ms; tau %.2f, %s, window %.2f mm",
+			s.motionPct, sup, fl, settle, m_fa_log_cnt ? m_fa_log_sum / m_fa_log_cnt : 0.0, m_fa_log_max, m_plan_fps, s.wb, s.wp, s.kmin, s.dtMs,
+			m_fa.tauS, thr, m_fa.winMm);
+	else
+		swprintf_s(b, L"Native: new-frame weight at rest %.2f, moving %.0f %%, %.0f ms\nNoise suppression (S/256): %s\nFlicker on the screen (8 bit): lower %s\nSettling time: %s\nCost: FA %.2f / max %.2f ms per frame; input %.1f fr/s\n%s; window %d beams x %d points",
+			s.kmin, s.motionPct, s.dtMs, sup, fl, settle, m_fa_ms_avg, m_fa_ms_max, m_plan_fps, thr, s.wb, s.wp);
+	return b;
+}
+
+// 24.12c item 3: status line of the tab when the ACI picture is shown: mode, actual weight of the new frame, moving samples, frame interval
+std::wstring CsampleDlg::ScAciFaLiveText()
+{
+	const AciFaParams& p = m_aci_fa;
+	const std::wstring mt = AciFaModeTitle(p.mode);
+	if (!m_own_on) return mt + L": ScInterp output is off (F4) - no ACI picture";
+	if (p.mode == ACI_FA_OFF) return L"Off: no frame averaging of the ACI picture";
+	const AciStatus s = m_own.GetAciFaLive();
+	if (s.single || s.fromAvg) return mt + L": frozen - the frame is shown without new averaging (changes apply after Run)";
+	if (s.faMode != p.mode || s.faFrames < 2) return mt + L": waiting for frames";
+	wchar_t b[300];
+	if (p.mode == ACI_FA_ADAPTIVE)
+		swprintf_s(b, L"Adaptive: new-frame weight %.2f, moving %.0f %%, %.0f ms\n(weight min %.2f / max %.2f; at rest 1 - exp(-dt / %.2f s); %lld frames averaged; %s)",
+			s.faAlpha, s.faMotionPct < 0 ? 0.0 : s.faMotionPct, s.faDtMs, s.faKLo, s.faKHi, p.tauAdS, s.faFrames, s.faOrder == ACI_FA_AFTER_GRAY ? L"after gray" : L"before LCC");
+	else
+		swprintf_s(b, L"%s: new-frame weight %.2f, %.0f ms\n(tau %g ms, the same weight for every pixel; %lld frames averaged)",
+			mt.c_str(), s.faAlpha, s.faDtMs, p.tauMs[p.mode - ACI_FA_TRAD1], s.faFrames);
+	return b;
+}
+
+void CsampleDlg::ScFaTick()
+{
+	ScWdScope wd_(L"ScFaTick (FA metrics)");
+	ULONGLONG now = GetTickCount64();
+	if (now - m_fa_metrics_t >= 500)
+	{
+		m_fa_metrics_t = now;
+		long long n = 0;
+		m_own.TakeFaTiming(0, m_fa_ms_avg, m_fa_ms_max, n);
+		m_fa_log_sum += m_fa_ms_avg * n; m_fa_log_cnt += n; if (m_fa_ms_max > m_fa_log_max) m_fa_log_max = m_fa_ms_max;
+		m_fa_page.SetMetrics(m_aci_on ? ScAciFaLiveText() : ScFaMetricsText(false));     // 24.12c: no log line for this update
+	}
+	if (now - m_fa_log_t >= 2000)
+	{
+		m_fa_log_t = now;
+		if (m_own_on && m_fa.on && !m_aci_on && m_fa_log_cnt > 0)
+		{
+			ScLog(L"[FA] %s", ScFaMetricsText(true).c_str());
+			// BUGS 4: lines per 16 depth zones - diagnostics only, every 10 s
+			if (now - m_fa_zlog_t >= 10000)
+			{
+				m_fa_zlog_t = now;
+				FaStats zs = m_own.GetFaStats();
+				std::wstring a = L"[FA] depth zones (16, top to bottom, diagnostics): sigma_t", m = L"[FA] zones: motion %", s = L"[FA] zones: noise suppression (S/256)";
+				wchar_t b[32];
+				for (int z = 0; z < FA_ZONES; z++)
+				{
+					swprintf_s(b, L" %.2f", zs.sigmaZ[z]); a += b;
+					swprintf_s(b, L" %.1f", zs.motionZ[z]); m += b;
+					swprintf_s(b, zs.suppressionZ[z] >= 999 ? L" >99" : L" %.1f", zs.suppressionZ[z]); s += b;
+				}
+				if (m_fa.mode == 2) ScLog(L"%s", a.c_str());
+				ScLog(L"%s", m.c_str()); ScLog(L"%s", s.c_str());
+			}
+			ScLog(L"[PERF] FA: %.3f / max %.3f ms per frame (%lld frames in 2 s)", m_fa_log_sum / m_fa_log_cnt, m_fa_log_max, m_fa_log_cnt);
+		}
+		m_fa_log_sum = 0; m_fa_log_max = 0; m_fa_log_cnt = 0;
+	}
+}
+
+// 24.12c (TASK_artus_studio_fa_single.md, item 7): messages of the program. The line under the image (5th status line, normal font of
+// the interface, dark palette; warnings / errors / recording - amber / red) instead of the large text on the image; disappears after
+// 3 s (info) or 6 s (warning, error); recording start - until the end message. Line not visible (window minimised, line outside the
+// screen) - small gray note in the corner of the image for 1.5 s. ini [display] messages=status (default) | overlay (as before:
+// large text on the image for the banners, the line is shown too).
+void CsampleDlg::ScMsgLine(const std::wstring& text, int level)
+{
+	if (text.empty()) return;
+	const ULONGLONG now = GetTickCount64();
+	m_msg_level = level;
+	m_msg_until = level == SC_MSG_REC_START ? (ULONGLONG)-1 : now + (level == SC_MSG_INFO ? 3000 : 6000);
+	bool lineVisible = false;
+	if (m_lblMsg.GetSafeHwnd())
+	{
+		std::wstring t = text;
+		for (wchar_t& c : t) if (c == L'\n' || c == L'\r') c = L' ';
+		m_lblMsg.SetWindowText(t.c_str());
+		m_lblMsg.Invalidate();
+		CRect r; m_lblMsg.GetWindowRect(&r);
+		MONITORINFO mi{ sizeof(mi) };
+		GetMonitorInfo(::MonitorFromWindow(CDialog::m_hWnd, MONITOR_DEFAULTTONEAREST), &mi);
+		CRect inter; inter.IntersectRect(&r, &mi.rcMonitor);
+		lineVisible = m_lblMsg.IsWindowVisible() && !IsIconic() && inter.Height() >= r.Height() - 1;
+	}
+	if (!lineVisible && m_own.GetSafeHwnd() && m_own.IsWindowVisible())
+		m_own.SetCornerNote(text, 1500);
+}
+
+void CsampleDlg::ScMsg(const std::wstring& text, int level, bool beep)
+{
+	SetWindowText(ScStudioTitle(text.c_str()));
+	m_sc_title_hold = GetTickCount64() + (level == SC_MSG_INFO ? 4000 : 6000);
+	::SetTimer(CDialog::m_hWnd, kScTitleTimer, level == SC_MSG_INFO ? 4000 : 6000, &CsampleDlg::ScTitleTimerProc);
+	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(text.c_str());
+	ScMsgLine(text, level);
+	if (beep || level == SC_MSG_ERROR) MessageBeep(level == SC_MSG_ERROR ? MB_ICONHAND : level == SC_MSG_WARN ? MB_ICONEXCLAMATION : MB_OK);
+}
+
+// large text on the image (LCC ON, FA: Adaptive, COMPOUND ...): only with ini [display] messages=overlay; the confirmation itself
+// comes with the message of the action (line + title)
+void CsampleDlg::ScBanner(const std::wstring& text)
+{
+	if (!m_msg_overlay) return;
+	m_own.SetBanner(text, 1000);
+	m_lcc_banner_until = GetTickCount64() + 1100;
+}
+
+void CsampleDlg::ScMsgTick(ULONGLONG now)
+{
+	if (m_msg_until && m_msg_until != (ULONGLONG)-1 && now > m_msg_until)
+	{
+		m_msg_until = 0;
+		if (m_lblMsg.GetSafeHwnd()) { m_lblMsg.SetWindowText(L""); m_lblMsg.Invalidate(); }
+	}
+}
+
+COLORREF CsampleDlg::ScMsgColor() const
+{
+	const bool dark = ScDarkUi::Applied();
+	switch (m_msg_level)
+	{
+	case SC_MSG_ERROR: return dark ? ScDarkUi::Pal().error : RGB(200, 0, 0);
+	case SC_MSG_WARN: case SC_MSG_REC_START: case SC_MSG_REC_END: return dark ? ScDarkUi::Pal().warn : RGB(170, 100, 0);
+	default: return dark ? ScDarkUi::Pal().text : ::GetSysColor(COLOR_WINDOWTEXT);
+	}
+}
+

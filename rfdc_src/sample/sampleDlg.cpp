@@ -6,6 +6,7 @@
 #pragma comment(lib, "bcrypt.lib")		// C:\rx 25.11: EnumProcessModules (версия Usgfw2)
 #include "ScWatchdog.h"	// C:\rx 26.11: сторож главного потока (BUGS п.1/п.3)
 #include "AciSimd.h"		// 24.12 (TASK_artus_studio_speed2.md): AVX2 kernels, ini [aci] simd
+#include "ScD3D.h"		// 24.12c: test hooks of the Direct3D output (ini [test] d3d_warp, d3d_lose_after)
 #include "sample.h"
 #include "sampleDlg.h"
 
@@ -2299,6 +2300,7 @@ LRESULT CsampleDlg::OnScSeries(WPARAM w, LPARAM l)
 		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 5000, &CsampleDlg::ScTitleTimerProc);
 	}
 	SetWindowText(ScStudioTitle(s));
+	ScMsgLine((LPCWSTR)s, w == 0 ? SC_MSG_REC_START : SC_MSG_REC_END);     // 24.12c: recording start / end - amber line (start held until the end)
 	// то же в заголовке окна «Сравнение»
 	if (m_cmp_wnd.GetSafeHwnd())
 	{
@@ -2489,6 +2491,8 @@ HBRUSH CsampleDlg::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
 	if (pWnd && m_lblPostproc.GetSafeHwnd() && pWnd->GetSafeHwnd() == m_lblPostproc.GetSafeHwnd())
 		pDC->SetTextColor(m_pp_bad ? RGB(220, 0, 0) : RGB(0, 110, 0));
+	if (pWnd && m_lblMsg.GetSafeHwnd() && pWnd->GetSafeHwnd() == m_lblMsg.GetSafeHwnd())
+		pDC->SetTextColor(ScMsgColor());     // 24.12c: message line (dark palette: ui_text / ui_warn / ui_error)
 	return hbr;
 }
 
@@ -2663,8 +2667,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	{
 		// 18.12 (TASK_artus_studio_compound.md): Shift+F3 - compound geometry Corrected <-> Naive (A/B); banner + message + beep
 		m_comp.geom = m_comp.geom == ACI_COMP_CORRECTED ? ACI_COMP_NAIVE : ACI_COMP_CORRECTED;
-		m_own.SetBanner(m_comp.geom == ACI_COMP_CORRECTED ? L"COMPOUND CORRECTED" : L"COMPOUND NAIVE", 1000);
-		m_lcc_banner_until = GetTickCount64() + 1100;
+		ScBanner(m_comp.geom == ACI_COMP_CORRECTED ? L"COMPOUND CORRECTED" : L"COMPOUND NAIVE");     // 24.12c: overlay mode only
 		std::wstring m = std::wstring(L"Shift+F3: compound geometry ") + AciCompGeomTitle(m_comp.geom)
 			+ (m_comp.geom == ACI_COMP_NAIVE ? L" (z = r, no offsets, no level correction - A/B only)" : L" (z = r cos(theta), offsets, level correction)");
 		if (!m_comp.enabled) m += L" - compound is off (Compound tab)";
@@ -2674,8 +2677,14 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	if (vk == VK_F2 || vk == VK_F3)
 	{
 		// ArtUs Studio шаг 2: Shift+F2 (было F2) — FA вкл/выкл, F3 — карта движения
-		if (vk == VK_F2) { m_fa.on = !m_fa.on; ScFaApply(L"Shift+F2", m_fa.on ? (m_aci_on ? L"Shift+F2: FA включён, но сейчас показывается ACI-цепочка (F2) — FA работает только без неё" : m_own_on ? L"Shift+F2: FA ВКЛЮЧЁН" : L"Shift+F2: FA включён, но вывод ScInterp выключен (F4) — FA работает только с ним") : L"Shift+F2: FA выключен — вывод ScInterp без усреднения"); }
-		else { m_fa_map = !m_fa_map; ScFaApply(L"F3", m_fa_map ? L"F3: карта движения ВКЛ — красным места, где m > T" : L"F3: карта движения выключена"); }
+		// 24.12c (TASK_artus_studio_fa_single.md, item 2): with the ACI chain on Shift+F2 changes nothing in [fa] - message + beep
+		if (vk == VK_F2 && m_aci_on)
+		{
+			ScLog(L"[FA] [Shift+F2] ACI chain is on: [fa] not changed (native FA %s); frame averaging of the ACI picture: Shift+F12 (now %s)", m_fa.on ? L"on" : L"off", AciFaModeTitle(m_aci_fa.mode));
+			ScMsg(L"ACI is on: use Shift+F12", SC_MSG_WARN, true);
+		}
+		else if (vk == VK_F2) { m_fa.on = !m_fa.on; ScFaApply(L"Shift+F2", m_fa.on ? (m_own_on ? L"Shift+F2: frame averaging (native picture) ON" : L"Shift+F2: frame averaging (native picture) on - works with the ScInterp output (F4), which is off now") : L"Shift+F2: frame averaging (native picture) off"); }
+		else { m_fa_map = !m_fa_map; ScFaApply(L"F3", ScFaMapMsg(L"F3").c_str()); }
 		return true;
 	}
 	if (vk == VK_F4)
@@ -2694,6 +2703,7 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 		m_sc_title_hold = GetTickCount64() + 4000;
 		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 4000, &CsampleDlg::ScTitleTimerProc);
 		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(s);
+		ScMsgLine((LPCWSTR)s, SC_MSG_INFO);     // 24.12c
 		MessageBeep(MB_OK);
 		return true;
 	}
@@ -2776,8 +2786,19 @@ bool CsampleDlg::ScHandleKey(UINT vk)
 	return false;
 }
 
-LRESULT CsampleDlg::OnScKey(WPARAM w, LPARAM)
+LRESULT CsampleDlg::OnScKey(WPARAM w, LPARAM l)
 {
+	if (l == 0x5348)
+	{	// 24.12c (TASK_artus_studio_fa_single.md, checks without the window in the foreground): the key with Shift held - the Shift
+		// state of this thread is set for the call and put back
+		BYTE ks[256] = {}, k0[256] = {};
+		GetKeyboardState(k0); memcpy(ks, k0, sizeof ks); ks[VK_SHIFT] |= 0x80; ks[VK_LSHIFT] |= 0x80;
+		SetKeyboardState(ks);
+		const bool r = ScHandleKey((UINT)w);
+		SetKeyboardState(k0);
+		ScLog(L"[TEST] key %u with Shift (WM_MESSAGE_SC_KEY, lParam 0x5348)", (unsigned)w);
+		return r ? 1 : 0;
+	}
 	return ScHandleKey((UINT)w) ? 1 : 0;		// 0 — не выполнено (например, ScInterp не подключён)
 }
 
@@ -3792,6 +3813,7 @@ bool CsampleDlg::RecStart(const std::wstring& label, const std::vector<std::pair
 	m.lccJson = ScLccJson(); m.deviceJson = ScDeviceJson();     // 15.12: LCC + device state
 	m.aciFaJson = ScAciFaJson();                              // 15.12b: frame averaging of the ACI chain + view (tint)
 	m.compoundJson = ScCompJson();                            // 18.12: compound
+	m.systemJson = ScSysJson();                               // 24.12c: CPU / GPU / SIMD / output (TASK_artus_studio_fa_single.md, item 8)
 	m_rec_meta = m;
 	m_rec_events.clear();
 	m_rec_step = -1;
@@ -3807,6 +3829,7 @@ bool CsampleDlg::RecStart(const std::wstring& label, const std::vector<std::pair
 	SetWindowText(ScStudioTitle(s));
 	m_sc_title_hold = (ULONGLONG)-1;
 	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(s);
+	ScMsgLine((LPCWSTR)s, SC_MSG_REC_START);     // 24.12c
 	MessageBeep(MB_OK);
 	RecTick();
 	return true;
@@ -3869,6 +3892,7 @@ void CsampleDlg::RecStop(const std::wstring& reason)
 	m_sc_title_hold = GetTickCount64() + 6000;
 	::SetTimer(CDialog::m_hWnd, kScTitleTimer, 6000, &CsampleDlg::ScTitleTimerProc);
 	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(t);
+	ScMsgLine((LPCWSTR)t, (s.dropped || !s.writeError.empty() || !ok) ? SC_MSG_ERROR : SC_MSG_REC_END);     // 24.12c
 	MessageBeep((s.dropped || !s.writeError.empty() || !ok) ? MB_ICONHAND : MB_OK);
 }
 
@@ -3954,76 +3978,149 @@ void CsampleDlg::ScFaSaveIni()
 	}
 }
 
-void CsampleDlg::ScFaApply(const wchar_t* why, const wchar_t* msg)
+// 24.12c (TASK_artus_studio_fa_single.md): [fa] - frame averaging of the native picture; the Frame Averaging tab acts on the picture
+// on the screen (ACI on: [aci_fa], ScFaPageSync); slider moves are logged once, 250 ms after the last step (ScFaSliderMoved)
+void CsampleDlg::ScFaApply(const wchar_t* why, const wchar_t* msg, bool log)
 {
-	ScWdScope wd_(L"ScFaApply (параметры FA, ini, заголовок)");
+	ScWdScope wd_(L"ScFaApply (FA parameters, ini, title)");
 	m_own.SetFaParams(m_fa);
-	m_fa = m_own.GetFaParams();             // с ограничениями диапазонов
+	m_fa = m_own.GetFaParams();             // with the range limits
 	m_own.SetMotionMap(m_fa_map);
 	m_fa_page.SetValues(m_fa, m_fa_map);
 	for (int i = 0; i < 3; i++)
 	{
 		wchar_t b[64];
-		if (m_fa.mode == 0) swprintf_s(b, L"τ %.2f, T %.0f ур., %.2f мм", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
-		else swprintf_s(b, L"τ %.2f, T %.1f σt, %.2f мм", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
+		if (m_fa.mode == 0) swprintf_s(b, L"tau %.2f, T %.0f lev., %.2f mm", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
+		else swprintf_s(b, L"tau %.2f, T %.1f sigma_t, %.2f mm", m_fa_preset[i].tauS, m_fa_preset[i].thr, m_fa_preset[i].winMm);
 		m_fa_page.SetPresetText(i, b);
 	}
+	ScFaPageSync();
 	ScFaSaveIni();
+	if (log) ScFaLogParams(why);
+	if (msg) ScMsg(msg, SC_MSG_INFO, true);
+}
+
+void CsampleDlg::ScFaLogParams(const wchar_t* why)
+{
 	if (m_fa.mode == 0)
-		ScLog(L"[FA] [%s] FA %s: режим simple, τ %.2f с, T %.0f уровней, окно %.2f мм; карта движения %s", why, m_fa.on ? L"ВКЛ" : L"выкл",
-			m_fa.tauS, m_fa.thrLevels, m_fa.winMm, m_fa_map ? L"вкл" : L"выкл");
+		ScLog(L"[FA] [%s] native FA %s: mode simple, tau %.2f s, T %.0f levels, window %.2f mm; motion map %s", why, m_fa.on ? L"ON" : L"off",
+			m_fa.tauS, m_fa.thrLevels, m_fa.winMm, m_fa_map ? L"on" : L"off");
 	else
-		ScLog(L"[FA] [%s] FA %s: режим %s, τ %.2f с, T %.1f σt, окно %.2f мм; карта движения %s", why, m_fa.on ? L"ВКЛ" : L"выкл",
-			ScFaModeName(m_fa.mode), m_fa.tauS, m_fa.thr, m_fa.winMm, m_fa_map ? L"вкл" : L"выкл");
-	if (msg)
+		ScLog(L"[FA] [%s] native FA %s: mode %s, tau %.2f s, T %.1f sigma_t, window %.2f mm; motion map %s", why, m_fa.on ? L"ON" : L"off",
+			ScFaModeName(m_fa.mode), m_fa.tauS, m_fa.thr, m_fa.winMm, m_fa_map ? L"on" : L"off");
+}
+
+// 24.12c: the tab shows the controls of the picture on the screen (ACI on: [aci_fa]; off: [fa]); called on every ACI / ACI FA change
+void CsampleDlg::ScFaPageSync()
+{
+	if (m_fa_page.GetSafeHwnd()) m_fa_page.SetAci(m_aci_on, m_aci_fa);
+}
+
+// 24.12c item 6: a slider move applies at once; the log line (and the ini write) - once, 250 ms after the last step or at release
+static const UINT_PTR kScFaSlTimer = 0x5C31;
+void CALLBACK CsampleDlg::ScFaSlTimerProc(HWND h, UINT, UINT_PTR id, DWORD)
+{
+	::KillTimer(h, id);
+	CsampleDlg* dlg = (CsampleDlg*)CWnd::FromHandlePermanent(h);
+	if (dlg) dlg->ScFaSliderLog(L"slider stopped 250 ms");
+}
+
+void CsampleDlg::ScFaSliderMoved(bool aci, bool released)
+{
+	if (aci) m_fa_sl_aci = true; else m_fa_sl_nat = true;
+	if (released) { ScFaSliderLog(L"slider released"); return; }
+	::SetTimer(CDialog::m_hWnd, kScFaSlTimer, 250, &CsampleDlg::ScFaSlTimerProc);
+}
+
+void CsampleDlg::ScFaSliderLog(const wchar_t* why)
+{
+	::KillTimer(CDialog::m_hWnd, kScFaSlTimer);
+	if (m_fa_sl_aci)
 	{
-		SetWindowText(ScStudioTitle(msg));
-		m_sc_title_hold = GetTickCount64() + 4000;
-		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 4000, &CsampleDlg::ScTitleTimerProc);
-		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(msg);
-		MessageBeep(MB_OK);
+		m_fa_sl_aci = false;
+		ScLog(L"[ACI] [Frame Averaging tab, %s] ini [aci_fa]: %s", why, ScAciFaParamStr().c_str());
+		ScIni::FlushSoon();
+		ScMsgLine(L"Frame averaging (ACI picture): " + ScAciFaStr().substr(17), SC_MSG_INFO);
 	}
+	if (m_fa_sl_nat)
+	{
+		m_fa_sl_nat = false;
+		ScFaLogParams(why);
+		ScIni::FlushSoon();
+		wchar_t b[200];
+		if (m_fa.mode == 0) swprintf_s(b, L"Frame averaging (native picture): tau %.2f s, T %.0f levels, window %.2f mm", m_fa.tauS, m_fa.thrLevels, m_fa.winMm);
+		else swprintf_s(b, L"Frame averaging (native picture): tau %.2f s, T %.1f sigma_t, window %.2f mm", m_fa.tauS, m_fa.thr, m_fa.winMm);
+		ScMsgLine(b, SC_MSG_INFO);
+	}
+}
+
+// F3 / motion map checkbox: text of the message (native picture, or the ACI picture - Adaptive only)
+std::wstring CsampleDlg::ScFaMapMsg(const wchar_t* why)
+{
+	std::wstring m = std::wstring(why) + L": motion map ";
+	if (!m_fa_map) return m + L"off";
+	if (!m_aci_on) return m + L"ON - red where the frame difference D > T (native picture, frame averaging " + (m_fa.on ? L"on)" : L"off - turn it on: Shift+F2)");
+	if (m_aci_fa.mode == ACI_FA_ADAPTIVE) return m + L"ON - red where the adaptive frame averaging of the ACI chain sees motion (m > T)";
+	return m + L"on - shown with ACI frame averaging Adaptive only (now " + AciFaModeTitle(m_aci_fa.mode) + L"; Shift+F12)";
 }
 
 LRESULT CsampleDlg::OnScFa(WPARAM w, LPARAM l)
 {
-	ScWdScope wd_(L"OnScFa (вкладка Frame Averaging)");
+	ScWdScope wd_(L"OnScFa (Frame Averaging tab)");
 	CString s;
-	const wchar_t* unit = m_fa.mode == 0 ? L"ур." : L"σt";
+	const wchar_t* unit = m_fa.mode == 0 ? L"levels" : L"sigma_t";
 	switch (w)
 	{
-	case 1:     // ползунки
+	case 1:     // [fa] sliders (lParam 1 - released)
 	{
-		FaParams p = m_fa_page.GetValues();
-		m_fa.tauS = p.tauS; m_fa.thr = p.thr; m_fa.thrLevels = p.thrLevels; m_fa.winMm = p.winMm;
-		ScFaApply(L"ползунок", NULL);
+		if (l == 0)
+		{
+			FaParams p = m_fa_page.GetValues();
+			m_fa.tauS = p.tauS; m_fa.thr = p.thr; m_fa.thrLevels = p.thrLevels; m_fa.winMm = p.winMm;
+			ScFaApply(L"slider", NULL, false);
+		}
+		ScFaSliderMoved(false, l != 0);
 		break;
 	}
-	case 2:     // загрузить набор
+	case 2:     // load a set
 		if (l >= 0 && l < 3)
 		{
 			m_fa.tauS = m_fa_preset[l].tauS; m_fa.winMm = m_fa_preset[l].winMm;
 			if (m_fa.mode == 0) m_fa.thrLevels = m_fa_preset[l].thr; else m_fa.thr = m_fa_preset[l].thr;
-			s.Format(L"FA: загружен набор %c — τ %.2f с, T %.1f %s, окно %.2f мм", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
-			ScFaApply(L"набор", s);
+			s.Format(L"Frame averaging (native picture): set %c loaded - tau %.2f s, T %.1f %s, window %.2f mm", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
+			ScFaApply(L"set", s);
 		}
 		break;
-	case 3:     // сохранить в набор
+	case 3:     // save to a set
 		if (l >= 0 && l < 3)
 		{
 			m_fa_preset[l] = m_fa; m_fa_preset[l].on = true; m_fa_preset[l].thr = ScFaThrOf(m_fa);
-			s.Format(L"FA: набор %c сохранён в sc_interp.ini — τ %.2f с, T %.1f %s, окно %.2f мм", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
-			ScFaApply(L"сохранение набора", s);
+			s.Format(L"Frame averaging (native picture): set %c saved in sc_interp.ini - tau %.2f s, T %.1f %s, window %.2f mm", (wchar_t)(L'A' + l), m_fa.tauS, ScFaThrOf(m_fa), unit, m_fa.winMm);
+			ScFaApply(L"save set", s);
 		}
 		break;
-	case 4:     // галка FA
+	case 4:     // [fa] checkbox
 		m_fa.on = l != 0;
-		ScFaApply(L"галка", m_fa.on ? (m_own_on ? L"FA ВКЛЮЧЁН" : L"FA включён, но вывод ScInterp выключен (F4) — FA работает только с ним") : L"FA выключен — вывод ScInterp без усреднения");
+		ScFaApply(L"checkbox", m_fa.on ? (m_own_on ? L"Frame averaging (native picture) ON" : L"Frame averaging (native picture) on - works with the ScInterp output (F4), which is off now")
+		                               : L"Frame averaging (native picture) off - ScInterp output without averaging");
 		break;
-	case 5:     // карта движения
+	case 5:     // motion map
 		m_fa_map = l != 0;
-		ScFaApply(L"карта движения", m_fa_map ? L"Карта движения ВКЛ (F3): красным — где D > T" : L"Карта движения выключена");
+		ScFaApply(L"motion map", ScFaMapMsg(L"checkbox").c_str());
 		break;
+	case 10:    // 24.12c: [aci_fa] mode list of this tab (lParam ACI_FA_*) - the same as the list of the ACI tab
+		if (l >= 0 && l < ACI_FA_MODES) { m_aci_fa.mode = (int)l; ScAciFaApply(L"Frame Averaging tab", true); }
+		break;
+	case 11:    // 24.12c: [aci_fa] sliders Strength / Motion threshold / Window (lParam 1 - released); no reset of the averaging
+	{
+		const AciFaParams a = m_fa_page.GetAciValues();
+		m_aci_fa.tauAdS = a.tauAdS; m_aci_fa.thrAdDb = a.thrAdDb; m_aci_fa.winAdMm = a.winAdMm;
+		m_own.SetAciFa(m_aci_fa);
+		ScAciFaSaveIni();
+		{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_fa_meta_json = ScAciFaJson(); }
+		ScFaSliderMoved(true, l != 0);
+		break;
+	}
 	}
 	return 0;
 }
@@ -4031,30 +4128,50 @@ LRESULT CsampleDlg::OnScFa(WPARAM w, LPARAM l)
 std::wstring CsampleDlg::ScFaMetricsText(bool forLog)
 {
 	wchar_t b[1200];
-	if (!m_own_on) return L"Вывод ScInterp выключен (F4) — FA не работает";
-	if (!m_fa.on) return L"FA выключен (Shift+F2 или галка «FA вкл»)";
-	if (m_aci_on) return L"Показывается ACI-цепочка (F2) — FA сейчас не работает (он работает на строках Usgfw2)";
+	if (!m_own_on) return L"ScInterp output is off (F4) - frame averaging does not run";
+	if (!m_fa.on) return L"Frame averaging (native picture) off (Shift+F2 or the checkbox)";
+	if (m_aci_on) return L"ACI chain is shown (F2) - the native frame averaging does not run now";
 	FaStats s = m_own.GetFaStats();
-	if (s.frames < 2) return L"FA: ждём кадры";
+	if (s.frames < 2) return L"Frame averaging: waiting for frames";
 	wchar_t settle[48];
-	if (s.settleS >= 0) swprintf_s(settle, L"%.2f с", s.settleS); else swprintf_s(settle, L"ещё не было");
-	auto fmtX = [](double v, wchar_t* o, size_t n) { if (v <= 0) swprintf_s(o, n, L"?"); else if (v >= 999) swprintf_s(o, n, L"> 100×"); else swprintf_s(o, n, L"%.2f×", v); };
+	if (s.settleS >= 0) swprintf_s(settle, L"%.2f s", s.settleS); else swprintf_s(settle, L"not yet");
+	auto fmtX = [](double v, wchar_t* o, size_t n) { if (v <= 0) swprintf_s(o, n, L"?"); else if (v >= 999) swprintf_s(o, n, L"> 100x"); else swprintf_s(o, n, L"%.2fx", v); };
 	wchar_t sup[32], fl[32]; fmtX(s.suppression, sup, 32); fmtX(s.flicker, fl, 32);
 	wchar_t thr[64];
-	if (m_fa.mode == 0) swprintf_s(thr, L"T %.0f уровней (simple)", m_fa.thrLevels); else swprintf_s(thr, L"T %.1f σt (%s), σt %.2f", m_fa.thr, ScFaModeName(m_fa.mode), s.sigma);
+	if (m_fa.mode == 0) swprintf_s(thr, L"T %.0f levels (simple)", m_fa.thrLevels); else swprintf_s(thr, L"T %.1f sigma_t (%s), sigma_t %.2f", m_fa.thr, ScFaModeName(m_fa.mode), s.sigma);
 	if (forLog)
-		swprintf_s(b, L"движение %.1f %%, подавление шума (по S/256) %s, мерцание на экране (8 бит) меньше в %s, успокоение %s, FA %.2f / макс %.2f мс, вход %.1f к/с, окно %d лучей x %d точек, kmin %.4f, Δt %.2f мс; τ %.2f, %s, окно %.2f мм",
+		swprintf_s(b, L"motion %.1f %%, noise suppression (S/256) %s, flicker on the screen (8 bit) lower %s, settling %s, FA %.2f / max %.2f ms, input %.1f fr/s, window %d beams x %d points, kmin %.4f, dt %.2f ms; tau %.2f, %s, window %.2f mm",
 			s.motionPct, sup, fl, settle, m_fa_log_cnt ? m_fa_log_sum / m_fa_log_cnt : 0.0, m_fa_log_max, m_plan_fps, s.wb, s.wp, s.kmin, s.dtMs,
 			m_fa.tauS, thr, m_fa.winMm);
 	else
-		swprintf_s(b, L"Движение сейчас: %.1f %%\nПодавление шума (по S/256): %s\nМерцание на экране (8 бит): меньше в %s\nВремя успокоения: %s\nЦена: FA %.2f / макс %.2f мс на кадр; вход %.1f к/с\n%s; окно %d лучей × %d точек, kmin %.4f, Δt %.2f мс",
-			s.motionPct, sup, fl, settle, m_fa_ms_avg, m_fa_ms_max, m_plan_fps, thr, s.wb, s.wp, s.kmin, s.dtMs);
+		swprintf_s(b, L"Native: new-frame weight at rest %.2f, moving %.0f %%, %.0f ms\nNoise suppression (S/256): %s\nFlicker on the screen (8 bit): lower %s\nSettling time: %s\nCost: FA %.2f / max %.2f ms per frame; input %.1f fr/s\n%s; window %d beams x %d points",
+			s.kmin, s.motionPct, s.dtMs, sup, fl, settle, m_fa_ms_avg, m_fa_ms_max, m_plan_fps, thr, s.wb, s.wp);
+	return b;
+}
+
+// 24.12c item 3: status line of the tab when the ACI picture is shown: mode, actual weight of the new frame, moving samples, frame interval
+std::wstring CsampleDlg::ScAciFaLiveText()
+{
+	const AciFaParams& p = m_aci_fa;
+	const std::wstring mt = AciFaModeTitle(p.mode);
+	if (!m_own_on) return mt + L": ScInterp output is off (F4) - no ACI picture";
+	if (p.mode == ACI_FA_OFF) return L"Off: no frame averaging of the ACI picture";
+	const AciStatus s = m_own.GetAciFaLive();
+	if (s.single || s.fromAvg) return mt + L": frozen - the frame is shown without new averaging (changes apply after Run)";
+	if (s.faMode != p.mode || s.faFrames < 2) return mt + L": waiting for frames";
+	wchar_t b[300];
+	if (p.mode == ACI_FA_ADAPTIVE)
+		swprintf_s(b, L"Adaptive: new-frame weight %.2f, moving %.0f %%, %.0f ms\n(weight min %.2f / max %.2f; at rest 1 - exp(-dt / %.2f s); %lld frames averaged; %s)",
+			s.faAlpha, s.faMotionPct < 0 ? 0.0 : s.faMotionPct, s.faDtMs, s.faKLo, s.faKHi, p.tauAdS, s.faFrames, s.faOrder == ACI_FA_AFTER_GRAY ? L"after gray" : L"before LCC");
+	else
+		swprintf_s(b, L"%s: new-frame weight %.2f, %.0f ms\n(tau %g ms, the same weight for every pixel; %lld frames averaged)",
+			mt.c_str(), s.faAlpha, s.faDtMs, p.tauMs[p.mode - ACI_FA_TRAD1], s.faFrames);
 	return b;
 }
 
 void CsampleDlg::ScFaTick()
 {
-	ScWdScope wd_(L"ScFaTick (метрики FA)");
+	ScWdScope wd_(L"ScFaTick (FA metrics)");
 	ULONGLONG now = GetTickCount64();
 	if (now - m_fa_metrics_t >= 500)
 	{
@@ -4062,20 +4179,20 @@ void CsampleDlg::ScFaTick()
 		long long n = 0;
 		m_own.TakeFaTiming(0, m_fa_ms_avg, m_fa_ms_max, n);
 		m_fa_log_sum += m_fa_ms_avg * n; m_fa_log_cnt += n; if (m_fa_ms_max > m_fa_log_max) m_fa_log_max = m_fa_ms_max;
-		m_fa_page.SetMetrics(ScFaMetricsText(false));
+		m_fa_page.SetMetrics(m_aci_on ? ScAciFaLiveText() : ScFaMetricsText(false));     // 24.12c: no log line for this update
 	}
 	if (now - m_fa_log_t >= 2000)
 	{
 		m_fa_log_t = now;
-		if (m_own_on && m_fa.on && m_fa_log_cnt > 0)
+		if (m_own_on && m_fa.on && !m_aci_on && m_fa_log_cnt > 0)
 		{
 			ScLog(L"[FA] %s", ScFaMetricsText(true).c_str());
-			// BUGS п.4: строки по 16 зонам глубины — только для диагностики, раз в 10 с
+			// BUGS 4: lines per 16 depth zones - diagnostics only, every 10 s
 			if (now - m_fa_zlog_t >= 10000)
 			{
 				m_fa_zlog_t = now;
 				FaStats zs = m_own.GetFaStats();
-				std::wstring a = L"[FA] зоны глубины (16, сверху вниз, диагностика): σt", m = L"[FA] зоны: движение %", s = L"[FA] зоны: подавление шума (S/256)";
+				std::wstring a = L"[FA] depth zones (16, top to bottom, diagnostics): sigma_t", m = L"[FA] zones: motion %", s = L"[FA] zones: noise suppression (S/256)";
 				wchar_t b[32];
 				for (int z = 0; z < FA_ZONES; z++)
 				{
@@ -4086,9 +4203,84 @@ void CsampleDlg::ScFaTick()
 				if (m_fa.mode == 2) ScLog(L"%s", a.c_str());
 				ScLog(L"%s", m.c_str()); ScLog(L"%s", s.c_str());
 			}
-			ScLog(L"[PERF] FA: %.3f / макс %.3f мс на кадр (%lld кадров за 2 с)", m_fa_log_sum / m_fa_log_cnt, m_fa_log_max, m_fa_log_cnt);
+			ScLog(L"[PERF] FA: %.3f / max %.3f ms per frame (%lld frames in 2 s)", m_fa_log_sum / m_fa_log_cnt, m_fa_log_max, m_fa_log_cnt);
 		}
 		m_fa_log_sum = 0; m_fa_log_max = 0; m_fa_log_cnt = 0;
+	}
+}
+
+// 24.12c (TASK_artus_studio_fa_single.md, item 7): messages of the program. The line under the image (5th status line, normal font of
+// the interface, dark palette; warnings / errors / recording - amber / red) instead of the large text on the image; disappears after
+// 3 s (info) or 6 s (warning, error); recording start - until the end message. Line not visible (window minimised, line outside the
+// screen) - small gray note in the corner of the image for 1.5 s. ini [display] messages=status (default) | overlay (as before:
+// large text on the image for the banners, the line is shown too).
+void CsampleDlg::ScMsgLine(const std::wstring& text, int level)
+{
+	if (text.empty()) return;
+	const ULONGLONG now = GetTickCount64();
+	m_msg_level = level;
+	m_msg_until = level == SC_MSG_REC_START ? (ULONGLONG)-1 : now + (level == SC_MSG_INFO ? 3000 : 6000);
+	bool lineVisible = false;
+	if (m_lblMsg.GetSafeHwnd())
+	{
+		std::wstring t = text;
+		for (wchar_t& c : t) if (c == L'\n' || c == L'\r') c = L' ';
+		{	// a long report (F9) with an error inside: the error part first, else the end of the line (ellipsis) hides it
+			const size_t e = level == SC_MSG_ERROR ? t.find(L"ERROR") : std::wstring::npos;
+			if (e != std::wstring::npos && e > 0)
+			{
+				const size_t end = t.find(L" | [", e);     // the next section of an F9 report
+				t = t.substr(e, end == std::wstring::npos ? std::wstring::npos : end - e) + L"  ||  " + t;
+			}
+		}
+		m_lblMsg.SetWindowText(t.c_str());
+		m_lblMsg.Invalidate();
+		CRect r; m_lblMsg.GetWindowRect(&r);
+		MONITORINFO mi{ sizeof(mi) };
+		GetMonitorInfo(::MonitorFromWindow(CDialog::m_hWnd, MONITOR_DEFAULTTONEAREST), &mi);
+		CRect inter; inter.IntersectRect(&r, &mi.rcMonitor);
+		lineVisible = m_lblMsg.IsWindowVisible() && !IsIconic() && inter.Height() >= r.Height() - 1;
+	}
+	if (!lineVisible && m_own.GetSafeHwnd() && m_own.IsWindowVisible())
+		m_own.SetCornerNote(text, 1500);
+}
+
+void CsampleDlg::ScMsg(const std::wstring& text, int level, bool beep)
+{
+	SetWindowText(ScStudioTitle(text.c_str()));
+	m_sc_title_hold = GetTickCount64() + (level == SC_MSG_INFO ? 4000 : 6000);
+	::SetTimer(CDialog::m_hWnd, kScTitleTimer, level == SC_MSG_INFO ? 4000 : 6000, &CsampleDlg::ScTitleTimerProc);
+	if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(text.c_str());
+	ScMsgLine(text, level);
+	if (beep || level == SC_MSG_ERROR) MessageBeep(level == SC_MSG_ERROR ? MB_ICONHAND : level == SC_MSG_WARN ? MB_ICONEXCLAMATION : MB_OK);
+}
+
+// large text on the image (LCC ON, FA: Adaptive, COMPOUND ...): only with ini [display] messages=overlay; the confirmation itself
+// comes with the message of the action (line + title)
+void CsampleDlg::ScBanner(const std::wstring& text)
+{
+	if (!m_msg_overlay) return;
+	m_own.SetBanner(text, 1000);
+	m_lcc_banner_until = GetTickCount64() + 1100;
+}
+
+void CsampleDlg::ScMsgTick(ULONGLONG now)
+{
+	if (m_msg_until && m_msg_until != (ULONGLONG)-1 && now > m_msg_until)
+	{
+		m_msg_until = 0;
+		if (m_lblMsg.GetSafeHwnd()) { m_lblMsg.SetWindowText(L""); m_lblMsg.Invalidate(); }
+	}
+}
+
+COLORREF CsampleDlg::ScMsgColor() const
+{
+	const bool dark = ScDarkUi::Applied();
+	switch (m_msg_level)
+	{
+	case SC_MSG_ERROR: return dark ? ScDarkUi::Pal().error : RGB(200, 0, 0);
+	case SC_MSG_WARN: case SC_MSG_REC_START: case SC_MSG_REC_END: return dark ? ScDarkUi::Pal().warn : RGB(170, 100, 0);
+	default: return dark ? ScDarkUi::Pal().text : ::GetSysColor(COLOR_WINDOWTEXT);
 	}
 }
 
@@ -4122,7 +4314,7 @@ void CsampleDlg::ScApplyLayout()
 	img_x = g;		// C:\rx 25.11: было 20 — окно выходило на 7 px шире экрана (лог 25.11 17:32 «ОКНО БОЛЬШЕ ЭКРАНА»)
 	CRect du2(364, 0, 0, 12); MapDialogRect(&du2);   // I/Q-группа: x >= 364 DLU; высота строки статуса 12 DLU
 	const int iqX = du2.left, lh = du2.bottom;
-	const int statusH = 4 * lh + g / 2;		// 4 строки: постобработка, плотность, план, замер
+	const int statusH = 5 * lh + g / 2;		// 5 строк: постобработка, плотность, план, замер; 24.12c: сообщения программы (fa_single п.7)
 	const int statusMinW = MulDiv(600, ScDpiForWindow(CDialog::m_hWnd) ? ScDpiForWindow(CDialog::m_hWnd) : 96, 96);
 
 	// элементы диалога (только видимые; скрытые, например L1+L2, не учитываются и не двигаются)
@@ -4511,8 +4703,8 @@ BOOL CsampleDlg::OnInitDialog()
 		if (sr.IsRectEmpty())
 		{
 			CRect wr; GetWindowRect(&wr);
-			SetWindowPos(NULL, 0, 0, wr.Width(), wr.Height() + 4 * lh + pad, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-			sr = CRect(pad * 2, cr.bottom + pad / 2, cr.right - pad * 2, cr.bottom + pad / 2 + 4 * lh);
+			SetWindowPos(NULL, 0, 0, wr.Width(), wr.Height() + 5 * lh + pad, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+			sr = CRect(pad * 2, cr.bottom + pad / 2, cr.right - pad * 2, cr.bottom + pad / 2 + 5 * lh);
 		}
 		m_lblPostproc.Create(L"Постобработка: ещё не прочитано (сканирование не запущено)",
 			WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_CENTERIMAGE | SS_NOPREFIX,
@@ -4530,6 +4722,10 @@ BOOL CsampleDlg::OnInitDialog()
 			WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_CENTERIMAGE | SS_NOPREFIX,
 			CRect(sr.left, sr.top + 3 * lh, sr.right, sr.top + 4 * lh), this);
 		m_lblPerf.SetFont(GetFont());
+		// 24.12c (TASK_artus_studio_fa_single.md, item 7): 5th line - messages of the program (instead of the large text on the image)
+		m_lblMsg.Create(L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS,
+			CRect(sr.left, sr.top + 4 * lh, sr.right, sr.top + 5 * lh), this);
+		m_lblMsg.SetFont(GetFont());
 		::SetTimer(CDialog::m_hWnd, 0x5C09, 1000, &CsampleDlg::ScInfoTimerProc);	// обновление раз в секунду
 		int force = GetPrivateProfileIntW(L"postproc", L"force_off", 1, m_sc_ini.c_str());
 		ScLog(L"ini: [postproc] force_off=%d; строки статуса: %d,%d %dx%d (строка %d px)", force, sr.left, sr.top, sr.Width(), 4 * lh, lh);
@@ -4559,6 +4755,12 @@ BOOL CsampleDlg::OnInitDialog()
 			GetPrivateProfileStringW(L"display", L"renderer", L"gdi", rn, 16, m_sc_ini.c_str());
 			const bool d3 = _wcsicmp(rn, L"d3d11") == 0;
 			if (!d3 && _wcsicmp(rn, L"gdi") != 0) ScLog(L"ERROR in ini [display]: renderer=%s (gdi | d3d11) - gdi used", rn);
+			// 24.12c (TASK_artus_studio_fa_single.md, item 8): checks only - ini [test] d3d_warp=1 (software adapter WARP),
+			// d3d_lose_after=N (Present number N reports DXGI_ERROR_DEVICE_REMOVED: the program must go to GDI with a message)
+			const int warp = (int)GetPrivateProfileIntW(L"test", L"d3d_warp", 0, m_sc_ini.c_str());
+			const int lose = (int)GetPrivateProfileIntW(L"test", L"d3d_lose_after", 0, m_sc_ini.c_str());
+			ScD3DOut::TestSet(warp != 0, lose);
+			if (warp || lose) ScLog(L"[TEST] ini [test] d3d_warp=%d d3d_lose_after=%d (checks only)", warp, lose);
 			m_own.SetRenderer(d3 ? 1 : 0);
 			ScLog(L"ini: [display] renderer=%s", d3 ? L"d3d11" : L"gdi");
 		}
@@ -9618,10 +9820,11 @@ void CsampleDlg::StopRfWrite()
 			if (!ej.empty() && _wfopen_s(&jf, jn, L"wb") == 0 && jf)
 			{
 				std::string lj, dj;
-				std::string fj, cj;
-				{ std::lock_guard<std::mutex> g(m_aci_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_aci_fa_meta_json; cj = m_comp_meta_json; }
+				std::string fj, cj, sj;
+				{ std::lock_guard<std::mutex> g(m_aci_meta_lock); lj = m_lcc_meta_json; dj = m_device_meta_json; fj = m_aci_fa_meta_json; cj = m_comp_meta_json; sj = m_sys_meta_json; }
 				std::string j = "{\n  \"rf_file\": " + ScJsonStr((LPCWSTR)fn3) + ",\n  \"rf_source_point\": " + std::to_string(rf_data_source_point_id) + ",\n  \"aci\": " + ej
-					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"aci_fa\": " + fj) + (cj.empty() ? "" : ",\n  \"compound\": " + cj) + (dj.empty() ? "" : ",\n  \"device\": " + dj) + "\n}\n";   // 15.12: lcc, device; 15.12b: aci_fa
+					+ (lj.empty() ? "" : ",\n  \"lcc\": " + lj) + (fj.empty() ? "" : ",\n  \"aci_fa\": " + fj) + (cj.empty() ? "" : ",\n  \"compound\": " + cj) + (dj.empty() ? "" : ",\n  \"device\": " + dj)
+					+ (sj.empty() ? "" : ",\n  \"system\": " + sj) + "\n}\n";   // 24.12c: system   // 15.12: lcc, device; 15.12b: aci_fa
 				fwrite(j.data(), 1, j.size(), jf); fclose(jf);
 				ScLog(L"RF-запись: параметры ACI записаны в %s", (LPCWSTR)jn);
 			}
@@ -13625,18 +13828,26 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	m_aci_apod_in_use = EdIniStr(f, L"apodization_in_use", L"");     // 17.12: registry key of the apodization the driver uses - set by hand (the SDK does not report it)
 	m_aci_target_file = EdResolve(m_aci_dir, EdIniStr(f, L"target", L"C:\\rx\\aci_chain\\target_reference_F8-11.csv"));   // 15.12: T is not in calib_dir
 	{ std::wstring tn; m_aci_target_file = ScAciCompat::Target(m_aci_target_file, tn); if (!tn.empty()) ScLog(L"[ACI] [%s] %s", why, tn.c_str()); }   // 17.12: old target file name
-	const int thr = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
+	// 24.12c (TASK_artus_studio_fa_single.md, item 8): threads not more than the physical cores (and 8)
+	const int phys = ScSysInfo::PhysicalCores();
+	const int thrIni = (int)GetPrivateProfileIntW(L"aci", L"threads", 4, f);
+	const int thr = (std::max)(1, (std::min)((std::min)(thrIni, 8), phys));
+	if (thr != thrIni) ScLog(L"[ACI] [%s] ini [aci] threads=%d - %d used (physical cores %d, at most 8)", why, thrIni, thr, phys);
 	m_own.SetAciThreads(thr);
 	{	// 22.12f (TASK_artus_studio_speed.md): threads of the compound (rule, motion compensation); 0 = as [aci] threads; 1..8
 		const int ct = (int)GetPrivateProfileIntW(L"compound", L"threads", 0, f);
 		int ctc = (std::min)((std::max)(ct, 0), 8);
 		if (ctc != ct) ScLog(L"[ACI] [%s] ini [compound] threads=%d outside 0..8 - %d used", why, ct, ctc);
 		// 23.12 (TASK_artus_studio_tracking_fast.md): 0 = automatic, min(8, logical cores - 4), at least 1
+		// 24.12c (TASK_artus_studio_fa_single.md, item 8): automatic = physical cores, at most 8 (on this PC the same 8);
+		// a value from the ini - not more than the physical cores
 		const int hw = (int)std::thread::hardware_concurrency();
 		const bool autoT = ctc == 0;
-		if (autoT) ctc = (std::max)(1, (std::min)(8, hw - 4));
+		if (autoT) ctc = (std::max)(1, (std::min)(8, phys));
+		else if (ctc > phys) { ScLog(L"[ACI] [%s] ini [compound] threads=%d more than the physical cores %d - %d used", why, ctc, phys, phys); ctc = phys; }
 		m_own.SetCompThreads(ctc);
-		ScLog(L"[ACI] [%s] ini [compound] threads=%d (%s, logical cores %d), [aci] threads=%d (level, LCC, output, FA adaptive, Hilbert)", why, ctc, autoT ? L"automatic: min(8, cores - 4)" : L"from ini", hw, thr);
+		m_thr_comp = ctc; m_thr_aci = thr;
+		ScLog(L"[ACI] [%s] ini [compound] threads=%d (%s, physical cores %d, logical %d), [aci] threads=%d (level, LCC, output, FA adaptive, Hilbert)", why, ctc, autoT ? L"automatic: physical cores, at most 8" : L"from ini", phys, hw, thr);
 	}
 	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source and the depth shift of the PC Hilbert
 		const std::wstring is = EdIniStr(f, L"iq_source", L"pc");
@@ -13651,11 +13862,17 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 		ScLog(L"[ACI] [%s] ini [aci]: iq_source=%s (%s), hilbert_shift_samples=%d (%.4f mm), Hilbert threads %d", why, pc ? L"pc" : L"device", ScIqPointName(pc ? 3 : 4).c_str(), shc, shc * 0.01925, thr);
 	}
 	{	// 24.12 (TASK_artus_studio_speed2.md, 2.1): AVX2 kernels of the chain; auto = by the CPU, sse2 = the code before (check / weak CPU)
+		// 24.12c (TASK_artus_studio_fa_single.md, item 8): + avx2 (forced; only if the CPU and the OS have it, else SSE2 and an ERROR line)
 		const std::wstring sm = EdIniStr(f, L"simd", L"auto");
-		const bool sse = _wcsicmp(sm.c_str(), L"sse2") == 0;
-		if (!sse && _wcsicmp(sm.c_str(), L"auto") != 0) ScLog(L"[ACI] [%s] ini [aci] simd=%s unknown (auto | sse2) - auto used", why, sm.c_str());
-		AciSimdForce(sse ? 0 : -1);
-		ScLog(L"[ACI] [%s] SIMD: %s (ini [aci] simd=%s, CPU AVX2 %s)", why, AciSimdName(), sse ? L"sse2" : L"auto", AciSimdCpuAvx2() ? L"yes" : L"no");
+		const bool sse = _wcsicmp(sm.c_str(), L"sse2") == 0, avx = _wcsicmp(sm.c_str(), L"avx2") == 0;
+		if (!sse && !avx && _wcsicmp(sm.c_str(), L"auto") != 0) ScLog(L"[ACI] [%s] ini [aci] simd=%s unknown (auto | avx2 | sse2) - auto used", why, sm.c_str());
+		if (avx && !AciSimdCpuAvx2()) ScLog(L"[ACI] [%s] ERROR in ini [aci] simd=avx2: this CPU / OS has no AVX2 (CPUID + XGETBV) - SSE2 used", why);
+		AciSimdForce(sse ? 0 : avx ? 1 : -1);
+		m_simd_ini = sse ? L"sse2" : avx ? L"avx2" : L"auto";
+		ScLog(L"[ACI] [%s] SIMD: %s (ini [aci] simd=%s, CPU AVX2 %s)", why, AciSimdName(), m_simd_ini.c_str(), AciSimdCpuAvx2() ? L"yes" : L"no");
+		ScLog(L"[SYS] [%s] %s", why, ScSysLine(false).c_str());     // 24.12c item 8: CPU, cores, SIMD path, GPU, driver, output
+		{ const std::string sj = ScSysJson(); std::lock_guard<std::mutex> g(m_aci_meta_lock); m_sys_meta_json = sj; }
+		if (m_settings_controls) m_settings_controls->UpdateSys();
 	}
 	{   // 21.12: floor of P_cal from noise, 0 = off, 0..30 dB
 		const double nm = D(L"noise_margin_db", 10.0);
@@ -13705,6 +13922,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::PutDefault(L"aci", L"hilbert_shift_samples", L"3");          // 22.12e: by hand, F9
 	ScIni::PutDefault(L"aci", L"simd", L"auto");                         // 24.12 (speed2): auto | sse2, by hand, F9
 	ScIni::PutDefault(L"display", L"renderer", L"gdi");                  // 24.12 (speed2): gdi | d3d11, Settings tab
+	ScIni::PutDefault(L"display", L"messages", L"status");               // 24.12c (fa_single, item 7): status | overlay
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
 	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
 	const AciConsts& c = m_aci.c;
@@ -13965,6 +14183,7 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 	if (mixer_control != NULL && m_mixer_tiny != (ScMixerTinyWanted() ? 1 : 0)) ScApplyMixerRect(m_aci_on ? L"ACI chain on" : L"ACI chain off");   // 24.12, 4.1
 	m_aci_page.SetValues(m_aci, m_aci_on);
 	m_aci_page.SetAxialAvg(m_aci.axialAvg);     // 24.12 speed2
+	ScFaPageSync();                             // 24.12c: Frame Averaging tab follows ACI on / off at once
 	ScAciSaveIni();
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); m_lcc_meta_json = ScLccJson(); m_aci_fa_meta_json = ScAciFaJson(); }	// 15.12c: aci_fa after_gray depends on DR
 	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s, axial average %d; %s; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
@@ -13977,6 +14196,7 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 		::SetTimer(CDialog::m_hWnd, kScTitleTimer, 5000, &CsampleDlg::ScTitleTimerProc);
 		if (m_cmp_wnd.GetSafeHwnd()) m_cmp_wnd.SetSeriesStatus(msg);
 		m_aci_page.SetStatus(msg);
+		ScMsgLine(msg, error ? SC_MSG_ERROR : (wcsncmp(msg, L"WARNING", 7) == 0 ? SC_MSG_WARN : SC_MSG_INFO));     // 24.12c
 		if (beep || error) MessageBeep(error ? MB_ICONHAND : MB_OK);
 	}
 }
@@ -13990,8 +14210,38 @@ void CsampleDlg::ScRendererSet(int r, const wchar_t* why)
 	const wchar_t* m = r ? L"Image output: switching to Direct3D 11..." : L"Image output: switching to GDI...";
 	SetWindowText(ScStudioTitle(m));
 	m_sc_title_hold = GetTickCount64() + 5000;
+	ScMsgLine(m, SC_MSG_INFO);     // 24.12c
 	MessageBeep(MB_OK);
 	ScLog(L"[DISPLAY] [%s] renderer %s asked (ini [display] renderer=%s)", why, r ? L"Direct3D 11" : L"GDI", r ? L"d3d11" : L"gdi");
+}
+
+// 24.12c (TASK_artus_studio_fa_single.md, item 8): this computer and the paths in use (log at startup / F9, Settings tab, header.json)
+std::wstring CsampleDlg::ScSysLine(bool shortForm)
+{
+	wchar_t b[1024];
+	const int out = m_own.RendererActive();
+	if (shortForm)
+		swprintf_s(b, L"Computer: %s; %d physical cores (%d logical); ACI kernels %s (ini simd=%s); threads: compound %d, ACI %d; GPU %s; output %s",
+			ScSysInfo::CpuModel().c_str(), ScSysInfo::PhysicalCores(), ScSysInfo::LogicalCores(), AciSimdName(), m_simd_ini.c_str(),
+			m_thr_comp, m_thr_aci, ScSysInfo::Gpu().c_str(), out ? L"Direct3D 11" : L"GDI");
+	else
+		swprintf_s(b, L"CPU %s, physical cores %d, logical %d, CPU AVX2 %s, SIMD path %s (ini [aci] simd=%s), threads compound %d / ACI %d, GPU %s, output %s",
+			ScSysInfo::CpuModel().c_str(), ScSysInfo::PhysicalCores(), ScSysInfo::LogicalCores(), AciSimdCpuAvx2() ? L"yes" : L"no", AciSimdName(),
+			m_simd_ini.c_str(), m_thr_comp, m_thr_aci, ScSysInfo::Gpu().c_str(), out ? L"Direct3D 11" : L"GDI");
+	return b;
+}
+
+std::string CsampleDlg::ScSysJson()
+{
+	char b[256];
+	std::string j = "{\"cpu\": \"" + ScSysInfo::JsonEscape(ScSysInfo::CpuModel()) + "\"";
+	sprintf_s(b, ", \"physical_cores\": %d, \"logical_cores\": %d, \"cpu_avx2\": %s, \"simd_ini\": \"%s\", \"simd_path\": \"%s\", \"threads_compound\": %d, \"threads_aci\": %d",
+		ScSysInfo::PhysicalCores(), ScSysInfo::LogicalCores(), AciSimdCpuAvx2() ? "true" : "false", ScSysInfo::JsonEscape(m_simd_ini).c_str(),
+		ScSysInfo::JsonEscape(AciSimdName()).c_str(), m_thr_comp, m_thr_aci);
+	j += b;
+	j += ", \"gpu\": \"" + ScSysInfo::JsonEscape(ScSysInfo::Gpu()) + "\"";
+	j += std::string(", \"output\": \"") + (m_own.RendererActive() ? "d3d11" : "gdi") + "\"}";
+	return j;
 }
 
 // 22.12e (TASK_artus_studio_pc_hilbert.md, item 2.5): I/Q source of the ACI path
@@ -14179,8 +14429,7 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 		m_aci.lcc = p.lcc;
 		if (l == 1)
 		{
-			m_own.SetBanner(m_aci.lcc.on ? L"LCC ON" : L"LCC OFF", 1000);
-			m_lcc_banner_until = GetTickCount64() + 1100;
+			ScBanner(m_aci.lcc.on ? L"LCC ON" : L"LCC OFF");     // 24.12c: overlay mode only
 			std::wstring m = L"checkbox: " + ScLccStr(m_aci.lcc);
 			if (!m_aci_on) m += L" - takes effect only in the ACI chain (F2), which is off now";
 			ScAciApply(L"LCC checkbox", m.c_str());
@@ -14458,6 +14707,7 @@ void CsampleDlg::ScOwnWatchdog(ULONGLONG now)
 		ScApplyMixerRect(L"own output gives nothing");
 		SetWindowText(ScStudioTitle(why.c_str()));
 		m_sc_title_hold = now + 6000;
+		ScMsgLine(why, SC_MSG_WARN);
 		MessageBeep(MB_ICONEXCLAMATION);
 		ScLog(L"[OWN] %s; ACI %s, I/Q received %lld, scan converter input %ld, own frames drawn %lld; subframe angles (index:deg) %s",
 			why.c_str(), aci ? L"on" : L"off", m_own.IqIn(), m_sc->FramesIn(), drawn, m_own.SubAnglesStr().c_str());
@@ -14474,6 +14724,7 @@ void CsampleDlg::ScOwnWatchdog(ULONGLONG now)
 		const std::wstring msg = std::wstring(aci ? L"ACI output restored - own picture shown" : L"Own display restored - own picture shown");
 		SetWindowText(ScStudioTitle(msg.c_str()));
 		m_sc_title_hold = now + 4000;
+		ScMsgLine(msg, SC_MSG_INFO);
 		ScLog(L"[OWN] %s (was: %s); %.1f s on the Usgfw2 picture", msg.c_str(), was.c_str(), (now - m_own_fallback_t) / 1000.0);
 		return;
 	}
@@ -14482,6 +14733,7 @@ void CsampleDlg::ScOwnWatchdog(ULONGLONG now)
 		m_own_fallback_why = why;
 		SetWindowText(ScStudioTitle(why.c_str()));
 		m_sc_title_hold = now + 6000;
+		ScMsgLine(why, SC_MSG_WARN);
 		ScLog(L"[OWN] %s (still on the Usgfw2 picture)", why.c_str());
 	}
 }
@@ -14492,6 +14744,7 @@ void CsampleDlg::ScAciTick()
 	ScWdScope wd_(L"ScAciTick (ACI chain)");
 	const ULONGLONG now = GetTickCount64();
 	ScOwnWatchdog(now);     // 21.12: every 200 ms
+	ScMsgTick(now);         // 24.12c: message line expires (3 s info, 6 s warning / error)
 	// калибровка: ход сбора и тайм-аут
 	if (m_own.CalibBusy())
 	{
@@ -14532,6 +14785,7 @@ void CsampleDlg::ScAciTick()
 		{
 			SetWindowText(ScStudioTitle(rm.c_str()));
 			m_sc_title_hold = GetTickCount64() + 6000;
+			ScMsgLine(rm, re ? SC_MSG_ERROR : SC_MSG_INFO);     // 24.12c
 			MessageBeep(re ? MB_ICONHAND : MB_OK);
 			if (m_settings_controls) m_settings_controls->SetRenderer(m_own.RendererActive(), rm.c_str());
 		}
@@ -14590,8 +14844,9 @@ void CsampleDlg::ScAciTick()
 	if (now - m_device_json_t >= 3000)
 	{
 		m_device_json_t = now;
-		const std::string dj = ScDeviceJson(), lj = ScLccJson();
-		std::lock_guard<std::mutex> g(m_aci_meta_lock); m_device_meta_json = dj; m_lcc_meta_json = lj;
+		if (m_settings_controls) m_settings_controls->UpdateSys();     // 24.12c: Settings tab line of the computer (output may change)
+		const std::string dj = ScDeviceJson(), lj = ScLccJson(), sj = ScSysJson();
+		std::lock_guard<std::mutex> g(m_aci_meta_lock); m_device_meta_json = dj; m_lcc_meta_json = lj; m_sys_meta_json = sj;
 	}
 	if (m_lcc_banner_until && now > m_lcc_banner_until) { m_lcc_banner_until = 0; if (m_own.GetSafeHwnd()) m_own.Invalidate(FALSE); }
 	if (m_aci_on && now - m_aci_log_t >= 2000)
@@ -14905,6 +15160,7 @@ void CsampleDlg::ScAciFaApply(const wchar_t* why, bool banner)
 	m_own.ResetAciFa();
 	m_aci_page.SetFaMode(m_aci_fa.mode);
 	m_aci_page.SetFaOrder(m_aci_fa.order);
+	ScFaPageSync();                   // 24.12c: Frame Averaging tab - the same mode as the ACI tab list
 	ScAciFaSaveIni();
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_fa_meta_json = ScAciFaJson(); }
 	if (banner && frozen)
@@ -14916,10 +15172,9 @@ void CsampleDlg::ScAciFaApply(const wchar_t* why, bool banner)
 	}
 	if (banner)
 	{
-		std::wstring bt = std::wstring(L"FA: ") + AciFaModeTitle(m_aci_fa.mode);
-		m_own.SetBanner(bt, 1000);
-		m_lcc_banner_until = GetTickCount64() + 1100;
+		ScBanner(std::wstring(L"FA: ") + AciFaModeTitle(m_aci_fa.mode));     // 24.12c: only with [display] messages=overlay
 		std::wstring m = std::wstring(why) + L": " + ScAciFaStr();
+		if (m_fa_map && m_aci_on && m_aci_fa.mode != ACI_FA_ADAPTIVE) m += L"; motion map (F3) - Adaptive only";
 		if (!m_aci_on) m += L" - acts only in the ACI chain (F2), which is off now";
 		ScAciApply(why, m.c_str());
 	}
@@ -15324,6 +15579,7 @@ void CsampleDlg::ScCompApply(const wchar_t* why, const wchar_t* msg, bool beep)
 	{
 		SetWindowText(ScStudioTitle(msg));
 		m_sc_title_hold = GetTickCount64() + 5000;
+		ScMsgLine(msg, wcsstr(msg, L"ERROR") ? SC_MSG_ERROR : SC_MSG_INFO);     // 24.12c
 		if (beep) MessageBeep(MB_OK);
 	}
 	m_aci_page.SetStatus(ScAciStatusText(false));
@@ -15357,8 +15613,7 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 void CsampleDlg::ScCompCycleRule(const wchar_t* why)
 {
 	m_comp.rule = (m_comp.rule + 1) % ACI_RULE_COUNT;
-	m_own.SetBanner(m_comp.rule == ACI_RULE_MEAN ? L"COMPOUND MEAN" : m_comp.rule == ACI_RULE_SDK_PYRAMID ? L"COMPOUND SDK PYRAMID" : L"COMPOUND PYRAMID DB", 1000);
-	m_lcc_banner_until = GetTickCount64() + 1100;
+	ScBanner(m_comp.rule == ACI_RULE_MEAN ? L"COMPOUND MEAN" : m_comp.rule == ACI_RULE_SDK_PYRAMID ? L"COMPOUND SDK PYRAMID" : L"COMPOUND PYRAMID DB");     // 24.12c: overlay mode only
 	std::wstring m = std::wstring(why) + L": compound rule " + AciCompRuleTitle(m_comp.rule);
 	if (m_comp.rule == ACI_RULE_MEAN) m += L" (mean of the intensities, as before)";
 	else if (m_comp.rule == ACI_RULE_SDK_PYRAMID) m += L" (gray pyramid as the Usgfw2 SDK, own motion detector)";
@@ -15497,6 +15752,7 @@ void CsampleDlg::ScCompMsg(const wchar_t* why, const std::wstring& msg, UINT bee
 	ScLog(L"[COMPOUND] [%s] message: %s", why, msg.c_str());
 	SetWindowText(ScStudioTitle(msg.c_str()));
 	m_sc_title_hold = GetTickCount64() + 5000;
+	ScMsgLine(msg, beep == MB_ICONHAND ? SC_MSG_ERROR : beep == MB_ICONEXCLAMATION ? SC_MSG_WARN : SC_MSG_INFO);     // 24.12c
 	MessageBeep(beep);
 }
 
@@ -15654,6 +15910,27 @@ std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
 		swprintf_s(b, L"\nSubframes in %.1f/s, outputs %.1f/s | outputs skipped %lld | subframes lost %lld | set resets %lld\nIntake %.1f ms per subframe (max %.1f), output %.1f ms (max %.1f), oldest angle %.0f ms (max %.0f)",
 			s.subPerS, s.outPerS, s.outSkipped, s.subLost, s.resets, s.intakeMsAvg, s.intakeMsMax, s.outMsAvg, s.outMsMax, s.spanMsLast, s.spanMsMax);
 		t += b;
+		// 24.12c (TASK_artus_studio_fa_single.md, item 8): a weak computer - say which preset it does not keep up with (lost subframes
+		// in the last 5 s); the message line once per episode (after 10 s without losses)
+		static long long lostPrev = -1; static ULONGLONG lostT = 0;
+		const ULONGLONG nowL = GetTickCount64();
+		if (lostPrev >= 0 && s.subLost > lostPrev)
+		{
+			if (lostT == 0 || nowL - lostT > 10000)
+			{
+				swprintf_s(b, L"WARNING: this computer does not keep up with the preset %s (subframes lost; %d physical cores, compound threads %d) - choose Steady or a lighter frame averaging",
+					m_comp_preset.c_str(), ScSysInfo::PhysicalCores(), m_thr_comp);
+				ScMsgLine(b, SC_MSG_WARN);
+				ScLog(L"[COMPOUND] %s", b);
+			}
+			lostT = nowL;
+		}
+		lostPrev = s.subLost;
+		if (lostT != 0 && nowL - lostT < 5000)
+		{
+			swprintf_s(b, L"\nWARNING: the computer does not keep up with %s - subframes are lost (%d physical cores); Steady or a lighter frame averaging", m_comp_preset.c_str(), ScSysInfo::PhysicalCores());
+			t += b;
+		}
 	}
 	{	// 24.12 (TASK_artus_studio_tracking_latency.md, section 3): latency over about 1 s (the tab is refreshed more often - keep the last window)
 		static double lat = -1, latMax = 0, age = 0, acc[3] = {0, 0, 0}; static long long n = 0; static ULONGLONG t0 = 0;
@@ -15713,8 +15990,9 @@ std::wstring CsampleDlg::ScViewLoadIni()
 	{
 		ScDarkUi::Palette pal;
 		struct K { const wchar_t* k; COLORREF* c; };
-		const K ks[7] = { { L"ui_bg", &pal.bg }, { L"ui_ctl", &pal.ctl }, { L"ui_border", &pal.border }, { L"ui_text", &pal.text }, { L"ui_value", &pal.value }, { L"ui_accent", &pal.accent },
-			{ L"ui_text_disabled", &pal.disabled } };     // 16.12 item 3
+		const K ks[9] = { { L"ui_bg", &pal.bg }, { L"ui_ctl", &pal.ctl }, { L"ui_border", &pal.border }, { L"ui_text", &pal.text }, { L"ui_value", &pal.value }, { L"ui_accent", &pal.accent },
+			{ L"ui_text_disabled", &pal.disabled },     // 16.12 item 3
+			{ L"ui_warn", &pal.warn }, { L"ui_error", &pal.error } };     // 24.12c: message line
 		for (const K& k : ks)
 		{
 			wchar_t v[64] = L"";
@@ -15731,6 +16009,15 @@ std::wstring CsampleDlg::ScViewLoadIni()
 			res += std::wstring(res.empty() ? L"" : L"; ") + pb;
 			ScDarkUi::SetPalette(pal);
 		}
+	}
+	{	// 24.12c (TASK_artus_studio_fa_single.md, item 7): messages=status (default) | overlay (large text on the image as before)
+		wchar_t mv[32] = L"";
+		GetPrivateProfileStringW(L"display", L"messages", L"status", mv, 32, f);
+		const bool ov = _wcsicmp(mv, L"overlay") == 0;
+		if (!ov && _wcsicmp(mv, L"status") != 0) res += std::wstring(res.empty() ? L"" : L"; ") + L"ERROR in ini [display]: messages=" + mv + L" (status | overlay) - status used";
+		if (ov != m_msg_overlay) { if (m_msg_init) res += std::wstring(res.empty() ? L"" : L"; ") + L"messages " + (ov ? L"overlay (large text on the image)" : L"status (line under the image)"); }
+		m_msg_overlay = ov; m_msg_init = true;
+		ScLog(L"ini: [display] messages=%s", ov ? L"overlay" : L"status");
 	}
 	m_tint = GetPrivateProfileIntW(L"display", L"tint_enabled", 0, f) != 0;
 	wchar_t b[128] = L"";
@@ -15890,8 +16177,7 @@ void CsampleDlg::ScLccToggle(const wchar_t* why)
 {
 	m_aci.lcc.on = !m_aci.lcc.on;
 	const bool on = m_aci.lcc.on;
-	m_own.SetBanner(on ? L"LCC ON" : L"LCC OFF", 1000);
-	m_lcc_banner_until = GetTickCount64() + 1100;
+	ScBanner(on ? L"LCC ON" : L"LCC OFF");     // 24.12c: overlay mode only
 	std::wstring m = std::wstring(why) + L": " + ScLccStr(m_aci.lcc);
 	if (!m_aci_on) m += L" - takes effect only in the ACI chain (F2), which is off now";
 	ScAciApply(why, m.c_str());

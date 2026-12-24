@@ -14,6 +14,7 @@
 #include "AciChain.h"
 #include "AciCompound.h"
 #include "AciSimd.h"
+#include "ScD3D.h"      // 24.12c: test hooks (WARP, simulated device loss)
 #include <cstdio>
 #include <cstdarg>
 #include <algorithm>
@@ -47,7 +48,9 @@ int wmain(int argc, wchar_t** argv)
 	ScLogInit(out + L"\\speed_rt_sc_interp.log");
 	// 24.12 (TASK_artus_studio_speed2.md): optional columns after <seconds>: <simd auto|sse2> <cpus 0 = all | N first logical CPUs>
 	// <axial_avg 1..3> <renderer gdi|d3d11>
-	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; int fps = 60, athr = 4; };     // + <max_fps> <[aci] threads>
+	// 24.12c (TASK_artus_studio_fa_single.md): + <fa off|trad1..3|adaptive> <map 0|1 (F3 motion map)> <test - | warp | loseN (Present N -> device removed)>
+	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; int fps = 60, athr = 4;
+		std::wstring fa = L"off"; int map = 0; std::wstring test = L"-"; };     // + <max_fps> <[aci] threads>
 	std::vector<Case> cases;
 	{
 		FILE* cf = nullptr; _wfopen_s(&cf, casesFn.c_str(), L"r");
@@ -56,9 +59,10 @@ int wmain(int argc, wchar_t** argv)
 		while (fgetws(ln, 256, cf))
 		{
 			if (ln[0] == L'#' || ln[0] == L'\n' || ln[0] == L'\r') continue;
-			wchar_t pn[64] = L"", sm[16] = L"auto", rn[16] = L"gdi"; Case c;
-			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s %d %d", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16, &c.fps, &c.athr);
-			if (nf >= 5) { c.preset = pn; c.simd = sm; c.rend = rn; cases.push_back(c); }
+			wchar_t pn[64] = L"", sm[16] = L"auto", rn[16] = L"gdi", fn[16] = L"off", tn[16] = L"-"; Case c;
+			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s %d %d %15s %d %15s", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16, &c.fps, &c.athr,
+				fn, 16, &c.map, tn, 16);
+			if (nf >= 5) { c.preset = pn; c.simd = sm; c.rend = rn; c.fa = fn; c.test = tn; cases.push_back(c); }
 		}
 		fclose(cf);
 	}
@@ -146,8 +150,17 @@ int wmain(int argc, wchar_t** argv)
 			if (cs.cpus > 0 && cs.cpus < 64) m = sm & (((DWORD_PTR)1 << cs.cpus) - 1);
 			SetProcessAffinityMask(GetCurrentProcess(), m ? m : sm);
 		}
+		{	// 24.12c: FA mode of the ACI chain (before LCC, defaults) and the motion map
+			AciFaParams fq; const int fm = AciFaModeFromName(cs.fa.c_str()); fq.mode = fm < 0 ? ACI_FA_OFF : fm;
+			disp.SetAciFa(fq); disp.SetMotionMap(cs.map != 0);
+		}
+		const bool tWarp = _wcsicmp(cs.test.c_str(), L"warp") == 0;
+		const int tLose = _wcsnicmp(cs.test.c_str(), L"lose", 4) == 0 ? _wtoi(cs.test.c_str() + 4) : 0;
 #ifdef SC_HAS_RENDERER
 		const bool rd3d = _wcsnicmp(cs.rend.c_str(), L"d3d11", 5) == 0, rchk = _wcsicmp(cs.rend.c_str(), L"d3d11check") == 0;
+		disp.SetRenderer(0);     // 24.12c: a new Direct3D device for every case (test hooks are taken at Init)
+		std::this_thread::sleep_for(std::chrono::milliseconds(400));
+		ScD3DOut::TestSet(tWarp, tLose);
 		disp.SetRendererCheck(rchk);
 		disp.SetRenderer(rd3d ? 1 : 0);
 		const ScOwnDisplay::RendCheck rc0 = disp.GetRendererCheck();
@@ -183,6 +196,11 @@ int wmain(int argc, wchar_t** argv)
 			c1.latQueueMs, c1.latCompMs, c1.latWaitMs, c1.latDrawMs, c1.latN, c1.outRows,
 			resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
 		P(L"            max_fps %d, [aci] threads %d\n", cs.fps, cs.athr);
+		{	// 24.12c: FA of the ACI chain - what the Frame Averaging tab shows
+			const AciStatus fs = disp.GetAciFaLive();
+			P(L"            FA %s (map %d, test %s): mode %d, frames %lld, interval %.1f ms, new-frame weight %.3f..%.3f, moving %.1f %%\n",
+				cs.fa.c_str(), cs.map, cs.test.c_str(), fs.faMode, fs.faFrames, fs.faDtMs, fs.faKLo, fs.faKHi, fs.faMotionPct);
+		}
 		P(L"            simd %s, cpus %s, axial_avg %d, renderer %s | CPU of the process %.1f %% of %u logical CPUs (%.2f cores)\n",
 			AciSimdName(), cs.cpus > 0 ? std::to_wstring(cs.cpus).c_str() : L"all", cs.axAll, cs.rend.c_str(), 100.0 * cpuS / (std::max)(1e-9, wallS) / ncpu, ncpu, cpuS / (std::max)(1e-9, wallS));
 #ifdef SC_HAS_RENDERER
@@ -190,7 +208,13 @@ int wmain(int argc, wchar_t** argv)
 			std::wstring rm; bool re = false;
 			while (disp.TakeRendererMsg(rm, re)) P(L"            renderer message%s: %s\n", re ? L" (ERROR)" : L"", rm.c_str());
 			P(L"            renderer in use: %s\n", disp.RendererActive() == 1 ? L"Direct3D 11" : L"GDI");
-			if (rd3d && disp.RendererActive() != 1) { P(L"            -> Direct3D 11 asked, GDI in use: FAILED\n"); g_fail++; }
+			if (tLose > 0)
+			{	// 24.12c: simulated device loss - GDI in use, scanning (outputs) not stopped
+				const bool ok = disp.RendererActive() == 0 && outs > 0;
+				P(L"            -> simulated device loss: GDI in use and outputs continue (%lld): %s\n", outs, ok ? L"OK" : L"FAILED");
+				if (!ok) g_fail++;
+			}
+			else if (rd3d && disp.RendererActive() != 1) { P(L"            -> Direct3D 11 asked, GDI in use: FAILED\n"); g_fail++; }
 			if (rchk)
 			{
 				const ScOwnDisplay::RendCheck rc1 = disp.GetRendererCheck();

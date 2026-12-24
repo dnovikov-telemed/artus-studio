@@ -195,6 +195,7 @@ bool ScInputRecorder::WriteJson(const ScRecMeta& meta, const std::vector<ScRecEv
 	if (!meta.aciFaJson.empty()) j += "  \"aci_fa\": " + meta.aciFaJson + ",\n";   // 15.12b
 	if (!meta.compoundJson.empty()) j += "  \"compound\": " + meta.compoundJson + ",\n";   // 18.12
 	if (!meta.deviceJson.empty()) j += "  \"device\": " + meta.deviceJson + ",\n";   // ACI-цепочка (11.12)
+	if (!meta.systemJson.empty()) j += "  \"system\": " + meta.systemJson + ",\n";   // 24.12c
 	j += "  \"write_error\": " + ScJsonStr(s.writeError) + ",\n";
 	j += "  \"stop_reason\": " + ScJsonStr(meta.stopReason) + ",\n";
 	j += "  \"script\": [";

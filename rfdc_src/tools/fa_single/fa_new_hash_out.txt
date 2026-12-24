@@ -1,0 +1,29 @@
+fa_single new hash (TASK_artus_studio_fa_single.md): rfdc_src\sample (current); CPU threads 12, SIMD AVX2
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+
+== hash (new): every output of every record / preset / FA mode; file C:\rx\results\fa_single\new_hash.txt
+   neck  Steady   Off           outputs  17, hash 00919c67e801cf83
+   neck  Steady   Traditional 1 outputs  17, hash 1c31437d8ad02a16
+   neck  Steady   Traditional 2 outputs  17, hash dcc5f0ce8b55030a
+   neck  Steady   Traditional 3 outputs  17, hash 8d4a49f4a8d945a8
+   neck  Steady   Adaptive      outputs  17, hash fd3039cfb1e65af0
+   neck  Tracking Off           outputs  17, hash 47aaf8c92c82311f
+   neck  Tracking Traditional 1 outputs  17, hash 625245e34d4d2b4f
+   neck  Tracking Traditional 2 outputs  17, hash 114307d8a0574c17
+   neck  Tracking Traditional 3 outputs  17, hash 07bcfc0ac64abb7a
+   neck  Tracking Adaptive      outputs  17, hash 457dbf565174c854
+   leeds Steady   Off           outputs  17, hash f734763087f78fc6
+   leeds Steady   Traditional 1 outputs  17, hash b2b869e8e3572d24
+   leeds Steady   Traditional 2 outputs  17, hash dd041ce1297b0df5
+   leeds Steady   Traditional 3 outputs  17, hash b2cb8314483fda09
+   leeds Steady   Adaptive      outputs  17, hash 38ac5660d78ec80a
+   leeds Tracking Off           outputs  17, hash a26498b7dc0496fa
+   leeds Tracking Traditional 1 outputs  17, hash 82bf70ffe27b5fa6
+   leeds Tracking Traditional 2 outputs  17, hash 1ee96e5ba36c5deb
+   leeds Tracking Traditional 3 outputs  17, hash 890d7446b9522fb7
+   leeds Tracking Adaptive      outputs  17, hash d985d5ad01fc4162
+   neck  [fa] simple outputs  17, hash a2a0ab386fedbf2e
+   neck  [fa] sigma  outputs  17, hash 94309aed7575a69d
+   leeds [fa] simple outputs  17, hash 582ee6a8b83af311
+   leeds [fa] sigma  outputs  17, hash a71d2b89862f777d

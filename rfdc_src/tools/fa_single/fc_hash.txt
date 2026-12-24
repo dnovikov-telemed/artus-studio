@@ -1,0 +1,3 @@
+Comparing files C:\RX\RESULTS\FA_SINGLE\ref_hash.txt and C:\RX\RESULTS\FA_SINGLE\NEW_HASH.TXT
+FC: no differences encountered
+

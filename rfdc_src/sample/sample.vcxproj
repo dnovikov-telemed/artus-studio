@@ -270,6 +270,7 @@
     <ClCompile Include="AciHilbert.cpp" />
     <ClCompile Include="AciSimd.cpp" />
     <ClCompile Include="ScD3D.cpp" />
+    <ClCompile Include="ScSysInfo.cpp" />
     <ClCompile Include="AciSimdAvx2.cpp">
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <WholeProgramOptimization>false</WholeProgramOptimization>
@@ -328,6 +329,7 @@
     <ClInclude Include="AciHilbert.h" />
     <ClInclude Include="AciSimd.h" />
     <ClInclude Include="ScD3D.h" />
+    <ClInclude Include="ScSysInfo.h" />
     <ClInclude Include="ScCalibPage.h" />
     <ClInclude Include="ScCalibRun.h" />
     <ClInclude Include="ScFaPage.h" />
