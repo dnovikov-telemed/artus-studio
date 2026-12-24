@@ -21,6 +21,7 @@ BEGIN_MESSAGE_MAP(CScAciPage, CWnd)
 	ON_CBN_SELCHANGE(3138, &CScAciPage::OnFaOrder)
 	ON_BN_CLICKED(3137, &CScAciPage::OnCheckTint)
 	ON_CBN_SELCHANGE(3150, &CScAciPage::OnIqSource)     // 22.12e
+	ON_CBN_SELCHANGE(3151, &CScAciPage::OnAxialAvg)     // 24.12 speed2
 	// 22.12d: compound controls (3139..3142) moved to the Compound tab (ScCompPage.cpp)
 END_MESSAGE_MAP()
 
@@ -78,13 +79,23 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 	mk(m_lHead, L"ArtUs Calibrated Imaging (ACI) from I+Q, shown in ScInterp output (F4)", M, W, lh, font);
 	y += lh + S(4);
 	{	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source - point 3 + Hilbert on the PC / point 4 of the device
-		const int lw = (W * 36) / 100;
+		// 24.12 (TASK_artus_studio_speed2.md, 2.2): the same row - "Axial average: off / 2 / 3" (ini [aci] axial_avg)
+		const int lw = (W * 21) / 100, cw = (W * 41) / 100, aw = (W * 23) / 100;
 		mk(m_lIqSrc, L"I/Q source:", M, lw, S(24), font, SS_LEFT | SS_CENTERIMAGE);
-		m_cbIqSrc.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + W, y + S(100)), this, 3150);
+		m_cbIqSrc.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + lw, y, M + lw + cw, y + S(100)), this, 3150);
 		m_cbIqSrc.SetFont(font);
 		m_cbIqSrc.AddString(L"Hilbert on PC (point 3)");      // index 0 = pc
 		m_cbIqSrc.AddString(L"Device I+Q (point 4)");         // index 1 = device
 		m_cbIqSrc.SetCurSel(m_iqDevice ? 1 : 0);
+		const int ax = M + lw + cw + S(6);
+		mk(m_lAxAvg, L"Axial average:", ax, M + W - S(64) - ax, S(24), font, SS_RIGHT | SS_CENTERIMAGE);
+		(void)aw;
+		m_cbAxAvg.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, CRect(M + W - S(60), y, M + W, y + S(100)), this, 3151);
+		m_cbAxAvg.SetFont(font);
+		m_cbAxAvg.AddString(L"off");     // index 0 = 1
+		m_cbAxAvg.AddString(L"2");
+		m_cbAxAvg.AddString(L"3");
+		m_cbAxAvg.SetCurSel((std::min)((std::max)(m_axAvg, 1), 3) - 1);
 		y += S(28);
 	}
 	m_chkOn.Create(L"ACI chain on  (F2)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(M, y, M + W / 2, y + lh), this, 3101);
@@ -352,6 +363,9 @@ void CScAciPage::SetTint(bool on) { m_tint = on; if (m_hWnd) m_chkTint.SetCheck(
 // 22.12e: I/Q source list (the main window switches the RF point; the list comes back to the actual state through SetIqSource)
 void CScAciPage::OnIqSource() { const int s = m_cbIqSrc.GetCurSel(); if (s >= 0) Notify(20, s); if (GetParent()) GetParent()->SetFocus(); }
 void CScAciPage::SetIqSource(bool device) { m_iqDevice = device; if (m_hWnd) m_cbIqSrc.SetCurSel(device ? 1 : 0); }
+// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial average list (Notify 21, lParam = 1..3)
+void CScAciPage::OnAxialAvg() { const int s = m_cbAxAvg.GetCurSel(); if (s >= 0) Notify(21, s + 1); if (GetParent()) GetParent()->SetFocus(); }
+void CScAciPage::SetAxialAvg(int f) { m_axAvg = (std::min)((std::max)(f, 1), 3); if (m_hWnd) m_cbAxAvg.SetCurSel(m_axAvg - 1); }
 // 18.12 / 22.12b compound controls: moved to the Compound tab on 22.12d (ScCompPage.cpp)
 
 HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd*, UINT)

@@ -957,6 +957,7 @@ void ScOwnDisplay::FaThreadProc()
 			// 18.12 compound (AciCompound = C:\rx\aci_chain\compound.py): L of the compound replaces the L of this subframe
 			AciCompParams cp; double fHz;
 			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; if (gnz != m_compNoiseZ || gnv != m_compNoiseV) { gnz = m_compNoiseZ; gnv = m_compNoiseV; } }
+			cp.axialAvg = p.axialAvg;     // 24.12 (TASK_artus_studio_speed2.md, 2.2): ini [aci] axial_avg - one value for the chain and the compound
 			comp.SetThreads(cthr);
 			comp.Configure(cp, fHz, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
 			comp.SetNoise(gnz, gnv);            // 21.12 motion gate (no change - nothing done)
@@ -1043,8 +1044,12 @@ void ScOwnDisplay::FaThreadProc()
 		if (!compUsed) lev.LevelL(in, p, x);
 		const long long t1 = DispNowUs();
 		recycle();
+		// 24.12 (speed2, 2.2): axial_avg > 1 - L on S / f rows, dz f, z0 + dz (f - 1) / 2 (AciChain::LevelL)
+		AciIqGeom lg = it.g;
+		const int fA = (std::min)((std::max)(p.axialAvg, 1), 3);
+		if (fA > 1 && it.g.samples / fA >= 2) { lg.samples = it.g.samples / fA; lg.dzMm = it.g.dzMm * fA; lg.z0Mm = it.g.z0Mm + it.g.dzMm * (fA - 1) / 2.0; }
 		std::lock_guard<std::mutex> pg(pubM);
-		publish(x, it.g, it.tUs, late, fap, t0, t1, false, 1, nullptr);
+		publish(x, lg, it.tUs, late, fap, t0, t1, false, fA > 1 && it.g.samples / fA >= 2 ? fA : 1, nullptr);
 	}
 	{ std::lock_guard<std::mutex> sg(stM); coStop = true; }
 	stCv.notify_all();

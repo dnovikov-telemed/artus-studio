@@ -137,6 +137,7 @@ int wmain(int argc, wchar_t** argv)
 		cp.mcAxialAvg = cs.ax;
 #ifdef ACI_HAS_AXIAL_AVG
 		cp.axialAvg = cs.axAll;
+		{ AciParams pc = p; pc.axialAvg = cs.axAll; disp.SetAciParams(pc); }     // the FA thread takes axial_avg from the chain parameters
 #endif
 		AciSimdForce(_wcsicmp(cs.simd.c_str(), L"sse2") == 0 ? 0 : -1);
 		{	// 24.12: N first logical CPUs (the weak laptop: 4)

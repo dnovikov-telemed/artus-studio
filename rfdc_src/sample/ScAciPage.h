@@ -9,6 +9,7 @@
 // 22.12b: 12 - compound rule list (lParam = ACI_RULE_*), 13 - motion target list (lParam = ACI_GT_*).
 // 22.12d: the codes 10..13 (and 14..19) now come from the Compound tab (ScCompPage.h); the ACI tab has no compound controls.
 // 22.12e (TASK_artus_studio_pc_hilbert.md): 20 - I/Q source list (lParam 0 - Hilbert on PC (point 3), 1 - device I+Q (point 4)).
+// 24.12 (TASK_artus_studio_speed2.md): 21 - "Axial average" list (lParam 1 = off, 2, 3; ini [aci] axial_avg).
 #pragma once
 
 #include "stdafx.h"
@@ -36,7 +37,8 @@ public:
 	void SetTint(bool on);                          // 15.12b, without notification
 	bool GetTint() const { return m_tint; }
 	void SetIqSource(bool device);                  // 22.12e, without notification: false - Hilbert on PC (point 3), true - device I+Q (point 4)
-	static const double kTgcStep;                    // шаг ползунка TGC, дБ
+	void SetAxialAvg(int f);                        // 24.12 speed2, without notification: 1 (off) .. 3
+	static const double kTgcStep;                   // шаг ползунка TGC, дБ
 protected:
 	afx_msg void OnHScroll(UINT code, UINT pos, CScrollBar* bar);
 	afx_msg void OnVScroll(UINT code, UINT pos, CScrollBar* bar);
@@ -52,6 +54,7 @@ protected:
 	afx_msg void OnFaOrder();
 	afx_msg void OnCheckTint();
 	afx_msg void OnIqSource();                      // 22.12e
+	afx_msg void OnAxialAvg();                      // 24.12 speed2
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
@@ -79,6 +82,7 @@ private:
 	CComboBox m_cbKnee, m_cbFa, m_cbFaOrd;
 	CButton m_chkTint;
 	CStatic m_lIqSrc; CComboBox m_cbIqSrc; bool m_iqDevice = false;   // 22.12e I/Q source
+	CStatic m_lAxAvg; CComboBox m_cbAxAvg; int m_axAvg = 1;           // 24.12 speed2: axial average
 	// 22.12d: the compound controls (18.12 / 22.12b) moved to the Compound tab (ScCompPage.h)
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;

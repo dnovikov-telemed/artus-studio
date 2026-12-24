@@ -81,6 +81,9 @@ struct AciParams
 	bool raster = true;                 // true — растр reference (сглаживание + выборка), false — полная детализация
 	AciConsts c;                       // константы цепочки (ini [aci])
 	LccParams lcc;                      // LCC (ini [lcc])
+	// 24.12 (TASK_artus_studio_speed2.md, 2.2): ini [aci] axial_avg 1..3 - the power I^2 + Q^2 averaged over f consecutive samples of
+	// the beam before the log (mean, not decimation); the chain then runs on S / f rows, dz f, z0 + dz (f - 1) / 2. 1 - as before.
+	int axialAvg = 1;
 	bool operator==(const AciParams& o) const;
 	bool operator!=(const AciParams& o) const { return !(*this == o); }
 };
@@ -213,6 +216,9 @@ private:
 	void PrepGeom(const AciInput& in, const AciParams& p);
 	void PrepRows(const AciInput& in);
 	void LevelRows(const AciInput& in, int l0, int l1, float bias = 0.0f, bool addOff = true);
+	// 24.12 (speed2, 2.2): L without (-P + T) on S / f rows, power mean of f samples (I, Q + bias) before the log
+	void AxialL(const AciInput& in, int f, float bias, std::vector<float>& dst);
+	std::vector<float> m_axL;            // axial_avg > 1: L [S / f][R] given to Render as Lsrc
 	void ZPass(int k0, int k1, int R);
 	void LccMeanZ(int c0, int c1, int L, int R, int w);              // 3 passes along depth, columns c0..c1: m_x -> m_t
 	void LccRows(int l0, int l1, int L, int R, int w, const LccParams& p);  // 3 passes across beams on m_t (16-row tiles), compression + (-P + T): -> m_x

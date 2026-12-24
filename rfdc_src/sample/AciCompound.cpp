@@ -195,14 +195,17 @@ bool AciCompParams::operator==(const AciCompParams& o) const
 		&& rule == o.rule && gateTarget == o.gateTarget && gateMax == o.gateMax     // 22.12b
 		&& motionComp == o.motionComp && mcSearchMm == o.mcSearchMm && mcMinCorrTrack == o.mcMinCorrTrack && mcMinCorrFull == o.mcMinCorrFull && mcRefine == o.mcRefine   // 22.12d
 		&& gateSens == o.gateSens && pyrSpeckle == o.pyrSpeckle && pyrEdge == o.pyrEdge && pyrSelect == o.pyrSelect && pyrDetail == o.pyrDetail
-		&& mcAxialAvg == o.mcAxialAvg     // 24.12
+		&& mcAxialAvg == o.mcAxialAvg && axialAvg == o.axialAvg     // 24.12, 24.12 speed2
 		&& contactOnDb == o.contactOnDb && contactOffDb == o.contactOffDb && contactMinLines == o.contactMinLines && mcEnterCount == o.mcEnterCount;   // 24.12c
 }
 
 // 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): samples of the native beam averaged into one compound row (power, mean of f samples)
 int AciCompound::AxialFactor(const AciCompParams& p)
 {
-	return p.motionComp && p.mcAxialAvg > 1 ? (std::min)(p.mcAxialAvg, 8) : 1;
+	// 24.12 (TASK_artus_studio_speed2.md, 2.2): [aci] axial_avg for every preset; Tracking - the larger of it and mc_axial_avg
+	const int a = (std::min)((std::max)(p.axialAvg, 1), 3);
+	const int m = p.motionComp && p.mcAxialAvg > 1 ? (std::min)(p.mcAxialAvg, 8) : 1;
+	return (std::max)(a, m);
 }
 
 std::wstring AciCompParams::OffsetsText() const

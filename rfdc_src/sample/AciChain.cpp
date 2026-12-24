@@ -48,7 +48,7 @@ std::wstring AciConsts::Diff(const AciConsts& o) const
 
 bool AciParams::operator==(const AciParams& o) const
 {
-	if (gain != o.gain || dr != o.dr || tgcMode != o.tgcMode || raster != o.raster || c != o.c || lcc != o.lcc) return false;
+	if (gain != o.gain || dr != o.dr || tgcMode != o.tgcMode || raster != o.raster || c != o.c || lcc != o.lcc || axialAvg != o.axialAvg) return false;
 	for (int i = 0; i < ACI_TGC_MAX; i++) if (tgc[i] != o.tgc[i]) return false;
 	return true;
 }
@@ -477,12 +477,57 @@ void AciChain::LevelRows(const AciInput& in, int l0, int l1, float bias, bool ad
 	}
 }
 
+// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial power mean, the same sums as AciCompound::ToP (acc += I^2 + Q^2, then acc / f)
+void AciChain::AxialL(const AciInput& in, int f, float bias, std::vector<float>& dst)
+{
+	const int So = in.L / f, R = in.R;
+	dst.resize((size_t)So * R);
+	const float inv = 1.0f / (float)f, fl = m_floor;
+	const bool avx = AciSimdAvx2On();
+	const int nt = m_threads;
+	auto work = [&](int part)
+	{
+		const int r0 = (int)((long long)So * part / nt), r1 = (int)((long long)So * (part + 1) / nt);
+		if (r1 <= r0) return;
+		if (avx && in.sampleStride == 2 && in.Q == in.I + 1) AciAvx2::ToPInterleaved(in.I, in.beamStride, R, r0, r1, f, bias, inv, &dst[(size_t)r0 * R]);
+		else
+			for (int c = 0; c < R; c++)
+			{
+				const int16_t* pi = in.I + (ptrdiff_t)c * in.beamStride;
+				const int16_t* pq = in.Q + (ptrdiff_t)c * in.beamStride;
+				for (int r = r0; r < r1; r++)
+				{
+					float acc = 0.0f;
+					for (int q = 0; q < f; q++)
+					{
+						const ptrdiff_t l = (ptrdiff_t)(r * f + q) * in.sampleStride;
+						const float a = pi[l] + bias, b = pq[l] + bias;
+						acc += a * a + b * b;
+					}
+					dst[(size_t)r * R + c] = acc * inv;
+				}
+			}
+		for (int r = r0; r < r1; r++)
+		{
+			float* xr = &dst[(size_t)r * R];
+			if (avx) { AciAvx2::L20Off(xr, R, fl, 0.0f); continue; }
+			for (int c = 0; c < R; c++) xr[c] = 20.0f * std::log10(std::sqrt(xr[c]) + fl);
+		}
+	};
+	if (nt <= 1) work(0);
+	else m_pool->Parts(nt, work);
+}
+
 // 15.12d: L for FA before_lcc in the FA thread (the same LevelRows and row split as Render, phase 1 with rawL)
 void AciChain::LevelL(const AciInput& in, const AciParams& p, std::vector<float>& x)
 {
 	const int L = in.L, R = in.R;
 	m_floor = (float)p.c.levelFloor;
 	const float bias = (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f;
+	{	// 24.12 (speed2, 2.2): axial_avg > 1 - L on S / f rows (the caller sets the geometry: AxialGeom)
+		const int fA = (std::min)((std::max)(p.axialAvg, 1), 3);
+		if (fA > 1 && L / fA >= 2) { AxialL(in, fA, bias, x); return; }
+	}
 	m_x.resize((size_t)L * R);
 	const int nt = m_threads;
 	auto work = [&](int part)
@@ -675,6 +720,18 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 	if (!HasProfiles()) { if (why) *why = L"ACI: P_cal / T profiles not loaded"; return false; }
 	if (!(p.dr > 0)) { if (why) *why = L"ACI: DR <= 0"; return false; }
 	{ std::wstring ce = p.c.Check(); if (!ce.empty()) { if (why) *why = L"ACI: invalid ini [aci] constants: " + ce; return false; } }
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial_avg > 1 on I/Q - averaged L on S / f rows, then as a given L
+		const int fA = (std::min)((std::max)(p.axialAvg, 1), 3);
+		if (fA > 1 && !in.Lsrc && in.L / fA >= 2)
+		{
+			m_floor = (float)p.c.levelFloor;
+			AxialL(in, fA, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f, m_axL);
+			AciInput a = in;
+			a.I = a.Q = nullptr; a.Lsrc = m_axL.data();
+			a.L = in.L / fA; a.dzMm = in.dzMm * fA; a.z0Mm = in.z0Mm + in.dzMm * (fA - 1) / 2.0;
+			return Render(a, p, out, nz, nx, outT, why, fa, tUs);
+		}
+	}
 	PrepGeom(in, p);
 	PrepRows(in);
 	m_floor = (float)p.c.levelFloor;

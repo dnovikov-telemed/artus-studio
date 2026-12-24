@@ -13604,6 +13604,13 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	}
 	m_aci.tgcMode = _wcsicmp(EdIniStr(f, L"tgc_mode", L"pou").c_str(), L"bump") == 0 ? 0 : 1;   // по умолчанию pou (как reference, 10.12)
 	m_aci.raster = GetPrivateProfileIntW(L"aci", L"reference_raster", 1, f) != 0;
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial power average 1..3, default 1
+		const std::wstring s = EdIniStr(f, L"axial_avg", L"1");
+		wchar_t* e = nullptr;
+		const long v = wcstol(s.c_str(), &e, 10);
+		if (s.empty() || !e || *e != 0 || v < 1 || v > 3) { ScLog(L"[ACI] [%s] ERROR in ini [aci]: axial_avg=%s must be 1..3 - 1 used", why, s.c_str()); m_aci.axialAvg = 1; }
+		else m_aci.axialAvg = (int)v;
+	}
 	m_aci_dir = EdIniStr(f, L"calib_dir", L"");
 	if (m_aci_dir.empty()) m_aci_dir = EdIniStr(f, L"dir", L"C:\\rx\\calib\\active");      // прежнее имя ключа; 15.12: по умолчанию C:\rx\calib\active
 	while (!m_aci_dir.empty() && (m_aci_dir.back() == L'\\' || m_aci_dir.back() == L'/')) m_aci_dir.pop_back();
@@ -13678,6 +13685,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::Put(L"aci", L"tgc", ScAciTgcStr(m_aci, L",").c_str());
 	ScIni::Put(L"aci", L"tgc_mode", m_aci.tgcMode ? L"pou" : L"bump");
 	ScIni::Put(L"aci", L"reference_raster", m_aci.raster ? L"1" : L"0");
+	ScIni::Put(L"aci", L"axial_avg", std::to_wstring(m_aci.axialAvg).c_str());     // 24.12 speed2: ACI tab list, F9
 	ScIni::Put(L"aci", L"calib_dir", m_aci_dir.c_str());
 	ScIni::Put(L"aci", L"dir", NULL);                     // прежнее имя ключа — убрать
 	ScIni::Put(L"aci", L"target", m_aci_target_file.c_str());
@@ -13866,8 +13874,9 @@ std::string CsampleDlg::ScAciJson()
 {
 	char b[1024];
 	std::string j = "{";
-	sprintf_s(b, "\"enabled\": %s, \"gain\": %g, \"dr\": %g, \"tgc\": [%s], \"tgc_mode\": \"%s\", \"reference_raster\": %d, ",
-		m_aci_on ? "true" : "false", m_aci.gain, m_aci.dr, ScUtf8(ScAciTgcStr(m_aci, L", ")).c_str(), m_aci.tgcMode ? "pou" : "bump", m_aci.raster ? 1 : 0);
+	sprintf_s(b, "\"enabled\": %s, \"gain\": %g, \"dr\": %g, \"tgc\": [%s], \"tgc_mode\": \"%s\", \"reference_raster\": %d, \"axial_avg\": %d, \"simd\": \"%s\", ",
+		m_aci_on ? "true" : "false", m_aci.gain, m_aci.dr, ScUtf8(ScAciTgcStr(m_aci, L", ")).c_str(), m_aci.tgcMode ? "pou" : "bump", m_aci.raster ? 1 : 0, m_aci.axialAvg,
+		AciSimdAvx2On() ? "AVX2" : "SSE2");     // 24.12 speed2
 	j += b;
 	const AciConsts& c = m_aci.c;      // п.7: константы цепочки на момент записи
 	sprintf_s(b, "\"consts\": {\"gain_min\": %g, \"gain_max\": %g, \"gain_step\": %g, \"gain_default\": %g, \"gain_ref\": %g, \"dr_min\": %g, \"dr_max\": %g, \"dr_step\": %g, \"dr_default\": %g, "
@@ -13946,10 +13955,11 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 	m_own.SetAci(m_aci_on);
 	if (mixer_control != NULL && m_mixer_tiny != (ScMixerTinyWanted() ? 1 : 0)) ScApplyMixerRect(m_aci_on ? L"ACI chain on" : L"ACI chain off");   // 24.12, 4.1
 	m_aci_page.SetValues(m_aci, m_aci_on);
+	m_aci_page.SetAxialAvg(m_aci.axialAvg);     // 24.12 speed2
 	ScAciSaveIni();
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); m_lcc_meta_json = ScLccJson(); m_aci_fa_meta_json = ScAciFaJson(); }	// 15.12c: aci_fa after_gray depends on DR
-	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s; %s; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
-		m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", m_aci.raster ? L"reference" : L"full", ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(),
+	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s, axial average %d; %s; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
+		m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", m_aci.raster ? L"reference" : L"full", m_aci.axialAvg, ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(),
 		msg ? L"; message: " : L"", msg ? msg : L"");
 	if (msg)
 	{
@@ -14215,6 +14225,16 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 		break;
 	case 20:    // 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source list (lParam 0 - Hilbert on PC (point 3), 1 - device I+Q (point 4))
 		ScIqSourceSet(l == 0, L"I/Q source list", true);
+		break;
+	case 21:    // 24.12 (TASK_artus_studio_speed2.md, 2.2): "Axial average" list (lParam 1 = off, 2, 3)
+		if (l >= 1 && l <= 3 && l != m_aci.axialAvg)
+		{
+			m_aci.axialAvg = (int)l;
+			wchar_t b[260];
+			if (l == 1) swprintf_s(b, L"Axial average: off (every sample of the beam, as before)");
+			else swprintf_s(b, L"Axial average: %d - power of %d samples averaged before the log (%.3f mm rows); compound buffer restarts", (int)l, (int)l, 0.01925 * l);
+			ScAciApply(L"Axial average list", b, false, true);
+		}
 		break;
 	case 7:     // 15.12b: Cool tint
 	{

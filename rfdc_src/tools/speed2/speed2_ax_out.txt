@@ -1,0 +1,35 @@
+speed2 ax (TASK_artus_studio_speed2.md): old = 752155c (tools\speed2\ref), new = rfdc_src\sample; CPU threads 12, CPU AVX2 yes
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record vivo : 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+
+== ax: axial_avg 1 / 2 / 3, Steady and Tracking (mc_axial_avg 3), outputs -> C:\rx\results\speed2\ax
+   leeds steady   axial_avg 1: outputs 17, rows 2595
+   leeds steady   axial_avg 2: outputs 17, rows 1297
+   leeds steady   axial_avg 3: outputs 17, rows 865
+   leeds tracking axial_avg 1: outputs 17, rows 865
+   leeds tracking axial_avg 2: outputs 17, rows 865
+   leeds tracking axial_avg 3: outputs 17, rows 865
+   vivo  steady   axial_avg 1: outputs 17, rows 2595
+   vivo  steady   axial_avg 2: outputs 17, rows 1297
+   vivo  steady   axial_avg 3: outputs 17, rows 865
+   vivo  tracking axial_avg 1: outputs 17, rows 865
+   vivo  tracking axial_avg 2: outputs 17, rows 865
+   vivo  tracking axial_avg 3: outputs 17, rows 865
+   neck  steady   axial_avg 1: outputs 17, rows 2491
+   neck  steady   axial_avg 2: outputs 17, rows 1245
+   neck  steady   axial_avg 3: outputs 17, rows 830
+   neck  tracking axial_avg 1: outputs 17, rows 830
+   neck  tracking axial_avg 2: outputs 17, rows 830
+   neck  tracking axial_avg 3: outputs 17, rows 830
+   leeds chain    axial_avg 1: frames 7
+   leeds chain    axial_avg 2: frames 7
+   leeds chain    axial_avg 3: frames 7
+   vivo  chain    axial_avg 1: frames 7
+   vivo  chain    axial_avg 2: frames 7
+   vivo  chain    axial_avg 3: frames 7
+   neck  chain    axial_avg 1: frames 7
+   neck  chain    axial_avg 2: frames 7
+   neck  chain    axial_avg 3: frames 7
+
+RESULT: ALL CHECKS PASSED (failures 0)

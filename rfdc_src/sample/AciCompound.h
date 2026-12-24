@@ -84,6 +84,10 @@ struct AciCompParams
 	// consecutive samples of the beam (mean, not decimation) and the whole compound (tracking, rule, pyramid) and the output L are on
 	// S / mcAxialAvg rows, dz * mcAxialAvg, z0 + dz (mcAxialAvg - 1) / 2. 1 - as before. Struct default 1, ini default 3. A change resets.
 	int mcAxialAvg = 1;                        // ini mc_axial_avg
+	// 24.12 (TASK_artus_studio_speed2.md, 2.2): the same axial power mean for the whole chain and every preset (ini [aci] axial_avg 1..3,
+	// ACI tab "Axial average"); with motion compensation the larger of axialAvg and mcAxialAvg is used. A change resets.
+	int axialAvg = 1;                          // ini [aci] axial_avg
+#define ACI_HAS_AXIAL_AVG 1
 	// 24.12c (TASK_artus_studio_tracking_contact.md; reference C:\rx\aci_chain\contact.py, compound_trk.py): probe contact and the entry
 	// into the tracking (motion compensation only). None of these resets the buffer.
 	double contactOnDb = 12.0;                 // ini contact_on_db: a line comes into contact when its median SNR (6..20 mm) > this

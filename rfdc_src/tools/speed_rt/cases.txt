@@ -1,4 +1,4 @@
 # preset threads mc_axial_avg period_ms seconds [simd auto|sse2] [cpus 0=all|N] [axial_avg 1..3] [renderer gdi|d3d11] (TASK_artus_studio_speed2.md)
 Steady 8 1 22.2 30 auto 0 1 gdi
-Steady 8 1 22.2 30 sse2 0 1 gdi
-Steady 8 1 22.2 30 auto 0 1 gdi
+Steady 8 1 22.2 30 auto 0 2 gdi
+Steady 8 1 22.2 30 auto 0 3 gdi

@@ -3,11 +3,11 @@ COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a l
 latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival
 
 preset      thr ax period  secs |    fed  out/s skip% lost  rst | intake avg/95 | output avg/95 |   latency avg/95/max |    age avg/95 | parts queue/comp/wait/draw
-Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.55   0.72 |  10.67  11.92 |   34.2   47.0   62.1 |   58.7   73.6 |   0.6  14.4   5.1  14.1 (n 1226, rows 2595)
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 32.2 % of 12 logical CPUs (3.86 cores)
-Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   1.03   1.51 |  16.14  17.59 |   42.1   49.2   66.5 |   64.3   73.7 |   0.8  22.6   0.3  18.3 (n 1351, rows 2595)
-            simd SSE2, cpus all, axial_avg 1, renderer gdi | CPU of the process 50.4 % of 12 logical CPUs (6.05 cores)
-Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.55   0.72 |  10.50  11.39 |   33.6   46.0   59.7 |   57.7   72.7 |   0.6  14.1   5.1  13.8 (n 1247, rows 2595)
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 31.1 % of 12 logical CPUs (3.73 cores)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.57   0.79 |  11.09  13.74 |   35.1   50.5   70.4 |   58.6   75.5 |   0.6  15.0   4.3  15.1 (n 1275, rows 2595)
+            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 33.0 % of 12 logical CPUs (3.96 cores)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.48   0.66 |   7.82   8.46 |   25.5   41.3   54.2 |   49.5   67.0 |   0.5   9.8   5.7   9.5 (n 1248, rows 1297)
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 20.6 % of 12 logical CPUs (2.47 cores)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.46   0.66 |   7.00   7.63 |   23.9   40.1   49.2 |   48.2   67.7 |   0.5   8.5   6.6   8.3 (n 1233, rows 865)
+            simd AVX2, cpus all, axial_avg 3, renderer gdi | CPU of the process 14.0 % of 12 logical CPUs (1.68 cores)
 
 RESULT: no losses, no resets (cases with lost subframes or resets: 0)

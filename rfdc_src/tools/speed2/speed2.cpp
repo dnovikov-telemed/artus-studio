@@ -389,17 +389,48 @@ static void RunAx(const std::wstring& out)
 				p.axAll = f;
 				CNew c(p, r.ox, r.og, r.fr[0].S, 8, -1);
 				std::vector<float> L; int outs = 0;
+				AciChain ch; ch.SetProfiles(g_cal, g_tgt); ch.SetThreads(4);
+				AciParams pp = ChainParams(); pp.axialAvg = f;
 				for (size_t k = 0; k < r.fr.size(); k++)
 				{
 					c.Intake(r.fr[k], (long long)(r.periodUs * k));
 					if (c.Output(L) != 1) continue;
 					wchar_t fn[300]; swprintf_s(fn, L"%s\\%S_%S_ax%d_%03zu.f32", dd.c_str(), r.name.c_str(), pi == 0 ? "steady" : "tracking", f, k);
 					WriteF32(fn, L);
-					if (meta) fprintf(meta, "%s %s %d %zu %d %d %.6f %.6f %.6f %d\n", r.name.c_str(), pi == 0 ? "steady" : "tracking", f, k, c.c.OutS(), r.fr[0].B, c.c.OutDzMm(), c.c.OutZ0Mm(), fabs(r.fr[0].xs), (int)c.c.McActive());
+					// gray on the reference raster (screen grid of the ACI output): the chain with LCC from the compound L
+					AciInput in; in.L = c.c.OutS(); in.R = r.fr[0].B; in.dzMm = c.c.OutDzMm(); in.dxMm = fabs(r.fr[0].xs); in.z0Mm = c.c.OutZ0Mm(); in.Lsrc = L.data();
+					std::vector<uint8_t> o, oT; int nz = 0, nx = 0; std::wstring why;
+					ch.Render(in, pp, o, nz, nx, &oT, &why);
+					swprintf_s(fn, L"%s\\%S_%S_ax%d_%03zu_g.u8", dd.c_str(), r.name.c_str(), pi == 0 ? "steady" : "tracking", f, k);
+					{ FILE* g = nullptr; if (!_wfopen_s(&g, fn, L"wb") && g) { fwrite(o.data(), 1, o.size(), g); fclose(g); } }
+					if (meta) fprintf(meta, "%s %s %d %zu %d %d %.6f %.6f %.6f %d %d %d %.6f %.6f\n", r.name.c_str(), pi == 0 ? "steady" : "tracking", f, k, c.c.OutS(), r.fr[0].B, c.c.OutDzMm(), c.c.OutZ0Mm(), fabs(r.fr[0].xs), (int)c.c.McActive(), nz, nx, ch.OutDzMm(), ch.OutDxMm());
 					outs++;
 				}
 				P("   %-5s %-8s axial_avg %d: outputs %d, rows %d\n", r.name.c_str(), pi == 0 ? "steady" : "tracking", f, outs, c.c.OutS());
 			}
+	// ACI without compound: the 0 deg subframes alone, AciChain from I/Q with p.axialAvg (the live non-compound path)
+	for (const Rec& r : g_recs)
+		for (int f = 1; f <= 3; f++)
+		{
+			AciChain ch; ch.SetProfiles(g_cal, g_tgt); ch.SetThreads(4);
+			AciParams pp = ChainParams(); pp.axialAvg = f;
+			int outs = 0;
+			for (size_t k = 0; k < r.fr.size(); k++)
+			{
+				const Frame& fr = r.fr[k];
+				if (fabs(fr.angle) > 1e-3) continue;
+				AciInput in; const int16_t* b = (const int16_t*)fr.buf.data();
+				in.I = b + 2; in.Q = b + 3; in.beamStride = fr.pitch / 2; in.sampleStride = 2;
+				in.L = fr.S; in.R = fr.B; in.dzMm = fr.dz; in.dxMm = fabs(fr.xs); in.z0Mm = fr.z0;
+				std::vector<uint8_t> o, oT; int nz = 0, nx = 0; std::wstring why;
+				if (!ch.Render(in, pp, o, nz, nx, &oT, &why)) { P("   chain render failed: %ls\n", why.c_str()); g_fail++; continue; }
+				wchar_t fn[300]; swprintf_s(fn, L"%s\\%S_chain_ax%d_%03zu_g.u8", dd.c_str(), r.name.c_str(), f, k);
+				{ FILE* g = nullptr; if (!_wfopen_s(&g, fn, L"wb") && g) { fwrite(o.data(), 1, o.size(), g); fclose(g); } }
+				if (meta) fprintf(meta, "%s chain %d %zu %d %d %.6f %.6f %.6f %d %d %d %.6f %.6f\n", r.name.c_str(), f, k, fr.S / f, fr.B, fr.dz * f, fr.z0 + fr.dz * (f - 1) / 2.0, fabs(fr.xs), 0, nz, nx, ch.OutDzMm(), ch.OutDxMm());
+				outs++;
+			}
+			P("   %-5s chain    axial_avg %d: frames %d\n", r.name.c_str(), f, outs);
+		}
 	if (meta) fclose(meta);
 }
 
