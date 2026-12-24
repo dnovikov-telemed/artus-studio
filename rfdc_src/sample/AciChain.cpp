@@ -7,6 +7,7 @@
 #include <thread>
 #include <chrono>
 #include <emmintrin.h>
+#include "AciSimd.h"     // 24.12d (TASK_artus_studio_speed2.md): AVX2 kernels
 
 bool AciConsts::operator==(const AciConsts& o) const
 {
@@ -435,7 +436,9 @@ void AciChain::TgcCurve(const std::vector<double>& z, const double* s, int n, do
 void AciChain::LevelRows(const AciInput& in, int l0, int l1, float bias, bool addOff)
 {
 	const int R = in.R;
-	if (in.sampleStride <= in.beamStride || R == 1)
+	if (AciSimdAvx2On() && in.sampleStride == 2 && in.Q == in.I + 1 && l1 > l0)
+		AciAvx2::ToPInterleaved(in.I, in.beamStride, R, l0, l1, 1, bias, 1.0f, &m_x[(size_t)l0 * R]);     // 24.12d: the same floats
+	else if (in.sampleStride <= in.beamStride || R == 1)
 	{
 		// ближние отсчёты — вдоль луча (буфер прибора): блоки по 16 точек, внутри — по лучам
 		for (int lb = l0; lb < l1; lb += 16)
@@ -463,11 +466,13 @@ void AciChain::LevelRows(const AciInput& in, int l0, int l1, float bias, bool ad
 			for (int c = 0; c < R; c++) { const float a = pi[c * in.beamStride] + bias, b = pq[c * in.beamStride] + bias; xr[c] = a * a + b * b; }
 		}
 	}
+	const bool avx = AciSimdAvx2On();     // 24.12d (TASK_artus_studio_speed2.md): log10 by the series of Db20Sqrt, |dL| <= 0.0001 dB
 	for (int l = l0; l < l1; l++)
 	{
 		float* xr = &m_x[(size_t)l * R];
 		const float off = addOff ? m_rowOff[l] : 0.0f;   // LCC: L without (-P + T); the offset is added after LCC
 		const float fl = m_floor;
+		if (avx) { AciAvx2::L20Off(xr, R, fl, off); continue; }
 		for (int c = 0; c < R; c++) xr[c] = 20.0f * std::log10(std::sqrt(xr[c]) + fl) + off;
 	}
 }
@@ -498,6 +503,12 @@ void AciChain::ZPass(int k0, int k1, int R)
 		float* yr = &m_y[(size_t)k * R];
 		const int* id = &m_zIdx[(size_t)k * m_zTaps];
 		const float* w = &m_zW[(size_t)k * m_zTaps];
+		if (AciSimdAvx2On())
+		{	// 24.12d: the same per element
+			AciAvx2::Scale(yr, &m_x[(size_t)id[0] * R], w[0], R);
+			for (int t = 1; t < m_zTaps; t++) { if (w[t] == 0.0f) continue; AciAvx2::Axpy(yr, &m_x[(size_t)id[t] * R], w[t], R); }
+			continue;
+		}
 		{
 			const float* xr = &m_x[(size_t)id[0] * R]; const float ww = w[0];
 			for (int c = 0; c < R; c++) yr[c] = ww * xr[c];
@@ -517,10 +528,10 @@ void AciChain::ZPass(int k0, int k1, int R)
 // [N][M] array (columns c0..c1, vectorised across columns): stage outputs live in ring buffers of w+1 rows (fit in cache),
 // so the array is read once. Order of additions is the same as 3 separate passes -> identical float results.
 // sink(i, row) receives the final row i (n = c1 - c0 values).
-static void LccAccAdd(double* __restrict a, const float* __restrict s, int n) { for (int c = 0; c < n; c++) a[c] += s[c]; }
+static void LccAccAdd(double* __restrict a, const float* __restrict s, int n) { if (AciSimdAvx2On()) { AciAvx2::LccAccAdd(a, s, n); return; } for (int c = 0; c < n; c++) a[c] += s[c]; }
 static void LccAccUpd(double* __restrict a, const float* __restrict si, const float* __restrict so, int n)
-{ for (int c = 0; c < n; c++) a[c] += (double)si[c] - (double)so[c]; }
-static void LccAccOut(const double* __restrict a, float* __restrict d, int n, double inv) { for (int c = 0; c < n; c++) d[c] = (float)(a[c] * inv); }
+{ if (AciSimdAvx2On()) { AciAvx2::LccAccUpd(a, si, so, n); return; } for (int c = 0; c < n; c++) a[c] += (double)si[c] - (double)so[c]; }
+static void LccAccOut(const double* __restrict a, float* __restrict d, int n, double inv) { if (AciSimdAvx2On()) { AciAvx2::LccAccOut(a, d, n, inv); return; } for (int c = 0; c < n; c++) d[c] = (float)(a[c] * inv); }
 
 template <class Sink>
 static void LccCascade3(const float* src, int N, int M, int c0, int c1, int w, Sink sink)
@@ -568,6 +579,7 @@ void AciChain::LccMeanZ(int c0, int c1, int L, int R, int w)
 // compression of one row (contiguous, branch-free -> vectorised): y = m + f(L - m) + off
 static void LccCompressRow(float* __restrict x, const float* __restrict m, int n, float k, float knee, float kk, bool noKnee, float off, int mode, float k2, float knee2)
 {
+	if (AciSimdAvx2On()) { AciAvx2::LccCompressRow(x, m, n, k, knee, kk, noKnee, off, mode, k2, knee2); return; }     // 24.12d
 	if (noKnee) { for (int c = 0; c < n; c++) { const float d = x[c] - m[c]; x[c] = (m[c] + k * d) + off; } return; }
 	if (mode != LCC_KNEE_FLAT)
 	{
@@ -711,6 +723,8 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 				}
 				continue;
 			}
+			if (AciSimdAvx2On()) AciAvx2::GrayRow(yr, m_xIdx.data(), m_xW.data(), m_xTaps, m_nx, base, sc, orow);     // 24.12d: the same per element
+			else
 			for (int j = 0; j < m_nx; j++)
 			{
 				const int* id = &m_xIdx[(size_t)j * m_xTaps];

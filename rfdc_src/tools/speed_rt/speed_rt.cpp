@@ -13,6 +13,7 @@
 #include "ScDisplay.h"
 #include "AciChain.h"
 #include "AciCompound.h"
+#include "AciSimd.h"
 #include <cstdio>
 #include <cstdarg>
 #include <algorithm>
@@ -44,7 +45,9 @@ int wmain(int argc, wchar_t** argv)
 	const std::wstring casesFn = argc > 2 ? argv[2] : L"C:\\rx\\rfdc_src\\tools\\speed_rt\\cases.txt";
 	_wfopen_s(&g_rep, (out + L"\\speed_rt.txt").c_str(), L"w, ccs=UTF-8");
 	ScLogInit(out + L"\\speed_rt_sc_interp.log");
-	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; };
+	// 24.12 (TASK_artus_studio_speed2.md): optional columns after <seconds>: <simd auto|sse2> <cpus 0 = all | N first logical CPUs>
+	// <axial_avg 1..3> <renderer gdi|d3d11>
+	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; };
 	std::vector<Case> cases;
 	{
 		FILE* cf = nullptr; _wfopen_s(&cf, casesFn.c_str(), L"r");
@@ -53,8 +56,9 @@ int wmain(int argc, wchar_t** argv)
 		while (fgetws(ln, 256, cf))
 		{
 			if (ln[0] == L'#' || ln[0] == L'\n' || ln[0] == L'\r') continue;
-			wchar_t pn[64] = L""; Case c;
-			if (swscanf_s(ln, L"%63s %d %d %lf %d", pn, 64, &c.thr, &c.ax, &c.period, &c.secs) == 5) { c.preset = pn; cases.push_back(c); }
+			wchar_t pn[64] = L"", sm[16] = L"auto", rn[16] = L"gdi"; Case c;
+			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16);
+			if (nf >= 5) { c.preset = pn; c.simd = sm; c.rend = rn; cases.push_back(c); }
 		}
 		fclose(cf);
 	}
@@ -131,21 +135,39 @@ int wmain(int argc, wchar_t** argv)
 		if (!pr) { P(L"unknown preset %s\n", cs.preset.c_str()); g_fail++; continue; }
 		AciCompParams cp; cp.gate = true; cp.rule = pr->rule; cp.gateTarget = pr->target; cp.gateMax = pr->gmax; cp.motionComp = pr->mc; cp.geom = pr->geom;
 		cp.mcAxialAvg = cs.ax;
+#ifdef ACI_HAS_AXIAL_AVG
+		cp.axialAvg = cs.axAll;
+#endif
+		AciSimdForce(_wcsicmp(cs.simd.c_str(), L"sse2") == 0 ? 0 : -1);
+		{	// 24.12: N first logical CPUs (the weak laptop: 4)
+			DWORD_PTR pm = 0, sm = 0; GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
+			DWORD_PTR m = sm;
+			if (cs.cpus > 0 && cs.cpus < 64) m = sm & (((DWORD_PTR)1 << cs.cpus) - 1);
+			SetProcessAffinityMask(GetCurrentProcess(), m ? m : sm);
+		}
+#ifdef SC_HAS_RENDERER
+		disp.SetRenderer(_wcsicmp(cs.rend.c_str(), L"d3d11") == 0 ? 1 : 0);
+#endif
 		disp.SetCompThreads(cs.thr);
 		disp.SetCompound(cp);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1700));     // compound not active: buffer reset, new case
 		AciCompStatus c0;
 		const auto t0 = std::chrono::steady_clock::now();
 		const long long warm = 30, n = warm + (long long)(cs.secs * 1000.0 / cs.period + 0.5);
+		auto cpuNow = []() { FILETIME a, b, k, u; GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u);
+			return ((double)(((ULONGLONG)k.dwHighDateTime << 32) | k.dwLowDateTime) + (double)(((ULONGLONG)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 1e-7; };
+		double cpu0 = 0; auto tc0 = t0;
 		for (long long k = 0; k < n; k++)
 		{
-			if (k == warm) c0 = disp.GetCompStatus(2);
+			if (k == warm) { c0 = disp.GetCompStatus(2); cpu0 = cpuNow(); tc0 = std::chrono::steady_clock::now(); }
 			const Fr& f = frames[(size_t)(k % (long long)frames.size())];
 			disp.OnIqFrame(f.buf.data(), f.buf.size(), f.g);
 			std::this_thread::sleep_until(t0 + std::chrono::microseconds((long long)((k + 1) * cs.period * 1000.0)));
 		}
 		const double runS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - warm * cs.period / 1000.0;
 		const AciCompStatus c1 = disp.GetCompStatus(2);
+		const double cpuS = cpuNow() - cpu0, wallS = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc0).count();
+		const unsigned ncpu = (std::max)(1u, std::thread::hardware_concurrency());
 		std::this_thread::sleep_for(std::chrono::milliseconds(800));
 		const long long fed = n - warm, outs = c1.outputs - c0.outputs, skipped = c1.outSkipped - c0.outSkipped;
 		const long long lost = c1.subLost - c0.subLost, resets = c1.resets - c0.resets;
@@ -155,6 +177,8 @@ int wmain(int argc, wchar_t** argv)
 			c1.intakeMsAvg, c1.intakeMsP95, c1.outMsAvg, c1.outMsP95, c1.latMsAvg, c1.latMsP95, c1.latMsMax, c1.ageMsAvg, c1.ageMsP95,
 			c1.latQueueMs, c1.latCompMs, c1.latWaitMs, c1.latDrawMs, c1.latN, c1.outRows,
 			resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
+		P(L"            simd %s, cpus %s, axial_avg %d, renderer %s | CPU of the process %.1f %% of %u logical CPUs (%.2f cores)\n",
+			AciSimdName(), cs.cpus > 0 ? std::to_wstring(cs.cpus).c_str() : L"all", cs.axAll, cs.rend.c_str(), 100.0 * cpuS / (std::max)(1e-9, wallS) / ncpu, ncpu, cpuS / (std::max)(1e-9, wallS));
 		if (lost || resets) g_fail++;
 	}
 	disp.SetAci(false); disp.SetEnabled(false); disp.Shutdown();

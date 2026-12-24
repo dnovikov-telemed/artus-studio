@@ -3,8 +3,11 @@ COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a l
 latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival
 
 preset      thr ax period  secs |    fed  out/s skip% lost  rst | intake avg/95 | output avg/95 |   latency avg/95/max |    age avg/95 | parts queue/comp/wait/draw
-Tracking      8  3   22.2   120 |   5405   40.4  10.3    0    0 |  10.48  13.36 |  21.84  27.41 |   52.6   68.5  130.2 |   78.0   95.4 |   0.6  41.4   1.1   9.4 (n 4724, rows 865)
-Tracking      8  1   22.2    60 |   2703   24.5  45.6    0    0 |  11.33  14.10 |  35.34  43.27 |   76.9   92.1  104.3 |  117.9  138.2 |   0.7  62.0   0.8  13.4 (n 1462, rows 2595)
-Steady        8  1   22.2    60 |   2703   45.0   0.0    0    0 |   0.67   0.92 |   9.25   9.90 |   25.8   39.9   53.6 |   48.4   61.8 |   0.5  12.4   3.8   9.1 (n 2651, rows 2595)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.55   0.72 |  10.67  11.92 |   34.2   47.0   62.1 |   58.7   73.6 |   0.6  14.4   5.1  14.1 (n 1226, rows 2595)
+            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 32.2 % of 12 logical CPUs (3.86 cores)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   1.03   1.51 |  16.14  17.59 |   42.1   49.2   66.5 |   64.3   73.7 |   0.8  22.6   0.3  18.3 (n 1351, rows 2595)
+            simd SSE2, cpus all, axial_avg 1, renderer gdi | CPU of the process 50.4 % of 12 logical CPUs (6.05 cores)
+Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.55   0.72 |  10.50  11.39 |   33.6   46.0   59.7 |   57.7   72.7 |   0.6  14.1   5.1  13.8 (n 1247, rows 2595)
+            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 31.1 % of 12 logical CPUs (3.73 cores)
 
 RESULT: no losses, no resets (cases with lost subframes or resets: 0)

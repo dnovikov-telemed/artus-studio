@@ -394,5 +394,6 @@ ScPlan.cpp
 FrameAvg.cpp
 AciChain.cpp
 AciCompound.cpp
+AciSimd.cpp
 Generating code
 Finished generating code

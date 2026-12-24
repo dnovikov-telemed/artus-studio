@@ -1,0 +1,40 @@
+speed2 prof (TASK_artus_studio_speed2.md): old = 752155c (tools\speed2\ref), new = rfdc_src\sample; CPU threads 12, CPU AVX2 yes
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record vivo : 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+
+== prof: times in ms, mean / 95 % (subframes 0..5 warm-up, then 3 rounds of the record); SIMD level per line
+
+-- SSE2
+   Hilbert neck 2491 x 380, 4 threads: 3.39 / 4.16
+   Hilbert neck 2491 x 380, 8 threads: 2.86 / 3.02
+   vivo  steady       4 thr: Intake 1.01 / 1.22, Output 18.42 / 20.25 | Render (LCC, 4 thr) 5.56 / 6.32 (LCC 3.55) | parts 7.32 0.00 0.00 0.00 9.93 1.15 | fuse 0.62 6.41 2.61 0.00 | intake P 1.01 grid 0.00 search 0.00
+   vivo  steady       8 thr: Intake 0.96 / 1.34, Output 14.85 / 16.45 | Render (LCC, 4 thr) 6.97 / 7.44 (LCC 5.07) | parts 5.60 0.00 0.00 0.00 8.49 0.75 | fuse 0.61 5.73 1.80 0.00 | intake P 0.96 grid 0.00 search 0.00
+   vivo  tracking_ax1 4 thr: Intake 14.68 / 16.50, Output 62.09 / 94.94 | Render (LCC, 4 thr) 5.15 / 5.69 (LCC 3.42) | parts 4.82 34.15 0.00 1.03 4.27 4.38 | fuse 0.65 7.36 2.46 2.97 | intake P 1.15 grid 5.96 search 7.57
+   vivo  tracking_ax1 8 thr: Intake 12.88 / 14.59, Output 44.46 / 73.94 | Render (LCC, 4 thr) 6.65 / 7.53 (LCC 5.46) | parts 4.41 21.17 0.00 0.98 3.96 3.72 | fuse 0.52 5.94 1.67 2.31 | intake P 0.94 grid 6.50 search 5.44
+   vivo  tracking_ax3 4 thr: Intake 13.51 / 15.27, Output 37.54 / 65.16 | Render (LCC, 4 thr) 2.37 / 2.67 (LCC 1.42) | parts 3.88 13.06 0.00 0.98 3.92 3.89 | fuse 0.61 7.02 2.42 2.33 | intake P 0.92 grid 5.08 search 7.51
+   vivo  tracking_ax3 8 thr: Intake 12.51 / 14.26, Output 30.46 / 53.00 | Render (LCC, 4 thr) 2.97 / 3.46 (LCC 1.77) | parts 4.13 8.54 0.00 0.99 4.04 3.69 | fuse 0.55 6.07 1.72 1.99 | intake P 0.73 grid 6.24 search 5.54
+   neck  steady       4 thr: Intake 0.99 / 1.23, Output 16.87 / 18.49 | Render (LCC, 4 thr) 5.13 / 5.62 (LCC 3.86) | parts 6.26 0.00 0.00 0.00 9.51 1.09 | fuse 0.67 6.08 2.47 0.00 | intake P 0.99 grid 0.00 search 0.00
+   neck  steady       8 thr: Intake 0.82 / 1.04, Output 12.58 / 13.41 | Render (LCC, 4 thr) 6.43 / 6.77 (LCC 5.13) | parts 4.09 0.00 0.00 0.00 7.77 0.71 | fuse 0.58 5.21 1.65 0.00 | intake P 0.81 grid 0.00 search 0.00
+   neck  tracking_ax1 4 thr: Intake 13.41 / 15.43, Output 57.04 / 86.91 | Render (LCC, 4 thr) 4.85 / 5.37 (LCC 3.97) | parts 3.95 31.65 0.00 0.92 3.55 3.88 | fuse 0.60 6.69 2.36 2.81 | intake P 1.02 grid 4.78 search 7.61
+   neck  tracking_ax1 8 thr: Intake 12.51 / 13.98, Output 41.58 / 68.94 | Render (LCC, 4 thr) 6.21 / 6.83 (LCC 4.33) | parts 4.01 19.86 0.00 0.88 3.64 3.37 | fuse 0.53 5.62 1.60 2.26 | intake P 0.84 grid 6.08 search 5.59
+   neck  tracking_ax3 4 thr: Intake 13.07 / 15.02, Output 34.69 / 57.80 | Render (LCC, 4 thr) 2.23 / 2.44 (LCC 1.13) | parts 3.31 12.07 0.00 0.87 3.44 3.72 | fuse 0.59 6.61 2.34 2.21 | intake P 0.89 grid 4.73 search 7.44
+   neck  tracking_ax3 8 thr: Intake 11.81 / 13.60, Output 27.56 / 47.10 | Render (LCC, 4 thr) 2.84 / 3.20 (LCC 1.78) | parts 3.53 7.72 0.00 0.86 3.52 3.29 | fuse 0.50 5.44 1.60 1.91 | intake P 0.67 grid 5.82 search 5.32
+
+-- AVX2
+   Hilbert neck 2491 x 380, 4 threads: 2.26 / 2.48
+   Hilbert neck 2491 x 380, 8 threads: 1.80 / 1.91
+   vivo  steady       4 thr: Intake 0.56 / 0.67, Output 9.95 / 10.98 | Render (LCC, 4 thr) 5.08 / 5.70 (LCC 3.50) | parts 4.34 0.00 0.00 0.00 4.67 0.93 | fuse 0.45 2.81 1.19 0.00 | intake P 0.56 grid 0.00 search 0.00
+   vivo  steady       8 thr: Intake 0.58 / 0.93, Output 10.32 / 10.98 | Render (LCC, 4 thr) 7.40 / 7.83 (LCC 4.47) | parts 4.37 0.00 0.00 0.00 4.87 1.06 | fuse 0.44 3.29 0.82 0.00 | intake P 0.57 grid 0.00 search 0.00
+   vivo  tracking_ax1 4 thr: Intake 12.98 / 15.54, Output 38.24 / 63.36 | Render (LCC, 4 thr) 5.48 / 6.89 (LCC 2.80) | parts 3.83 18.74 0.00 0.93 2.88 3.57 | fuse 0.46 3.42 1.09 3.10 | intake P 0.68 grid 5.03 search 7.27
+   vivo  tracking_ax1 8 thr: Intake 11.77 / 13.10, Output 31.58 / 56.00 | Render (LCC, 4 thr) 7.63 / 8.62 (LCC 4.94) | parts 4.19 12.36 0.00 0.92 3.35 3.42 | fuse 0.44 3.79 0.85 2.52 | intake P 0.61 grid 5.99 search 5.17
+   vivo  tracking_ax3 4 thr: Intake 12.04 / 14.55, Output 24.27 / 41.65 | Render (LCC, 4 thr) 2.58 / 4.10 (LCC 1.05) | parts 3.38 7.79 0.00 0.96 2.80 3.31 | fuse 0.44 3.34 1.11 2.17 | intake P 0.51 grid 4.43 search 7.10
+   vivo  tracking_ax3 8 thr: Intake 11.07 / 12.03, Output 22.34 / 42.65 | Render (LCC, 4 thr) 4.17 / 4.36 (LCC 1.47) | parts 3.79 5.39 0.00 0.91 3.21 3.06 | fuse 0.44 3.64 0.82 1.91 | intake P 0.47 grid 5.54 search 5.06
+   neck  steady       4 thr: Intake 0.54 / 0.63, Output 9.99 / 12.78 | Render (LCC, 4 thr) 4.79 / 5.38 (LCC 3.32) | parts 4.41 0.00 0.00 0.00 4.63 0.94 | fuse 0.43 2.77 1.20 0.00 | intake P 0.54 grid 0.00 search 0.00
+   neck  steady       8 thr: Intake 0.49 / 0.61, Output 9.86 / 10.44 | Render (LCC, 4 thr) 7.25 / 7.72 (LCC 4.58) | parts 4.21 0.00 0.00 0.00 4.61 1.02 | fuse 0.41 3.08 0.81 0.00 | intake P 0.49 grid 0.00 search 0.00
+   neck  tracking_ax1 4 thr: Intake 12.57 / 15.17, Output 35.69 / 57.38 | Render (LCC, 4 thr) 5.14 / 6.73 (LCC 3.77) | parts 3.43 17.82 0.00 0.89 2.64 3.38 | fuse 0.42 3.18 1.09 2.91 | intake P 0.65 grid 4.57 search 7.35
+   neck  tracking_ax1 8 thr: Intake 11.54 / 12.45, Output 30.04 / 53.76 | Render (LCC, 4 thr) 7.40 / 8.08 (LCC 4.76) | parts 3.89 11.75 0.00 0.87 3.06 3.22 | fuse 0.40 3.53 0.83 2.43 | intake P 0.58 grid 5.74 search 5.22
+   neck  tracking_ax3 4 thr: Intake 11.88 / 14.36, Output 22.77 / 38.38 | Render (LCC, 4 thr) 2.42 / 3.92 (LCC 1.08) | parts 3.05 7.26 0.00 0.87 2.56 3.09 | fuse 0.41 3.09 1.07 2.07 | intake P 0.51 grid 4.15 search 7.21
+   neck  tracking_ax3 8 thr: Intake 10.96 / 12.32, Output 21.11 / 39.81 | Render (LCC, 4 thr) 4.05 / 4.22 (LCC 1.47) | parts 3.44 5.09 0.00 0.83 2.88 3.02 | fuse 0.41 3.36 0.79 1.84 | intake P 0.45 grid 5.42 search 5.09
+
+RESULT: ALL CHECKS PASSED (failures 0)

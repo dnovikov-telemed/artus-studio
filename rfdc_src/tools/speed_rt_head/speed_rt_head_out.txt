@@ -1,0 +1,9 @@
+speed_rt (TASK_artus_studio_tracking_latency.md): live path ScOwnDisplay without the device, [aci] threads 4, CPU threads 12
+COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a loop; LCC on, FA off; output window 1250 x 875, max_fps 60
+latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival
+
+preset      thr ax period  secs |    fed  out/s skip% lost  rst | intake avg/95 | output avg/95 |   latency avg/95/max |    age avg/95 | parts queue/comp/wait/draw
+Steady        8  1   22.2    30 |   1351   44.7   0.7    0    0 |   1.10   1.71 |  17.00  20.36 |   45.4   62.0   87.0 |   67.7   85.2 |   0.9  24.7   0.6  19.2 (n 1341, rows 2595)
+            simd SSE2, cpus all, axial_avg 1, renderer gdi | CPU of the process 52.7 % of 12 logical CPUs (6.32 cores)
+
+RESULT: no losses, no resets (cases with lost subframes or resets: 0)

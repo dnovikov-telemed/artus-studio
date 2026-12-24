@@ -84,6 +84,12 @@
     <ClCompile Include="AciHilbert.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="AciSimd.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="AciSimdAvx2.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DIBSectn.h">
@@ -165,6 +171,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="AciHilbert.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="AciSimd.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

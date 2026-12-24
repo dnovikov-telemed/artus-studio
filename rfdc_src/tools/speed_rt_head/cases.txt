@@ -1,0 +1,2 @@
+# before (752155c): preset threads mc_axial_avg period_ms seconds [simd] [cpus] [axial_avg] [renderer]
+Steady 8 1 22.2 30 sse2 0 1 gdi

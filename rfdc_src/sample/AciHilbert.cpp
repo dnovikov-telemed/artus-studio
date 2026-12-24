@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <emmintrin.h>
+#include "AciSimd.h"
 
 // = -h[31 + m] of scipy.signal.remez(63, [0.05, 0.45], [1], type='hilbert', fs=1), m = 1, 3, ..., 31 (even offsets set to 0);
 // passband ripple 0.0002 dB on 0.05..0.45 fs; the same numbers as HT_G in C:\rx\aci_chain\pc_hilbert.py
@@ -67,6 +68,7 @@ bool AciHilbert::Convert(const uint8_t* src, size_t len, int beams, int samples,
 	std::atomic<long long> sat{ 0 };
 	const int dp = dstPitch;
 	uint8_t* d = dst.data();
+	const bool avx = AciSimdAvx2On();     // 24.12d (TASK_artus_studio_speed2.md)
 	Par(beams, [&](int j0, int j1)
 	{
 		int part = 0;      // Par gives part p the beams [beams * p / parts, beams * (p + 1) / parts): find p of j0 (own work buffer)
@@ -78,7 +80,8 @@ bool AciHilbert::Convert(const uint8_t* src, size_t len, int beams, int samples,
 			const int16_t* x = (const int16_t*)(src + (size_t)j * srcPitch);
 			int16_t* o = (int16_t*)(d + (size_t)j * dp);
 			o[0] = x[0]; o[1] = x[1];            // time stamp of the beam
-			Beam(x + 2, 1, samples, shift, o + 2, o + 3, 2, w, s);
+			if (avx) AciAvx2::HilbertBeam(x + 2, samples, shift, o + 2, w, s, kG, kNz, kHalf);     // 24.12d: the same floats, 8 lanes
+			else Beam(x + 2, 1, samples, shift, o + 2, o + 3, 2, w, s);
 			o[2 + 2 * samples] = 0; o[3 + 2 * samples] = 0;   // pad to the pitch (2 * samples + 4 int16 per beam)
 		}
 		sat += s;

@@ -1,0 +1,71 @@
+speed2 cmp (TASK_artus_studio_speed2.md): old = 752155c (tools\speed2\ref), new = rfdc_src\sample; CPU threads 12, CPU AVX2 yes
+record leeds: 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record vivo : 20 subframes 2595 x 384, point 4, z0 0.0 mm, 36.0 ms apart
+record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
+
+== cmp 1: compound old (752155c) = new SSE2 = new AVX2 (axial_avg 1), 4 threads, every subframe (Intake + Output)
+   leeds mean          outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds mean: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds pyramid_db    outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds pyramid_db: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds smooth_30     outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds smooth_30: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds sdk_pyramid   outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds sdk_pyramid: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds sdk_original  outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds sdk_original: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds steady        outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> leeds steady: old = new SSE2 = new AVX2 bit for bit: OK
+   leeds tracking_ax1  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.001074 dB
+   -> leeds tracking_ax1: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+   leeds tracking_ax3  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000708 dB
+   -> leeds tracking_ax3: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+   vivo  mean          outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo mean: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  pyramid_db    outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo pyramid_db: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  smooth_30     outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo smooth_30: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  sdk_pyramid   outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo sdk_pyramid: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  sdk_original  outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo sdk_original: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  steady        outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> vivo steady: old = new SSE2 = new AVX2 bit for bit: OK
+   vivo  tracking_ax1  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.010849 dB
+   -> vivo tracking_ax1: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+   vivo  tracking_ax3  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.001460 dB
+   -> vivo tracking_ax3: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+   neck  mean          outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck mean: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  pyramid_db    outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck pyramid_db: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  smooth_30     outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck smooth_30: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  sdk_pyramid   outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck sdk_pyramid: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  sdk_original  outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck sdk_original: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  steady        outputs  17, bit for bit SSE2  17 AVX2  17, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.000000 dB
+   -> neck steady: old = new SSE2 = new AVX2 bit for bit: OK
+   neck  tracking_ax1  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.014103 dB
+   -> neck tracking_ax1: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+   neck  tracking_ax3  outputs  17, bit for bit SSE2  17 AVX2   4, codes differ 0, max |dL| SSE2 0.000000 AVX2 0.002883 dB
+   -> neck tracking_ax3: old = new SSE2 bit for bit, AVX2 |dL| <= 0.02 dB: OK
+
+== cmp 2: Hilbert (neck, point 3, shift 3) SSE2 = AVX2, 4 threads
+   frames 20, bit for bit 20, saturated samples 0
+   -> Hilbert SSE2 = AVX2 bit for bit: OK
+
+== cmp 3: AciChain Render (LCC on, L given = Steady compound output) SSE2 = AVX2, 4 threads; level from I / Q AVX2 vs SSE2
+   leeds L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 8, pixels differing 22 of 3972900 (0.0006 %), level max |dL| 0.000015 dB
+   -> leeds: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> leeds: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000015): OK
+   vivo  L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 11, pixels differing 11 of 3972900 (0.0003 %), level max |dL| 0.000023 dB
+   -> vivo: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> vivo: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000023): OK
+   neck  L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 10, pixels differing 14 of 3769920 (0.0004 %), level max |dL| 0.000019 dB
+   -> neck: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> neck: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000019): OK
+
+RESULT: ALL CHECKS PASSED (failures 0)

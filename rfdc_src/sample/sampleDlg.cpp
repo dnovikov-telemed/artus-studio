@@ -5,6 +5,7 @@
 #include <bcrypt.h>		// 15.12: SHA-256 of the apodization file (header.json, block device)
 #pragma comment(lib, "bcrypt.lib")		// C:\rx 25.11: EnumProcessModules (версия Usgfw2)
 #include "ScWatchdog.h"	// C:\rx 26.11: сторож главного потока (BUGS п.1/п.3)
+#include "AciSimd.h"		// 24.12 (TASK_artus_studio_speed2.md): AVX2 kernels, ini [aci] simd
 #include "sample.h"
 #include "sampleDlg.h"
 
@@ -13634,6 +13635,13 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 		m_hilb.SetThreads(thr);
 		ScLog(L"[ACI] [%s] ini [aci]: iq_source=%s (%s), hilbert_shift_samples=%d (%.4f mm), Hilbert threads %d", why, pc ? L"pc" : L"device", ScIqPointName(pc ? 3 : 4).c_str(), shc, shc * 0.01925, thr);
 	}
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.1): AVX2 kernels of the chain; auto = by the CPU, sse2 = the code before (check / weak CPU)
+		const std::wstring sm = EdIniStr(f, L"simd", L"auto");
+		const bool sse = _wcsicmp(sm.c_str(), L"sse2") == 0;
+		if (!sse && _wcsicmp(sm.c_str(), L"auto") != 0) ScLog(L"[ACI] [%s] ini [aci] simd=%s unknown (auto | sse2) - auto used", why, sm.c_str());
+		AciSimdForce(sse ? 0 : -1);
+		ScLog(L"[ACI] [%s] SIMD: %s (ini [aci] simd=%s, CPU AVX2 %s)", why, AciSimdName(), sse ? L"sse2" : L"auto", AciSimdCpuAvx2() ? L"yes" : L"no");
+	}
 	{   // 21.12: floor of P_cal from noise, 0 = off, 0..30 dB
 		const double nm = D(L"noise_margin_db", 10.0);
 		m_aci_noise_margin = (std::isfinite(nm) ? (std::min)((std::max)(nm, 0.0), 30.0) : 10.0);
@@ -13679,6 +13687,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::PutDefault(L"aci", L"noise_margin_db", L"10");     // 21.12: floor of P_cal from noise (0 = off, 0..30 dB); edited by hand, F9
 	ScIni::Put(L"aci", L"iq_source", m_iq_pc ? L"pc" : L"device");     // 22.12e: ACI tab list / RF Controls point 3 or 4
 	ScIni::PutDefault(L"aci", L"hilbert_shift_samples", L"3");          // 22.12e: by hand, F9
+	ScIni::PutDefault(L"aci", L"simd", L"auto");                         // 24.12 (speed2): auto | sse2, by hand, F9
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
 	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
 	const AciConsts& c = m_aci.c;

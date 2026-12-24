@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <cstring>
 #include <emmintrin.h>
+#include "AciSimd.h"     // 24.12d (TASK_artus_studio_speed2.md): AVX2 kernels, chosen by the CPU (the SSE2 code below otherwise)
 
 // 22.12d motion compensation constants (compound_mc.py): motion grid 0.16 mm, thresholds in motion, fade, surface ramp, hole, edge ramps
 static const double kMcH = 0.16, kMcCHi = 0.75, kMcCLo = 0.30, kFade0 = 18.0, kFade1 = 28.0, kTop0 = 0.8, kTop1 = 2.5, kEpsHole = 0.35, kRampMc = 3.0, kEdgeGrow = 0.5;
@@ -55,6 +56,7 @@ namespace
 	// w[j] = ((A[j] gi + Bq[j] fi) gj + (A[j+1] gi + Bq[j+1] fi) fj) lev, fj = frf + e[j], gj = 1 - fj; j = a..b
 	inline void SseWarpFast(float* w, const float* A, const float* Bq, const float* e, int a, int b, float frf, float gi, float fi, float lev)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::WarpFast(w, A, Bq, e, a, b, frf, gi, fi, lev); return; }     // 24.12d: same floats, 8 lanes
 		int j = a;
 		const __m128 vfr = _mm_set1_ps(frf), one = _mm_set1_ps(1.0f), vgi = _mm_set1_ps(gi), vfi = _mm_set1_ps(fi), vl = _mm_set1_ps(lev);
 		for (; j + 3 <= b; j += 4)
@@ -73,6 +75,7 @@ namespace
 	// rule edge weight: cj = uf[j] + sf, d = min(cj, hi - cj) lat, d = min(ed, d), e = clip(d, wmin, 1); vv = 1; j = a..b
 	inline void SseEdge(float* e, float* vv, const float* uf, int a, int b, float sf, float hif, float lat, float ed, float wmin)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Edge(e, vv, uf, a, b, sf, hif, lat, ed, wmin); return; }
 		int j = a;
 		const __m128 vs = _mm_set1_ps(sf), vh = _mm_set1_ps(hif), vl = _mm_set1_ps(lat), ve = _mm_set1_ps(ed), vw = _mm_set1_ps(wmin), one = _mm_set1_ps(1.0f);
 		for (; j + 3 <= b; j += 4)
@@ -95,6 +98,7 @@ namespace
 	// w[j] = (1 - m[j]) w[j] + m[j] p0[j]; j = a..b
 	inline void SseCenter(float* w, const float* m, const float* p0, int a, int b)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Center(w, m, p0, a, b); return; }
 		int j = a;
 		const __m128 one = _mm_set1_ps(1.0f);
 		for (; j + 3 <= b; j += 4)
@@ -107,6 +111,7 @@ namespace
 	// ur[j] = pivot + uk max(lv[j] + ox, xmin); j = a..b
 	inline void SseU(float* ur, const float* lv, int a, int b, float pivot, float uk, float ox, float xmin)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::U(ur, lv, a, b, pivot, uk, ox, xmin); return; }
 		int j = a;
 		const __m128 vp = _mm_set1_ps(pivot), vu = _mm_set1_ps(uk), vo = _mm_set1_ps(ox), vx = _mm_set1_ps(xmin);
 		for (; j + 3 <= b; j += 4) _mm_storeu_ps(ur + j, _mm_add_ps(vp, _mm_mul_ps(vu, _mm_max_ps(_mm_add_ps(_mm_loadu_ps(lv + j), vo), vx))));
@@ -115,6 +120,7 @@ namespace
 	// num[j] += e[j] a[j]; den[j] += e[j]; j = a..b
 	inline void SseBase(float* num, float* den, const float* e, const float* ak, int a, int b)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Base(num, den, e, ak, a, b); return; }
 		int j = a;
 		for (; j + 3 <= b; j += 4)
 		{
@@ -127,6 +133,7 @@ namespace
 	// s[j] += w a[j]; j = 0..n-1
 	inline void SseAxpy(float* s, const float* a, float w, int n)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Axpy(s, a, w, n); return; }
 		int j = 0;
 		const __m128 vw = _mm_set1_ps(w);
 		for (; j + 4 <= n; j += 4) _mm_storeu_ps(s + j, _mm_add_ps(_mm_loadu_ps(s + j), _mm_mul_ps(vw, _mm_loadu_ps(a + j))));
@@ -135,6 +142,7 @@ namespace
 	// o[j] = a[j] / b[j]; j = 0..n-1
 	inline void SseDiv(float* o, const float* a, const float* b, int n)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Div(o, a, b, n); return; }
 		int j = 0;
 		for (; j + 4 <= n; j += 4) _mm_storeu_ps(o + j, _mm_div_ps(_mm_loadu_ps(a + j), _mm_loadu_ps(b + j)));
 		for (; j < n; j++) o[j] = a[j] / b[j];
@@ -142,6 +150,7 @@ namespace
 	// n[j]++ (bytes); j = a..b
 	inline void SseInc8(uint8_t* n, int a, int b)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::Inc8(n, a, b); return; }
 		int j = a;
 		const __m128i one = _mm_set1_epi8(1);
 		for (; j + 15 <= b; j += 16) _mm_storeu_si128((__m128i*)(n + j), _mm_add_epi8(_mm_loadu_si128((const __m128i*)(n + j)), one));
@@ -631,6 +640,14 @@ void AciCompound::ToP(const AciCompSub& s, std::vector<float>& P, int f)
 {
 	const int B = s.B;
 	const float bias = m_bias;
+	if (AciSimdAvx2On() && s.sampleStride == 2 && s.Q == s.I + 1)
+	{	// 24.12d (TASK_artus_studio_speed2.md): interleaved I / Q (the live buffer) - AVX2, 8 beams per gather, the same floats
+		const int So = f > 1 ? s.S / f : s.S;
+		P.resize((size_t)So * B);
+		const float inv = 1.0f / (float)(f > 1 ? f : 1);
+		Par(So, [&](int r0, int r1) { AciAvx2::ToPInterleaved(s.I, s.beamStride, B, r0, r1, f, bias, inv, P.data() + (size_t)r0 * B); });
+		return;
+	}
 	if (f > 1)
 	{	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): row r = mean of P over the samples f r .. f r + f - 1
 		const int So = s.S / f;
@@ -1035,6 +1052,7 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 			const size_t a = (size_t)l0 * B, e = (size_t)l1 * B;
 			size_t k = a;
 			const float* P = sl->P.data(); float* Lo = m_Lnew.data();
+			if (AciSimdAvx2On()) { AciAvx2::Db10P1(P + a, Lo + a, e - a); return; }     // 24.12d
 			for (; k + 4 <= e; k += 4) _mm_storeu_ps(Lo + k, Db10_4(_mm_add_ps(_mm_loadu_ps(P + k), one)));
 			if (k < e)
 			{
@@ -1404,14 +1422,17 @@ void AciCompound::LoSum(const float* img, Img& out)
 		{
 			float* sp = s.data();
 			for (int j = 0; j < B; j++) sp[j] = 0.0f;
+			const bool avx = AciSimdAvx2On();     // 24.12d
 			for (int t = 0; t < m_lzN[k]; t++)
 			{
 				const float wz = m_lzW[m_lzO[k] + t];
 				if (wz <= 0) continue;
 				const float* a = img + (size_t)(m_lzA[k] + t) * B;
+				if (avx) { AciAvx2::Axpy(sp, a, wz, B); continue; }
 				for (int j = 0; j < B; j++) sp[j] += wz * a[j];
 			}
 			float* o = out.Row(k);
+			if (avx) { AciAvx2::HTaps(sp, o, tj, tw, nx, T, nullptr); continue; }
 			for (int q = 0; q < nx; q++) { float v = 0; for (int t = 0; t < T; t++) v += tw[q * T + t] * sp[tj[q * T + t]]; o[q] = v; }
 		}
 	});
@@ -1453,9 +1474,11 @@ static void PyrReduce(const AciCompound::Img& a, AciCompound::Img& b)
 static void PyrReduceH(const AciCompound::Img& a, float* hx, int bw, int y0, int y1)
 {
 	const int w = a.w;
+	const bool avx = AciSimdAvx2On();     // 24.12d
 	for (int y = y0; y < y1; y++)
 	{
 		const float* r = a.Row(y); float* hr = hx + (size_t)y * bw;
+		if (avx) { AciAvx2::PyrReduceHRow(r, hr, w, bw, kK5); continue; }
 		for (int x = 0; x < bw; x++)
 		{
 			const int c = 2 * x;
@@ -1469,6 +1492,7 @@ static void PyrReduceH(const AciCompound::Img& a, float* hx, int bw, int y0, int
 static void PyrReduceV(const float* hx, int h, AciCompound::Img& b, int y0, int y1)
 {
 	const int bw = b.w;
+	const bool avx = AciSimdAvx2On();     // 24.12d
 	for (int y = y0; y < y1; y++)
 	{
 		float* o = b.Row(y);     // zero after Set
@@ -1476,6 +1500,7 @@ static void PyrReduceV(const float* hx, int h, AciCompound::Img& b, int y0, int 
 		{
 			const float* hr = hx + (size_t)Clampi(2 * y + dy - 2, 0, h - 1) * bw;
 			const float ky = kK5[dy];
+			if (avx) { AciAvx2::Axpy(o, hr, ky, bw); continue; }
 			for (int x = 0; x < bw; x++) o[x] += ky * hr[x];
 		}
 	}
@@ -1484,6 +1509,7 @@ static void PyrReduceV(const float* hx, int h, AciCompound::Img& b, int y0, int 
 static void PyrExpandRow(const AciCompound::Img& b, int y, int w, float* d, float* tmp)
 {
 	const int h2 = b.h, w2 = b.w;
+	if (AciSimdAvx2On()) { AciAvx2::PyrExpandRowK(b.Row(y >> 1), b.Row((std::min)((y >> 1) + 1, h2 - 1)), w, w2, (y & 1) != 0, d); return; }     // 24.12d
 	auto hrow = [&](int yy, float* r)
 	{
 		const float* s = b.Row(yy);
@@ -1512,6 +1538,12 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 		{
 			float* f = fill.Row(y); const float* iv = m_inv0.Row(y);
 			for (int x = 0; x < W; x++) f[x] = 0.0f;
+			if (AciSimdAvx2On())
+			{	// 24.12d
+				for (int k = 0; k < n; k++) AciAvx2::AxpyV(f, m_WP[k][0].Row(y), sub[k]->Row(y), W);
+				AciAvx2::MulV(f, iv, W);
+				continue;
+			}
 			for (int k = 0; k < n; k++) { const float* wk = m_WP[k][0].Row(y); const float* sk = sub[k]->Row(y); for (int x = 0; x < W; x++) f[x] += wk[x] * sk[x]; }
 			for (int x = 0; x < W; x++) f[x] *= iv[x];
 		}
@@ -1543,6 +1575,7 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 		for (int y = y0; y < y1; y++)
 		{
 			const float* a = sub[j]->Row(y); const float* w0 = wp[0].Row(y); const float* f = fill.Row(y); float* g = m_pG[j][0].Row(y);
+			if (AciSimdAvx2On()) { AciAvx2::SelectPos(g, w0, a, f, W); continue; }     // 24.12d
 			for (int x = 0; x < W; x++) g[x] = w0[x] > 0.0f ? a[x] : f[x];
 		}
 	});
@@ -1589,6 +1622,7 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 				float* l = Lk.Row(y);
 				PyrExpandRow(m_pG[j][k + 1], y, w, l, tmp.data());
 				const float* g = Gk.Row(y);
+				if (AciSimdAvx2On()) { AciAvx2::Sub(l, g, w); continue; }     // 24.12d
 				for (int x = 0; x < w; x++) l[x] = g[x] - l[x];
 			}
 		});
@@ -1606,6 +1640,21 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 					const Img& Lk = m_pL[j]; const Img& Wk = m_WP[j][k];
 					const float* l = Lk.Row(y); const float* wr = Wk.Row(y);
 					float* nr = nrv.data(); float* dr = drv.data();
+					if (AciSimdAvx2On())
+					{	// 24.12d: the same per element (exp / log stay scalar, as below)
+						const float* ep = nullptr;
+						if (q > 0)
+						{
+							const float* la = Lk.Row((std::max)(y - 1, 0)); const float* lb = Lk.Row((std::min)(y + 1, h - 1));
+							float* v = vs.data(); float* e = ee.data();
+							AciAvx2::SqSum3(v, la, l, lb, w);
+							if (w == 1) e[0] = 3.0f * v[0]; else AciAvx2::Box3(e, v, w);
+							for (int x = 0; x < w; x++) e[x] = expf(qf * logf(sqrtf(e[x] * (1.0f / 9.0f)) + actf));
+							ep = e;
+						}
+						AciAvx2::FuseSum(sn, sd, sel ? sm : nullptr, l, wr, ep, w);
+						continue;
+					}
 					if (q > 0)
 					{	// weight (sqrt(box3(L^2)) + ACT)^q, box3 separable, float
 						const float* la = Lk.Row((std::max)(y - 1, 0)); const float* lb = Lk.Row((std::min)(y + 1, h - 1));
@@ -1662,6 +1711,7 @@ void AciCompound::Fuse(const std::vector<Img*>& sub, Img& F, Img& fill)
 					for (int x = 0; x < w; x++) { nm[x] = a[x]; dn[x] = b[x]; mm[x] = 0.0f; }
 					if (useMx && !m_sM[k].empty()) { const float* c = &m_sM[k][o0]; for (int x = 0; x < w; x++) mm[x] = c[x]; }
 				}
+				if (AciSimdAvx2On()) { AciAvx2::FuseRecon(f, nm.data(), dn.data(), mm.data(), w, fgS, fgE, fT2, fTS, fDP, fDHI, fDinv, fSEL, useMx); continue; }     // 24.12d
 				for (int x = 0; x < w; x++)
 				{
 					if (!(dn[x] > 1e-6f)) continue;
@@ -1840,6 +1890,7 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 	const int* tj = m_lxT.data(); const float* tw = m_lxTw.data();
 	auto L20 = [&](const float* p, float* o, int nn)     // o = 20 lg(sqrt(p) + floor), SSE
 	{
+		if (AciSimdAvx2On()) { AciAvx2::L20(p, o, nn, fl); return; }     // 24.12d
 		const __m128 vfl = _mm_set1_ps(fl);
 		int j = 0;
 		for (; j + 4 <= nn; j += 4) _mm_storeu_ps(o + j, Db20Sqrt4(_mm_max_ps(_mm_loadu_ps(p + j), _mm_setzero_ps()), vfl));
@@ -2062,6 +2113,7 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 			{
 				const float* sp = &cs[k][(size_t)(c - c0) * B]; float* o = m_loA[k].Row(c);
 				const float* iv = wNeed ? nullptr : m_loInv[k].Row(c);     // 1 / coverage (cached; first frame: after the pass)
+				if (AciSimdAvx2On()) { AciAvx2::HTaps(sp, o, tj, tw, nx, T, iv); continue; }     // 24.12d
 				for (int q = 0; q < nx; q++) { float v = 0; for (int t = 0; t < T; t++) v += tw[q * T + t] * sp[tj[q * T + t]]; o[q] = iv ? v * iv[q] : v; }
 			}
 	};
@@ -2151,6 +2203,8 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 		{
 			const int ia = m_upI0[i], ib = (std::min)(ia + 1, nz - 1); const float ti = m_upTi[i];
 			const float* Da = D + (size_t)ia * nx; const float* Db = D + (size_t)ib * nx;
+			if (AciSimdAvx2On()) AciAvx2::UpRow(c.data(), Da, Db, m_upJ0.data(), m_upTj.data(), ti, B, nx);     // 24.12d
+			else
 			for (int j = 0; j < B; j++)
 			{
 				const int a = m_upJ0[j], b = (std::min)(a + 1, nx - 1); const float tj2 = m_upTj[j];
@@ -2166,6 +2220,7 @@ bool AciCompound::CalcRules(const std::vector<const Slot*>& sl, std::vector<floa
 				continue;
 			}
 			const float ku = (float)(kUDr / 256.0 * m_p.pyrDetail);
+			if (AciSimdAvx2On()) AciAvx2::Madd(Lr, bs, c.data(), ku, B); else     // 24.12d
 			for (int j = 0; j < B; j++) Lr[j] = bs[j] + c[j] * ku;
 			if (blendNewest)
 			{	// P_out = (1 - m) P_rule + m P_newest
@@ -3205,6 +3260,7 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 	const double xw0 = (B - 1) * step0;
 	auto L20 = [&](const float* p, float* o, int nn)
 	{
+		if (AciSimdAvx2On()) { AciAvx2::L20(p, o, nn, fl); return; }     // 24.12d
 		const __m128 vfl = _mm_set1_ps(fl);
 		int j = 0;
 		for (; j + 4 <= nn; j += 4) _mm_storeu_ps(o + j, Db20Sqrt4(_mm_max_ps(_mm_loadu_ps(p + j), _mm_setzero_ps()), vfl));
@@ -3249,6 +3305,54 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 				float* ph = Ph[k].data(); float* c = C[k].data(); uint8_t* v = vh[k].data(); float* dh = Dh[k].data();
 				const float* P = s->P.data();
 				const bool lev = s->key != 0 && calk[k] && corr;
+				if (AciSimdAvx2On() && B >= 2)
+				{	// 24.12 (speed2): AVX2 float - the coordinates are linear in j; ok range by the same double formulas
+					auto cij = [&](int j, double& ci, double& cj)
+					{
+						const double Dx = (ax + bxs * xn[j]) * ramp, Dz = (az + bzs * xn[j]) * ramp;
+						if (s->key == 0) { ci = i - Dz / dz; cj = j - Dx / step0; return; }
+						const double Zs = Zabs - Dz, xsrc = Xj[j] - Dx;
+						double xo;
+						if (corr) { ci = (Zs / tCos[k] - z0) / dz; xo = xsrc - Zs * tTan[k] + dk[k]; }
+						else { ci = (Zs - z0) / dz; xo = xsrc - Zs * tSin[k]; }
+						cj = (xo - s->bx[0]) / sk[k];
+					};
+					auto okAt = [&](int j) { double ci, cj; cij(j, ci, cj); return ci >= 0 && ci <= S - 1 && cj >= 0 && cj <= B - 1; };
+					double ciA, cjA, ciB, cjB; cij(0, ciA, cjA); cij(B - 1, ciB, cjB);
+					const double ci1 = (ciB - ciA) / (B - 1), cj1 = (cjB - cjA) / (B - 1);
+					double lo = 0, hi = B - 1;
+					auto cut = [&](double f0, double f1, double M)
+					{
+						if (fabs(f1) < 1e-12) { if (f0 < 0 || f0 > M) { lo = 1; hi = 0; } return; }
+						double u = (0 - f0) / f1, w = (M - f0) / f1; if (u > w) std::swap(u, w);
+						lo = (std::max)(lo, u); hi = (std::min)(hi, w);
+					};
+					cut(ciA, ci1, S - 1); cut(cjA, cj1, B - 1);
+					int ja = 0, jb = -1;
+					if (lo <= hi)
+					{
+						ja = (std::max)(0, (int)ceil(lo)); jb = (std::min)(B - 1, (int)floor(hi));
+						if (ja > jb) { ja = (std::max)(0, (std::min)(B - 1, ja)); jb = ja; }
+						while (ja <= jb && !okAt(ja)) ja++;
+						while (ja > 0 && ja <= jb && okAt(ja - 1)) ja--;
+						while (jb >= ja && !okAt(jb)) jb--;
+						while (jb >= ja && jb < B - 1 && okAt(jb + 1)) jb++;
+					}
+					McShiftK q;
+					const double fiA = floor(ciA), fjA = floor(cjA);
+					q.ciI = (int)fiA; q.cjI = (int)fjA;
+					q.ci0 = (float)(ciA - fiA); q.ci1 = (float)ci1; q.cj0 = (float)(cjA - fjA); q.cj1 = (float)cj1;
+					q.ja = ja; q.jb = jb; q.S = S; q.B = B; q.zero = s->key == 0;
+					q.dx0 = (float)((ax + bxs * xn[0]) * ramp); q.dx1 = (float)(((ax + bxs * xn[B - 1]) * ramp - (ax + bxs * xn[0]) * ramp) / (B - 1));
+					q.dz = (float)dz; q.step0 = (float)step0; q.xw0 = (float)xw0;
+					const double cl = corr ? tCos[k] : tCl[k], cr = corr ? tCos[k] : 1.0;
+					q.skAbsCl = (float)(fabs(sk[k]) * cl); q.dzcr = (float)(dz * cr);
+					q.ruleMean = rule == ACI_RULE_MEAN; q.levOn = lev; q.act = (float)act; q.lev = (float)levRow;
+					q.edgeGrow = (float)kEdgeGrow; q.rampMc = (float)kRampMc; q.wmin = (float)kWMin; q.rampMm = (float)kRampMm; q.rampHole = (float)kRampHole;
+					q.P = P;
+					AciAvx2::McShiftRow(q, ph, c, v, dh);
+					continue;
+				}
 				for (int j = 0; j < B; j++)
 				{
 					const double Dx = (ax + bxs * xn[j]) * ramp, Dz = (az + bzs * xn[j]) * ramp;
@@ -3517,6 +3621,8 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 		{
 			const int ia = m_upI0[i], ib = (std::min)(ia + 1, lnz - 1); const float ti = m_upTi[i];
 			const float* Da = D + (size_t)ia * lnx; const float* Db = D + (size_t)ib * lnx;
+			if (AciSimdAvx2On()) AciAvx2::UpRow(c.data(), Da, Db, m_upJ0.data(), m_upTj.data(), ti, B, lnx);     // 24.12d
+			else
 			for (int j = 0; j < B; j++)
 			{
 				const int a = m_upJ0[j], b = (std::min)(a + 1, lnx - 1); const float tj2 = m_upTj[j];
@@ -3530,6 +3636,7 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 				continue;
 			}
 			const float ku = (float)(kUDr / 256.0 * m_p.pyrDetail);
+			if (AciSimdAvx2On()) AciAvx2::Madd(Lr, bs, c.data(), ku, B); else     // 24.12d
 			for (int j = 0; j < B; j++) Lr[j] = bs[j] + c[j] * ku;
 		}
 	});
