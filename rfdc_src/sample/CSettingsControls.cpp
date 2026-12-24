@@ -23,7 +23,37 @@ CSettingsControls::~CSettingsControls()
 BOOL CSettingsControls::OnInitDialog()
 {
 	CDialogEx::OnInitDialog();
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.3): image output list under "Probe" (dialog units -> pixels)
+		CRect a(7, 152, 110, 162), b(112, 150, 300, 260), c(7, 168, 300, 190);
+		MapDialogRect(&a); MapDialogRect(&b); MapDialogRect(&c);
+		CFont* f = GetFont();
+		m_lRend.Create(L"Image output (ScInterp window):", WS_CHILD | WS_VISIBLE | SS_LEFT, a, this);
+		m_cbRend.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, b, this, 0x5D10);
+		m_lRendSt.Create(L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, c, this);
+		if (f) { m_lRend.SetFont(f); m_cbRend.SetFont(f); m_lRendSt.SetFont(f); }
+		m_cbRend.AddString(L"GDI (SetDIBitsToDevice, as before)");
+		m_cbRend.AddString(L"Direct3D 11 (stretch on the GPU)");
+		const int r = glob ? glob->ScRendererActive() : 0;
+		m_cbRend.SetCurSel(r);
+		m_lRendSt.SetWindowText(r ? L"in use: Direct3D 11" : L"in use: GDI");
+	}
 	return TRUE;
+}
+
+void CSettingsControls::OnRendererChange()
+{
+	const int s = m_cbRend.GetCurSel();
+	if (s >= 0 && glob) glob->ScRendererSet(s, L"Settings tab");
+	m_lRendSt.SetWindowText(s == 1 ? L"switching to Direct3D 11..." : L"switching to GDI...");
+}
+
+void CSettingsControls::SetRenderer(int active, const wchar_t* msg)
+{
+	if (!m_cbRend.GetSafeHwnd()) return;
+	m_cbRend.SetCurSel(active == 1 ? 1 : 0);
+	std::wstring t = active == 1 ? L"in use: Direct3D 11" : L"in use: GDI";
+	if (msg && *msg) { t += L" - "; t += msg; }
+	m_lRendSt.SetWindowText(t.c_str());
 }
 
 void CSettingsControls::OnClose()
@@ -44,6 +74,7 @@ BEGIN_MESSAGE_MAP(CSettingsControls, CDialogEx)
 	ON_BN_CLICKED(IDC_LOAD_SETTINGS_FROM_FILE, &CSettingsControls::OnBnClickedLoadSettingsFromFile)
 	ON_BN_CLICKED(IDOK, &CSettingsControls::OnBnClickedSet)
 	ON_BN_CLICKED(IDC_PROBE_NAME_BUTTON, &CSettingsControls::OnBnClickedProbeNameButton)
+	ON_CBN_SELCHANGE(0x5D10, &CSettingsControls::OnRendererChange)     // 24.12 speed2
 END_MESSAGE_MAP()
 
 void CSettingsControls::UpdateGui()

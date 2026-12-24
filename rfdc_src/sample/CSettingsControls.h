@@ -39,6 +39,11 @@ public:
 	void UpdateGui();
 	void EnableDisableUserInterfaceControls();
 
+	// 24.12 (TASK_artus_studio_speed2.md, 2.3): image output GDI / Direct3D 11 (ini [display] renderer), the status line under it
+	afx_msg void OnRendererChange();
+	void SetRenderer(int active, const wchar_t* msg);
+	CStatic m_lRend, m_lRendSt; CComboBox m_cbRend;
+
 	int current_cine_size_mb;
 	CEdit cine_size_edit;
 	CStatic current_cine_size_static;

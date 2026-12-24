@@ -60,12 +60,15 @@ record neck : 20 subframes 2491 x 380, point 3, z0 2.0 mm, 22.2 ms apart
 == cmp 3: AciChain Render (LCC on, L given = Steady compound output) SSE2 = AVX2, 4 threads; level from I / Q AVX2 vs SSE2
    leeds L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 8, pixels differing 22 of 3972900 (0.0006 %), level max |dL| 0.000015 dB
    -> leeds: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> leeds: AciChain Render 8 threads = 4 threads bit for bit (17 of 17): OK
    -> leeds: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000015): OK
    vivo  L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 11, pixels differing 11 of 3972900 (0.0003 %), level max |dL| 0.000023 dB
    -> vivo: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> vivo: AciChain Render 8 threads = 4 threads bit for bit (17 of 17): OK
    -> vivo: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000023): OK
    neck  L given: renders 17, gray bit for bit 17 (transposed 17) | from I / Q: frames 20, gray equal 10, pixels differing 14 of 3769920 (0.0004 %), level max |dL| 0.000019 dB
    -> neck: AciChain Render SSE2 = AVX2 bit for bit (compound L): OK
+   -> neck: AciChain Render 8 threads = 4 threads bit for bit (17 of 17): OK
    -> neck: level AVX2 vs SSE2 |dL| <= 0.02 dB (0.000019): OK
 
 RESULT: ALL CHECKS PASSED (failures 0)

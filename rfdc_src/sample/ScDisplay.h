@@ -175,6 +175,16 @@ public:
 	ScKernel Kernel() const { return m_kernel.load(); }
 	void SetMaxFps(int f) { m_maxFps = (std::max)(1, (std::min)(f, 1000)); }
 	int MaxFps() const { return m_maxFps.load(); }
+	// 24.12 (TASK_artus_studio_speed2.md, 2.3): output of the window - 0 GDI (SetDIBitsToDevice, as before), 1 Direct3D 11 (ScD3D.h).
+	// The output thread switches; a Direct3D error -> GDI and a message (TakeRendererMsg, the main window shows it with a beep).
+#define SC_HAS_RENDERER 1
+	void SetRenderer(int r) { m_renderer = r == 1 ? 1 : 0; m_redraw = true; m_cv.notify_all(); }
+	int Renderer() const { return m_renderer.load(); }            // wanted
+	int RendererActive() const { return m_rendActive.load(); }    // in use: 0 GDI, 1 Direct3D 11
+	bool TakeRendererMsg(std::wstring& msg, bool& error);          // a new message of the output thread (switch done / error)
+	struct RendCheck { long long frames = 0, pixels = 0, diff1 = 0, diffMax = 0, fails = 0; };   // d3d11 vs CPU RenderK + palette
+	void SetRendererCheck(bool on) { m_rendCheckOn = on; }
+	RendCheck GetRendererCheck();
 
 	// --- ScFrameSink (поток SDK) ---
 	void OnInputFrame(const BYTE* in, int n, int beams, int points, int pitch, int bits, long callNo, long long tUs) override;
@@ -284,8 +294,14 @@ private:
 	std::atomic<bool> m_stop{ false }, m_on{ false };
 	std::atomic<ScKernel> m_kernel{ SC_K_CATROM };
 	std::atomic<int> m_maxFps{ 60 };
+	// 24.12 speed2 (2.3): renderer
+	std::atomic<int> m_renderer{ 0 }, m_rendActive{ 0 };
+	std::atomic<bool> m_d3dRepaint{ false }, m_rendCheckOn{ false };
+	std::mutex m_rendLock;                  // m_rendMsg*, m_rendCheck
+	std::wstring m_rendMsg; bool m_rendMsgNew = false, m_rendMsgErr = false;
+	RendCheck m_rendCheck;
 
-	std::mutex m_inLock;                    // m_in*, m_map, m_seq
+	std::mutex m_inLock;                   // m_in*, m_map, m_seq
 	std::condition_variable m_cv;
 	std::vector<BYTE> m_in;
 	int m_inBeams = 0, m_inPoints = 0, m_inPitch = 0, m_inBits = 0;

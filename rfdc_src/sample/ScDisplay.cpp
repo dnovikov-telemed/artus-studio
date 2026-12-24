@@ -2,6 +2,7 @@
 #include "stdafx.h"
 #include "ScDisplay.h"
 #include "ScRecorder.h"
+#include "ScD3D.h"       // 24.12 (TASK_artus_studio_speed2.md, 2.3): Direct3D 11 output
 #include <chrono>
 #include <cmath>
 #include <climits>
@@ -295,8 +296,52 @@ void ScOwnDisplay::ThreadProc()
 	int emNz = 0, emNx = 0; double emDz = 0, emDx = 0; AciIqGeom emG;
 	std::wstring emNote;
 	long long frCb = 0, frC0 = 0, frC1 = 0, frR0 = 0, prevCb = 0;     // 24.12 latency of the picture being made / of the one on the screen
+	// 24.12 (TASK_artus_studio_speed2.md, 2.3): Direct3D 11 output, lives in this thread only
+	std::unique_ptr<ScD3DOut> d3d;
+	bool d3dFailed = false;
+	std::vector<uint32_t> d3dRb;
+	auto rendMsg = [&](const std::wstring& m, bool e)
+	{
+		{ std::lock_guard<std::mutex> g(m_rendLock); m_rendMsg = m; m_rendMsgNew = true; m_rendMsgErr = e; }
+		ScLog(L"[DISPLAY] %s", m.c_str());
+	};
+	auto d3dGdi = [this](HDC dc, int w, int h) { DrawBanner(dc, w, h); };
 	while (!m_stop.load())
 	{
+		{	// 24.12 speed2: switch of the renderer (wanted -> in use), repaint of the last Direct3D picture (WM_PAINT, banner)
+			const int want = m_renderer.load();
+			if (want == 1 && !d3d && !d3dFailed && m_hWnd)
+			{
+				d3d.reset(new ScD3DOut);
+				std::wstring e;
+				if (d3d->Init(m_hWnd, &e))
+				{
+					m_rendActive = 1;
+					rendMsg(L"Image output: Direct3D 11 (" + d3d->Adapter() + L"), stretch on the GPU, no wait for the vertical blank", false);
+				}
+				else
+				{
+					d3d.reset(); d3dFailed = true; m_renderer = 0; m_rendActive = 0;
+					rendMsg(L"ERROR: Direct3D 11 output not available (" + e + L") - GDI output used", true);
+				}
+				m_redraw = true;
+			}
+			else if (want == 0)
+			{
+				if (d3d) { d3d.reset(); m_rendActive = 0; if (!d3dFailed) rendMsg(L"Image output: GDI (SetDIBitsToDevice)", false); m_redraw = true; if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE); }
+				d3dFailed = false;
+			}
+			if (m_d3dRepaint.exchange(false) && d3d)
+			{
+				std::wstring e;
+				if (!d3d->Redraw(d3dGdi, &e))
+				{
+					d3d.reset(); d3dFailed = true; m_renderer = 0; m_rendActive = 0;
+					rendMsg(L"ERROR: Direct3D 11 output failed (" + e + L") - GDI output used", true);
+					if (m_hWnd) ::InvalidateRect(m_hWnd, NULL, FALSE);
+				}
+			}
+		}
 		std::shared_ptr<ScMap> map;
 		int beams, points, pitch, bits;
 		std::vector<BYTE> flags; int flagsP = 0;
@@ -310,7 +355,8 @@ void ScOwnDisplay::ThreadProc()
 			auto newAvg = [&] { return m_faThOn.load() && m_avgSeq.load() != lastAvgSeq; };
 			// 15.12b: frozen (no new I/Q for 0.3 s or SetFrozen) + changed values -> recompute the last frame
 			auto wantRedraw = [&] { return m_aciOn.load() && (haveIq || haveAvg) && m_redraw.load() && (m_frozen.load() || DispNowUs() - m_iqLastUs.load() > 300000); };
-			m_cv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || (m_on.load() && (m_aciOn.load() ? (newAvg() || newIq() || wantRedraw()) : m_seq != lastSeq)); });
+			m_cv.wait_for(lk, milliseconds(200), [&] { return m_stop.load() || m_d3dRepaint.load() || (m_renderer.load() != m_rendActive.load() && !(m_renderer.load() == 1 && d3dFailed))
+				|| (m_on.load() && (m_aciOn.load() ? (newAvg() || newIq() || wantRedraw()) : m_seq != lastSeq)); });
 			if (m_stop.load()) break;
 			aci = m_aciOn.load();
 			faThMode = m_faThOn.load();
@@ -321,7 +367,10 @@ void ScOwnDisplay::ThreadProc()
 			// не чаще max_fps: ждём остаток интервала, затем берём самый свежий кадр
 			auto minDt = microseconds(1000000 / (std::max)(1, m_maxFps.load()));
 			auto now = steady_clock::now();
-			if (now - lastDraw < minDt)
+			// 24.12 speed2 (2.3): Direct3D 11 - a frame of the compound / FA thread is shown at once (its rate is the acquisition rate,
+			// the max_fps wait added 4 ms on average: speed_rt Steady 4.1 -> 0.2 ms); GDI and the other frames - as before
+			const bool noWait = m_rendActive.load() == 1 && takeAvg;
+			if (!noWait && now - lastDraw < minDt)
 			{
 				lk.unlock();
 				std::this_thread::sleep_for(minDt - (now - lastDraw));
@@ -382,6 +431,9 @@ void ScOwnDisplay::ThreadProc()
 			{
 				std::lock_guard<std::mutex> g(m_aciLock);
 				p = m_aciP; thr = m_aciThreads; fap = m_aciFaP;
+				// 24.12 speed2: with the compound the chain (LCC, raster) runs on the compound threads too if they are more (the result does
+				// not depend on the split: every row / column is computed whole by one thread); speed_rt Steady draw 12.9 -> 8.5 ms (4 -> 8)
+				if (m_compActive.load() && m_compThreads > thr) thr = m_compThreads;
 				if (chainVer != m_aciProfVer) { chain.SetProfiles(m_aciCal, m_aciTgt); chainVer = m_aciProfVer; }
 			}
 			chain.SetThreads(thr);
@@ -524,12 +576,18 @@ void ScOwnDisplay::ThreadProc()
 		else if (map->beams != beams || map->points != points || map->pitch != pitch) why = L"формат input сменился, карта ещё старая";
 		bool ok = false;
 		long long tr = 0, tb = 0;
-		if (why.empty())
+		// 24.12 speed2 (2.3): Direct3D 11 stretches on the GPU (no RenderK here); frames with the motion tint (F3 / show_motion) - GDI
+		const bool flagsOn = why.empty() && !flags.empty() && flagsP == map->points && (int)flags.size() >= map->beams * map->points;
+		bool useD3d = d3d && why.empty() && !flagsOn;
+		const bool d3dCheck = useD3d && m_rendCheckOn.load();
+		bool drewD3d = false;
+		if (why.empty() && (!useD3d || d3dCheck))
 		{
 			long long t0 = DispNowUs();
 			ok = RenderFrame(work, *map, rb, m_kernel.load(), &why);
 			tr = DispNowUs() - t0;
 		}
+		else if (useD3d) ok = true;
 		if (ok)
 		{
 			{
@@ -579,10 +637,42 @@ void ScOwnDisplay::ThreadProc()
 				}
 				long long t1 = DispNowUs();
 				if (m_palVer.load() != palVer) { std::lock_guard<std::mutex> pl(m_palLock); bmiT = m_bmi; palVer = m_palVer.load(); }   // 15.12b tint
-				HDC dc = m_hWnd ? ::GetDC(m_hWnd) : NULL;
-				if (dc) { BlitBuf(dc, rb.data(), use32 ? o32.data() : nullptr, W, H, bmiT); DrawBanner(dc, W, H); ::ReleaseDC(m_hWnd, dc); }
+				if (useD3d)
+				{	// 24.12 speed2 (2.3): texture -> shader stretch (the kernel of RenderK) -> palette -> banner by GDI -> Present(0)
+					std::wstring e;
+					if (d3d->Draw(work, map, (int)m_kernel.load(), bmiT.pal, d3dGdi, d3dCheck ? &d3dRb : nullptr, &e)) drewD3d = true;
+					else
+					{
+						d3d.reset(); d3dFailed = true; m_renderer = 0; m_rendActive = 0;
+						rendMsg(L"ERROR: Direct3D 11 output failed (" + e + L") - GDI output used", true);
+						useD3d = false;
+						std::wstring w2;
+						if (!d3dCheck && !RenderFrame(work, *map, rb, m_kernel.load(), &w2)) { ok = false; why = w2; }
+					}
+					if (drewD3d && d3dCheck && rb.size() >= (size_t)((W + 3) & ~3) * H && d3dRb.size() >= (size_t)W * H)
+					{	// test (speed_rt): the GPU picture against RenderK + the palette, per colour channel
+						const int so = (W + 3) & ~3;
+						long long px = 0, d1 = 0, dm = 0;
+						for (int y = 0; y < H; y++)
+							for (int x = 0; x < W; x++)
+							{
+								const RGBQUAD& c = bmiT.pal[rb[(size_t)y * so + x]];
+								const uint32_t g = d3dRb[(size_t)y * W + x];
+								const int db = abs((int)(g & 255) - c.rgbBlue), dg = abs((int)((g >> 8) & 255) - c.rgbGreen), dr = abs((int)((g >> 16) & 255) - c.rgbRed);
+								const int dd = (std::max)(db, (std::max)(dg, dr));
+								px++; if (dd > 1) d1++; if (dd > dm) dm = dd;
+							}
+						std::lock_guard<std::mutex> g(m_rendLock);
+						m_rendCheck.frames++; m_rendCheck.pixels += px; m_rendCheck.diff1 += d1; if (dm > m_rendCheck.diffMax) m_rendCheck.diffMax = dm;
+					}
+				}
+				if (ok && !drewD3d)
+				{
+					HDC dc = m_hWnd ? ::GetDC(m_hWnd) : NULL;
+					if (dc) { BlitBuf(dc, rb.data(), use32 ? o32.data() : nullptr, W, H, bmiT); DrawBanner(dc, W, H); ::ReleaseDC(m_hWnd, dc); }
+				}
 				tb = DispNowUs() - t1;
-				if (aci && frCb > 0)
+				if (ok && aci && frCb > 0)
 				{	// 24.12 (TASK_artus_studio_tracking_latency.md, 3.1): shown now; picture age of the previous one = now - its arrival
 					const long long tShow = t1 + tb;
 					std::lock_guard<std::mutex> lc(m_cntLock);
@@ -596,13 +686,17 @@ void ScOwnDisplay::ThreadProc()
 					}
 					prevCb = frCb;
 				}
+				if (!ok || (drewD3d && !d3dCheck)) goto drawn;     // 24.12 speed2: Direct3D picture - no CPU buffer for WM_PAINT (the output thread repaints)
+				{
 				std::lock_guard<std::mutex> g(m_outLock);   // только обмен буферов — для WM_PAINT главного потока
 				m_out.swap(rb);
 				if (use32) m_out32.swap(o32);
 				m_out32On = use32;
 				m_outW = W; m_outH = H;
+				}
 			}
 		}
+	drawn:
 		std::lock_guard<std::mutex> g(m_cntLock);
 		if (ok)
 		{
@@ -638,9 +732,30 @@ void ScOwnDisplay::Blit(HDC dc)                 // главный поток, п
 	BlitBuf(dc, m_out.data(), use32 ? m_out32.data() : nullptr, m_outW, m_outH, m_bmi);
 }
 
+// 24.12 (TASK_artus_studio_speed2.md, 2.3)
+bool ScOwnDisplay::TakeRendererMsg(std::wstring& msg, bool& error)
+{
+	std::lock_guard<std::mutex> g(m_rendLock);
+	if (!m_rendMsgNew) return false;
+	msg = m_rendMsg; error = m_rendMsgErr; m_rendMsgNew = false;
+	return true;
+}
+
+ScOwnDisplay::RendCheck ScOwnDisplay::GetRendererCheck()
+{
+	std::lock_guard<std::mutex> g(m_rendLock);
+	return m_rendCheck;
+}
+
 void ScOwnDisplay::OnPaint()
 {
 	CPaintDC pdc(this);
+	if (m_rendActive.load() == 1)
+	{	// 24.12 speed2: Direct3D 11 - the output thread presents the last picture again (no D3D call on the main thread)
+		m_d3dRepaint = true;
+		m_cv.notify_all();
+		return;
+	}
 	std::lock_guard<std::mutex> g(m_outLock);
 	if (m_out.empty())
 	{

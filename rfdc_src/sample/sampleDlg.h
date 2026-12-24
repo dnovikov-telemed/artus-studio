@@ -523,6 +523,8 @@ private:
 	void ScIqSourceSet(bool pc, const wchar_t* why, bool switchPoint);   // list / RF Controls / start / ACI on
 public:
 	void ScIqSourceFromRfControls(int point);   // CRFControls: point 3 / 4 chosen there -> the ACI tab list follows
+	void ScRendererSet(int r, const wchar_t* why);   // 24.12 (TASK_artus_studio_speed2.md, 2.3): Settings tab - 0 GDI, 1 Direct3D 11; ini [display] renderer
+	int ScRendererActive() { return m_own.RendererActive(); }
 private:
 	// 16.12 (rfwin_ui3, item 1): RF window = full frame while the ACI chain (F2) is on
 	bool ScRfWinRead(ScRfWin& cur, ScRfWin& full, long& depth);	// false: no IUsgWindowRF

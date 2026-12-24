@@ -276,7 +276,7 @@ static void RunCmp()
 		std::vector<float> L;
 		AciChain c0, c1; c0.SetProfiles(g_cal, g_tgt); c1.SetProfiles(g_cal, g_tgt); c0.SetThreads(4); c1.SetThreads(4);
 		const AciParams pp = ChainParams();
-		long long outs = 0, same = 0, sameT = 0, iqSame = 0, iqN = 0, iqPx = 0, iqDiff = 0; double lmx = 0;
+		long long outs = 0, same = 0, sameT = 0, iqSame = 0, iqN = 0, iqPx = 0, iqDiff = 0, same8 = 0; double lmx = 0;
 		for (size_t k = 0; k < r.fr.size(); k++)
 		{
 			b.Intake(r.fr[k], (long long)(r.periodUs * k));
@@ -287,6 +287,11 @@ static void RunCmp()
 				AciSimdForce(0); c0.Render(in, pp, o0, nz, nx, &t0, &why);
 				AciSimdForce(1); c1.Render(in, pp, o1, nz, nx, &t1, &why);
 				outs++; if (o0 == o1) same++; if (t0 == t1) sameT++;
+				{	// 24.12: threads of the chain 4 -> 8 (the output thread takes the compound threads) - the same bytes
+					AciChain c8; c8.SetProfiles(g_cal, g_tgt); c8.SetThreads(8);
+					std::vector<uint8_t> o8, t8; c8.Render(in, pp, o8, nz, nx, &t8, &why);
+					if (o8 == o1 && t8 == t1) same8++;
+				}
 			}
 			// the subframe alone from I / Q (ACI without the compound): level SSE2 (std::log10) vs AVX2 (series), gray
 			const Frame& f = r.fr[k];
@@ -306,6 +311,8 @@ static void RunCmp()
 			r.name.c_str(), outs, same, sameT, iqN, iqSame, iqDiff, iqPx, iqPx ? 100.0 * iqDiff / iqPx : 0.0, lmx);
 		char w[200]; sprintf_s(w, "%s: AciChain Render SSE2 = AVX2 bit for bit (compound L)", r.name.c_str());
 		Check(outs > 0 && same == outs && sameT == outs, w);
+		sprintf_s(w, "%s: AciChain Render 8 threads = 4 threads bit for bit (%lld of %lld)", r.name.c_str(), same8, outs);
+		Check(outs > 0 && same8 == outs, w);
 		sprintf_s(w, "%s: level AVX2 vs SSE2 |dL| <= 0.02 dB (%.6f)", r.name.c_str(), lmx);
 		Check(lmx <= 0.02, w);
 	}

@@ -87,6 +87,9 @@
     <ClCompile Include="AciSimd.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ScD3D.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="AciSimdAvx2.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -174,6 +177,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="AciSimd.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ScD3D.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

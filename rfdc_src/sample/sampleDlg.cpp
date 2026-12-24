@@ -4554,6 +4554,14 @@ BOOL CsampleDlg::OnInitDialog()
 		GetPrivateProfileStringW(L"display", L"native", L"full", nv, 16, m_sc_ini.c_str());
 		m_own_tiny = _wcsicmp(nv, L"tiny") == 0;
 		m_own.SetMaxFps(GetPrivateProfileIntW(L"display", L"max_fps", 60, m_sc_ini.c_str()));
+		{	// 24.12 (TASK_artus_studio_speed2.md, 2.3): output of the image window - gdi (default) | d3d11
+			wchar_t rn[16] = L"";
+			GetPrivateProfileStringW(L"display", L"renderer", L"gdi", rn, 16, m_sc_ini.c_str());
+			const bool d3 = _wcsicmp(rn, L"d3d11") == 0;
+			if (!d3 && _wcsicmp(rn, L"gdi") != 0) ScLog(L"ERROR in ini [display]: renderer=%s (gdi | d3d11) - gdi used", rn);
+			m_own.SetRenderer(d3 ? 1 : 0);
+			ScLog(L"ini: [display] renderer=%s", d3 ? L"d3d11" : L"gdi");
+		}
 		if (m_tiny_rc.IsRectEmpty()) m_tiny_rc = CRect(img_x, img_y, img_x + 64, img_y + 45);   // layout=0: под окном ScInterp
 		SYSTEM_INFO si; GetSystemInfo(&si); m_cpu_cores = (std::max)(1, (int)si.dwNumberOfProcessors);
 		BOOL ok = m_own.CreateDisplay(this, CRect(img_x, img_y, img_x + img_w, img_y + img_h));
@@ -13696,6 +13704,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::Put(L"aci", L"iq_source", m_iq_pc ? L"pc" : L"device");     // 22.12e: ACI tab list / RF Controls point 3 or 4
 	ScIni::PutDefault(L"aci", L"hilbert_shift_samples", L"3");          // 22.12e: by hand, F9
 	ScIni::PutDefault(L"aci", L"simd", L"auto");                         // 24.12 (speed2): auto | sse2, by hand, F9
+	ScIni::PutDefault(L"display", L"renderer", L"gdi");                  // 24.12 (speed2): gdi | d3d11, Settings tab
 	// 15.12d constants: written only if the key is missing in the file (ScIni::PutDefault)
 	auto W = [&](const wchar_t* k, double v) { ScIni::PutDefaultD(L"aci", k, v); };
 	const AciConsts& c = m_aci.c;
@@ -13970,6 +13979,19 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 		m_aci_page.SetStatus(msg);
 		if (beep || error) MessageBeep(error ? MB_ICONHAND : MB_OK);
 	}
+}
+
+// 24.12 (TASK_artus_studio_speed2.md, 2.3): renderer of the image window; the output thread switches and reports (ScAciTick)
+void CsampleDlg::ScRendererSet(int r, const wchar_t* why)
+{
+	r = r == 1 ? 1 : 0;
+	ScIni::Put(L"display", L"renderer", r ? L"d3d11" : L"gdi");
+	m_own.SetRenderer(r);
+	const wchar_t* m = r ? L"Image output: switching to Direct3D 11..." : L"Image output: switching to GDI...";
+	SetWindowText(ScStudioTitle(m));
+	m_sc_title_hold = GetTickCount64() + 5000;
+	MessageBeep(MB_OK);
+	ScLog(L"[DISPLAY] [%s] renderer %s asked (ini [display] renderer=%s)", why, r ? L"Direct3D 11" : L"GDI", r ? L"d3d11" : L"gdi");
 }
 
 // 22.12e (TASK_artus_studio_pc_hilbert.md, item 2.5): I/Q source of the ACI path
@@ -14504,6 +14526,16 @@ void CsampleDlg::ScAciTick()
 	}
 	const bool slow = (now / 1000) != (m_aci_tick_t / 1000);
 	m_aci_tick_t = now;
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.3): result of a renderer switch / Direct3D error (output thread) -> title, beep, Settings tab
+		std::wstring rm; bool re = false;
+		if (m_own.TakeRendererMsg(rm, re))
+		{
+			SetWindowText(ScStudioTitle(rm.c_str()));
+			m_sc_title_hold = GetTickCount64() + 6000;
+			MessageBeep(re ? MB_ICONHAND : MB_OK);
+			if (m_settings_controls) m_settings_controls->SetRenderer(m_own.RendererActive(), rm.c_str());
+		}
+	}
 	// 15.12b: Freeze / Cine -> one frame without averaging (also set directly in FreezeRun); dark interface once all windows exist
 	if (data_view) m_own.SetFrozen(IsFreeze());
 	if (!m_dark_applied && m_dark_ui) { m_dark_applied = true; ScDarkUi::Apply(CDialog::m_hWnd); ScLog(L"[ACI] dark interface applied (ini [display] dark_ui=1): %s", ScDarkUi::Report().c_str()); }

@@ -47,7 +47,7 @@ int wmain(int argc, wchar_t** argv)
 	ScLogInit(out + L"\\speed_rt_sc_interp.log");
 	// 24.12 (TASK_artus_studio_speed2.md): optional columns after <seconds>: <simd auto|sse2> <cpus 0 = all | N first logical CPUs>
 	// <axial_avg 1..3> <renderer gdi|d3d11>
-	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; };
+	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; int fps = 60, athr = 4; };     // + <max_fps> <[aci] threads>
 	std::vector<Case> cases;
 	{
 		FILE* cf = nullptr; _wfopen_s(&cf, casesFn.c_str(), L"r");
@@ -57,7 +57,7 @@ int wmain(int argc, wchar_t** argv)
 		{
 			if (ln[0] == L'#' || ln[0] == L'\n' || ln[0] == L'\r') continue;
 			wchar_t pn[64] = L"", sm[16] = L"auto", rn[16] = L"gdi"; Case c;
-			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16);
+			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s %d %d", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16, &c.fps, &c.athr);
 			if (nf >= 5) { c.preset = pn; c.simd = sm; c.rend = rn; cases.push_back(c); }
 		}
 		fclose(cf);
@@ -147,8 +147,12 @@ int wmain(int argc, wchar_t** argv)
 			SetProcessAffinityMask(GetCurrentProcess(), m ? m : sm);
 		}
 #ifdef SC_HAS_RENDERER
-		disp.SetRenderer(_wcsicmp(cs.rend.c_str(), L"d3d11") == 0 ? 1 : 0);
+		const bool rd3d = _wcsnicmp(cs.rend.c_str(), L"d3d11", 5) == 0, rchk = _wcsicmp(cs.rend.c_str(), L"d3d11check") == 0;
+		disp.SetRendererCheck(rchk);
+		disp.SetRenderer(rd3d ? 1 : 0);
+		const ScOwnDisplay::RendCheck rc0 = disp.GetRendererCheck();
 #endif
+		disp.SetMaxFps(cs.fps); disp.SetAciThreads(cs.athr);
 		disp.SetCompThreads(cs.thr);
 		disp.SetCompound(cp);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1700));     // compound not active: buffer reset, new case
@@ -178,8 +182,27 @@ int wmain(int argc, wchar_t** argv)
 			c1.intakeMsAvg, c1.intakeMsP95, c1.outMsAvg, c1.outMsP95, c1.latMsAvg, c1.latMsP95, c1.latMsMax, c1.ageMsAvg, c1.ageMsP95,
 			c1.latQueueMs, c1.latCompMs, c1.latWaitMs, c1.latDrawMs, c1.latN, c1.outRows,
 			resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
+		P(L"            max_fps %d, [aci] threads %d\n", cs.fps, cs.athr);
 		P(L"            simd %s, cpus %s, axial_avg %d, renderer %s | CPU of the process %.1f %% of %u logical CPUs (%.2f cores)\n",
 			AciSimdName(), cs.cpus > 0 ? std::to_wstring(cs.cpus).c_str() : L"all", cs.axAll, cs.rend.c_str(), 100.0 * cpuS / (std::max)(1e-9, wallS) / ncpu, ncpu, cpuS / (std::max)(1e-9, wallS));
+#ifdef SC_HAS_RENDERER
+		{
+			std::wstring rm; bool re = false;
+			while (disp.TakeRendererMsg(rm, re)) P(L"            renderer message%s: %s\n", re ? L" (ERROR)" : L"", rm.c_str());
+			P(L"            renderer in use: %s\n", disp.RendererActive() == 1 ? L"Direct3D 11" : L"GDI");
+			if (rd3d && disp.RendererActive() != 1) { P(L"            -> Direct3D 11 asked, GDI in use: FAILED\n"); g_fail++; }
+			if (rchk)
+			{
+				const ScOwnDisplay::RendCheck rc1 = disp.GetRendererCheck();
+				const long long fr = rc1.frames - rc0.frames, px = rc1.pixels - rc0.pixels, d1 = rc1.diff1 - rc0.diff1;
+				const double share = px > 0 ? 100.0 * (double)(px - d1) / (double)px : 0.0;
+				P(L"            d3d11 vs gdi (RenderK + palette): frames %lld, pixels %lld, differing by more than 1 level %lld, within 1 level %.4f %%, max difference %lld\n",
+					fr, px, d1, share, rc1.diffMax);
+				if (fr < 10 || share < 99.9) { P(L"            -> d3d11 vs gdi within 1 level on 99.9 %% of pixels: FAILED\n"); g_fail++; }
+				else P(L"            -> d3d11 vs gdi within 1 level on 99.9 %% of pixels: OK\n");
+			}
+		}
+#endif
 		if (lost || resets) g_fail++;
 	}
 	disp.SetAci(false); disp.SetEnabled(false); disp.Shutdown();
