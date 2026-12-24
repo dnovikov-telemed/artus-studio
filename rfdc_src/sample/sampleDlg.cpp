@@ -14555,6 +14555,12 @@ void CsampleDlg::ScAciTick()
 			ScLog(L"[COMPOUND] intake: subframes taken %lld (%.1f/s), outputs %.1f/s, outputs skipped %lld, subframes lost %lld, set resets %lld; intake %.2f / max %.2f ms per subframe, "
 				L"output %.2f / max %.2f ms; oldest angle at output %.0f / max %.0f ms; queue max %d",
 				c.subIn, c.subPerS, c.outPerS, c.outSkipped, c.subLost, c.resets, c.intakeMsAvg, c.intakeMsMax, c.outMsAvg, c.outMsMax, c.spanMsLast, c.spanMsMax, c.queueMax);
+		if (c.steeredIn > 0 && m_comp.motionComp)     // 24.12c (TASK_artus_studio_tracking_contact.md, 2.5)
+			ScLog(L"[COMPOUND] Contact: %d of 16 lines (median SNR %.0f dB)%s%s; tracking: step %d (0 compensated, 3 Steady), run %d of %d, %s, estimate %s %s, "
+				L"lateral shift %s (kx %.3f, kz %.3f)",
+				c.contactLines, c.contactMedDb, c.contactMeasured ? L"" : L" not measurable - assumed", c.contactOk ? L"" : L" - tracking off: Steady",
+				c.mcStep, c.mcRun, m_comp.mcEnterCount, c.mcEngaged ? L"engaged" : L"not engaged", c.mcMode == 1 ? L"tracking" : (c.mcMode == 2 ? L"full search" : L"none"),
+				c.mcAccepted ? L"accepted" : L"not accepted", c.mcLatObs ? L"observable" : L"not observable", c.mcKx, c.mcKz);
 		if (c.latN > 0)          // 24.12 (TASK_artus_studio_tracking_latency.md, section 3)
 			ScLog(L"[COMPOUND] Latency: input to screen %.1f ms (95 %% %.1f, max %.1f), picture age before update %.1f ms (95 %% %.1f, max %.1f), %lld pictures; parts: queue %.1f, compound %.1f, "
 				L"wait %.1f, output and draw %.1f ms; intake 95 %% %.2f ms, output 95 %% %.2f ms; axial average %d (ini mc_axial_avg=%d), %d rows",
@@ -14877,8 +14883,8 @@ static const wchar_t* kMcIniDefault = L"" SC_MC_INI_DEFAULT;
 	"; global shift search per cycle, mm: +-mc_search_mm lateral, +-mc_search_mm/4 axial (1..30)\r\n" \
 	"mc_search_mm=10\r\n" \
 	"; 23.12 (TASK_artus_studio_tracking_fast.md): acceptance of the estimate (0..1): search around the prediction (+-3 mm lateral,\r\n" \
-	"; +-0.6 mm axial) and the full search at the start / after a loss (+ confirmation by registration); below - the ordinary rule\r\n" \
-	"; with the motion gate (the change over 3 subframes); the old key mc_min_corr is not read\r\n" \
+	"; +-0.6 mm axial) and the full search at the start / after a loss (+ confirmation by registration); below - Steady (24.12c: the\r\n" \
+	"; rule without a gate, the change over 3 subframes); the old key mc_min_corr is not read\r\n" \
 	"mc_min_corr_track=0.45\r\n" \
 	"mc_min_corr_full=0.60\r\n" \
 	"; 1 - each moved subframe registered to the newest one (one global dx, dz)\r\n" \
@@ -14893,6 +14899,14 @@ static const wchar_t* kMcIniDefault = L"" SC_MC_INI_DEFAULT;
 	"; 24.12 (TASK_artus_studio_tracking_latency.md): with motion compensation the power I^2 + Q^2 is averaged over mc_axial_avg samples\r\n" \
 	"; along the beam (mean, not decimation) and the tracking, rule, LCC and output use those rows (3: 2595 -> 865 rows); 1 - as before; F9\r\n" \
 	"mc_axial_avg=3\r\n" \
+	"; 24.12c (TASK_artus_studio_tracking_contact.md): probe contact, 16 lines, median SNR at 6..20 mm over the noise profile; a line\r\n" \
+	"; comes into contact above contact_on_db and leaves it below contact_off_db (dB); fewer than contact_min_lines (share 0..1) of the\r\n" \
+	"; lines in contact - the tracking is off and the output is Steady (Pyramid dB without a gate); F9 after editing\r\n" \
+	"contact_on_db=12\r\n" \
+	"contact_off_db=8\r\n" \
+	"contact_min_lines=0.3\r\n" \
+	"; the compensation comes on after this many accepted estimates in a row (velocity change <= 60 mm/s between neighbours), over 3 subframes\r\n" \
+	"mc_enter_count=4\r\n" \
 	"; 24.12: this ini already has the Steady defaults (an older one is changed once at the start, the values before go to the log)\r\n" \
 	"migrated_steady_20261224=1\r\n" \
 	"; last preset chosen on the Compound tab: steady | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2 (sharp = steady)\r\n" \
@@ -15106,6 +15120,10 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 		ScIni::PutDefault(L"compound", L"pyr_detail", L"1.0");
 		ScIni::PutDefault(L"compound", L"preset", L"steady");     // 24.12
 		ScIni::PutDefault(L"compound", L"mc_axial_avg", L"3");    // 24.12
+		ScIni::PutDefault(L"compound", L"contact_on_db", L"12");      // 24.12c (TASK_artus_studio_tracking_contact.md)
+		ScIni::PutDefault(L"compound", L"contact_off_db", L"8");
+		ScIni::PutDefault(L"compound", L"contact_min_lines", L"0.3");
+		ScIni::PutDefault(L"compound", L"mc_enter_count", L"4");
 		ScIni::PutDefault(L"compound", L"preset_user1", L"");
 		ScIni::PutDefault(L"compound", L"preset_user2", L"");
 		auto flag = [&](const wchar_t* key, const wchar_t* def, bool& dst)
@@ -15142,6 +15160,33 @@ std::wstring CsampleDlg::ScCompLoadIni(const wchar_t* why)
 			const long v = wcstol(b, &e, 10);
 			if (!b[0] || !e || *e != 0 || v < 1 || v > 8) { err(std::wstring(L"ERROR in ini [compound]: mc_axial_avg=") + b + L" must be 1..8 - 3 used"); c.mcAxialAvg = 3; }
 			else c.mcAxialAvg = (int)v;
+		}
+		{	// 24.12c (TASK_artus_studio_tracking_contact.md, 2.5): contact and entry of the tracking
+			const K ck[3] = { { L"contact_on_db", 12.0, -20, 60, &c.contactOnDb },
+			                  { L"contact_off_db", 8.0, -20, 60, &c.contactOffDb },
+			                  { L"contact_min_lines", 0.3, 0, 1, &c.contactMinLines } };
+			for (const K& k : ck)
+			{
+				GetPrivateProfileStringW(L"compound", k.k, L"", b, 512, f);
+				wchar_t* e = nullptr;
+				const double v = b[0] ? wcstod(b, &e) : k.def;
+				if (b[0] && (!e || *e != 0 || !(v >= k.lo && v <= k.hi)))
+				{
+					wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: %s=%s must be %g..%g - %g used", k.k, b, k.lo, k.hi, k.def);
+					err(m); *k.dst = k.def;
+				}
+				else *k.dst = v;
+			}
+			if (c.contactOffDb > c.contactOnDb)
+			{
+				wchar_t m[200]; swprintf_s(m, L"ERROR in ini [compound]: contact_off_db=%g is above contact_on_db=%g - 8 and 12 used", c.contactOffDb, c.contactOnDb);
+				err(m); c.contactOnDb = 12.0; c.contactOffDb = 8.0;
+			}
+			GetPrivateProfileStringW(L"compound", L"mc_enter_count", L"4", b, 512, f);
+			wchar_t* e = nullptr;
+			const long v = wcstol(b, &e, 10);
+			if (!b[0] || !e || *e != 0 || v < 1 || v > 20) { err(std::wstring(L"ERROR in ini [compound]: mc_enter_count=") + b + L" must be 1..20 - 4 used"); c.mcEnterCount = 4; }
+			else c.mcEnterCount = (int)v;
 		}
 		GetPrivateProfileStringW(L"compound", L"preset", L"steady", b, 512, f);
 		if (CScCompPage::PresetFromName(b) < 0) err(std::wstring(L"ERROR in ini [compound]: preset=") + b + L" (steady | smooth | tracking | sdk_pyramid | sdk_original | user1 | user2; sharp = steady) - steady used");
@@ -15198,9 +15243,11 @@ std::wstring CsampleDlg::ScCompParamStr()
 		m_comp.showMotion ? L", show_motion 1" : L"",
 		AciCompRuleTitle(m_comp.rule), AciCompTargetTitle(m_comp.gateTarget), m_comp.gateMax);
 	// 22.12d (TASK_artus_studio_compound_panel.md): motion compensation, Compound tab sliders, preset
-	wchar_t d[400];
-	swprintf_s(d, L"; motion comp %s (search %g mm, min corr track %g / full %g, refine %s, axial average %d samples), sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
-		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? L"on" : L"off", m_comp.mcAxialAvg, m_comp.gateSens, m_comp.SensShift(),
+	wchar_t d[600];
+	swprintf_s(d, L"; motion comp %s (search %g mm, min corr track %g / full %g, refine %s, axial average %d samples, contact on %g / off %g dB, min lines %g, enter after %d), "
+		L"sensitivity %g (c shift %+.2f), pyramid smoothing %g, edges %g, reflectors %g, detail %g; preset %s%s",
+		m_comp.motionComp ? L"ON" : L"off", m_comp.mcSearchMm, m_comp.mcMinCorrTrack, m_comp.mcMinCorrFull, m_comp.mcRefine ? L"on" : L"off", m_comp.mcAxialAvg,
+		m_comp.contactOnDb, m_comp.contactOffDb, m_comp.contactMinLines, m_comp.mcEnterCount, m_comp.gateSens, m_comp.SensShift(),
 		m_comp.pyrSpeckle, m_comp.pyrEdge, m_comp.pyrSelect, m_comp.pyrDetail, m_comp_preset.c_str(), ScCompPresetModified() ? L" (changed since)" : L"");
 	return std::wstring(b) + d;
 }
@@ -15349,6 +15396,15 @@ std::string CsampleDlg::ScCompJson()
 	// 23.12 (TASK_artus_studio_tracking_fast.md): tracking state of the last output, start depth of the RF window
 	sprintf_s(b, ", \"mc_step\": %d, \"mc_search_mode\": \"%s\", \"mc_accepted\": %s, \"start_depth_mm\": %.3f",
 		s.mcStep, s.mcMode == 1 ? "tracking" : (s.mcMode == 2 ? "full" : "none"), s.mcAccepted ? "true" : "false", s.z0Mm);
+	j += b;
+	// 24.12c (TASK_artus_studio_tracking_contact.md): contact, lateral observability, entry
+	sprintf_s(b, ", \"contact\": {\"text\": \"Contact: %d of 16 lines (median SNR %.0f dB)\", \"lines\": %d, \"of\": 16, \"median_snr_db\": %.1f, \"measured\": %s, \"noise_profile\": %s, \"ok\": %s, "
+		"\"contact_on_db\": %g, \"contact_off_db\": %g, \"contact_min_lines\": %g, \"rule\": \"16 lines, 28 points at 6..20 mm (mean of 0.25 mm of P), SNR = 10 lg P - noise profile, median per line; "
+		"line in contact above contact_on_db, out below contact_off_db; lines in contact < contact_min_lines * 16 - no tracking, Steady\"}, "
+		"\"mc_lateral_observable\": %s, \"mc_kx\": %.4f, \"mc_kz\": %.4f, \"mc_run\": %d, \"mc_enter_count\": %d, \"mc_engaged\": %s",
+		s.contactLines, s.contactMedDb, s.contactLines, s.contactMedDb, s.contactMeasured ? "true" : "false", s.contactProfile ? "true" : "false", s.contactOk ? "true" : "false",
+		m_comp.contactOnDb, m_comp.contactOffDb, m_comp.contactMinLines,
+		s.mcLatObs ? "true" : "false", s.mcKx, s.mcKz, s.mcRun, m_comp.mcEnterCount, s.mcEngaged ? "true" : "false");
 	j += b;
 	j += "}";
 	return j;
@@ -15504,15 +15560,26 @@ std::wstring CsampleDlg::ScCompPageStatus(const AciCompStatus& s)
 		swprintf_s(b, L"Angles: %s (%d per cycle), %s | cycle %.0f ms | %.1f outputs/s", a.c_str(), (int)s.angles.size(), AciCompGeomTitle(m_comp.geom), s.cycleMs, s.outPerS);
 		t += b;
 		// shift and motion compensation
+		if (m_comp.motionComp)
+		{	// 24.12c (TASK_artus_studio_tracking_contact.md, 2.5): contact of the probe
+			if (!s.contactMeasured) swprintf_s(b, L"\nContact: not measurable (depth below 13.4 mm) - assumed");
+			else swprintf_s(b, L"\nContact: %d of 16 lines (median SNR %.0f dB)%s%s", s.contactLines, s.contactMedDb,
+				s.contactProfile ? L"" : L", noise from the lowest 10 % of the depth", s.contactOk ? L"" : L" - tracking off: Steady");
+			t += b;
+		}
+		const wchar_t* stepTxt = s.mcStep == 0 ? L"compensated"
+			: (s.mcStep >= 3 ? (s.contactOk ? L"not compensated: Steady" : L"not compensated: Steady (no contact)")
+			                 : (s.mcEngaged ? L"compensation coming on" : L"lost: change to Steady"));
 		if (!m_comp.motionComp) swprintf_s(b, L"\nShift: motion compensation off");
-		else if (s.mcCorr < 0) swprintf_s(b, L"\nShift: not measured yet (motion compensation on)");
+		else if (s.mcCorr < 0) swprintf_s(b, L"\nShift: not measured yet (motion compensation on) - %s", stepTxt);
 		else
-			swprintf_s(b, L"\nShift: %.1f mm/s (%+.2f / %+.2f mm per cycle), correlation %.2f (%s, %s) - %s", s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcCorr,
+			swprintf_s(b, L"\nShift: %.1f mm/s (%+.2f / %+.2f mm per cycle), correlation %.2f (%s, %s%s), run %d of %d - %s", s.mcSpeedMmS, s.mcDxMm, s.mcDzMm, s.mcCorr,
 				s.mcMode == 1 ? L"tracking" : (s.mcMode == 2 ? L"full search" : L"no search"), s.mcAccepted ? L"accepted" : L"not accepted",
-				s.mcStep == 0 ? L"compensated" : (s.mcStep >= 3 ? L"not compensated: ordinary rule with the motion gate" : L"lost: change to the ordinary rule"));
+				s.mcMode != 0 && !s.mcLatObs ? L", lateral shift not observable" : L"", s.mcRun, m_comp.mcEnterCount, stepTxt);
 		t += b;
 		// mean m
 		if (s.mcActive) swprintf_s(b, L"\nMean m: %.2f (after the shift)", s.mcMean);
+		else if (m_comp.motionComp) swprintf_s(b, L"\nMean m: no motion gate in Tracking (Steady until the compensation is on)");     // 24.12c
 		else if (m_comp.rule == ACI_RULE_SDK_PYRAMID) swprintf_s(b, L"\nMean m: SDK pyramid own detector, motion %.0f %%", 100.0 * s.sdkGateMean);
 		else if (m_comp.gate) swprintf_s(b, L"\nMean m: %.2f (motion gate; 5 s mean %.2f)", s.gateMeanLast, s.gateMean5s);
 		else swprintf_s(b, L"\nMean m: motion gate off (ini motion_gate=0)");

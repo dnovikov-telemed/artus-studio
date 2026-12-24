@@ -879,6 +879,9 @@ void ScOwnDisplay::FaThreadProc()
 					c.mcMean = compOut.McMean(); c.cycleMs = compOut.CycleMs();
 					c.z0Mm = m.g.z0Mm;
 					c.mcStep = compOut.McStep(); c.mcMode = compOut.McEstimated() ? compOut.McMode() : 0; c.mcAccepted = compOut.McAccepted();     // 23.12
+					c.contactLines = compOut.ContactLines(); c.contactMedDb = compOut.ContactMedianDb(); c.contactMeasured = compOut.ContactMeasured();     // 24.12c
+					c.contactProfile = compOut.ContactNoiseProfile(); c.contactOk = compOut.ContactOk();
+					c.mcLatObs = compOut.McLatObservable(); c.mcKx = compOut.McKx(); c.mcKz = compOut.McKz(); c.mcRun = compOut.McRun(); c.mcEngaged = compOut.McEngaged();
 					if (m.cp.motionComp) { const double mm = compOut.McMs(); for (int s = 0; s < 3; s++) { m_mcSum[s] += mm; m_mcCnt[s]++; if (mm > m_mcMax[s]) m_mcMax[s] = mm; } }
 					c.ruleUsed = compOut.RuleUsed(); c.centerUsed = compOut.CenterUsed(); c.ruleNote = compOut.RuleNote(); c.sdkGateMean = compOut.SdkGateMean();
 					const double rm = compOut.RuleMs();

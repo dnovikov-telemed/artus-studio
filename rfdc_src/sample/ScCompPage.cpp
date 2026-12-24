@@ -136,7 +136,8 @@ std::wstring CScCompPage::PresetDescr(int k)
 	{
 	case PRESET_STEADY: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 0 % (the motion detector is not computed)" + c;
 	case PRESET_SMOOTH: return L"rule Pyramid dB, Geometry Corrected, motion compensation off, Motion 30 %" + c;
-	case PRESET_TRACKING: return L"rule Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %" + c;
+	case PRESET_TRACKING: return L"rule Pyramid dB, Geometry Corrected, motion compensation on, Motion 100 %" + c
+		+ L" (24.12c: probe out of contact or before 4 consistent estimates - Steady, no motion gate)";
 	case PRESET_SDK_PYRAMID: return L"rule SDK pyramid, Geometry Corrected, motion compensation off, Motion 100 %" + c;
 	case PRESET_SDK_ORIGINAL: return L"rule SDK pyramid, Geometry Naive, motion compensation off, Motion 100 %" + c + L" (approximation of the standard scan converter; not compared with the Usgfw2 picture (F4))";
 	case PRESET_USER1: case PRESET_USER2: return L"all settings of the tab saved with Save (except the Compound checkbox)";

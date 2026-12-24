@@ -115,6 +115,16 @@ struct AciCompStatus
 	double outMsP95 = 0, intakeMsP95 = 0;   // 95 % of Output / Intake (slot)
 	int axialAvg = 1;                   // rows averaged into one in the compound (mc_axial_avg with motion compensation)
 	int outRows = 0;                    // rows of the compound output L
+	// 24.12c (TASK_artus_studio_tracking_contact.md): contact of the newest subframe, lateral observability, entry of the tracking
+	int contactLines = 16;              // lines in contact (of 16)
+	double contactMedDb = -999;         // median SNR of the lines, dB (-999: not measurable)
+	bool contactMeasured = false;       // false: depth too small - contact assumed
+	bool contactProfile = false;        // the noise profile was used (else the lowest 10 % of the depth)
+	bool contactOk = true;              // lines in contact >= contact_min_lines
+	bool mcLatObs = true;               // the last estimate: lateral shift observable
+	double mcKx = 0, mcKz = 0;          // curvatures of the correlation peak (lateral / axial)
+	int mcRun = 0;                      // consecutive accepted consistent estimates
+	bool mcEngaged = false;             // the compensation is on (or coming on)
 };
 struct AciStatus
 {

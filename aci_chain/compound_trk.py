@@ -41,16 +41,40 @@
 #  depth edges) - the newest subframe where it is, else the next one in time, the old unmoved 0 deg only where nothing else is.
 #  Rule on the layers (subframes + fill) with the weights: mean / pyramid_db / sdk_pyramid as compound_mc; pyramid: F >= (3 x 3 minimum
 #  over the cells of the minimum over the layers with weight > 0 of their lo images) - 3 dB (pyramid_db: 3 * 256 / 60 u, sdk: 3 * 256 / DR).
+#
+# 24.12 (TASK_artus_studio_tracking_contact.md; C++ AciCompound "24.12c"):
+#  contact (contact.py): every subframe (complete set or not) updates the contact state of its angle (16 lines, hysteresis
+#     contact_on_db / contact_off_db); the slot keeps its line states 'cl'. Motion images: cells whose line (beam of the cell centre in the
+#     subframe's own beams, line = floor(round(cj) * 16 / B)) is not in contact are not covered (vm = 0: no band, no blocks, zero in the
+#     templates and the registrations); a template takes part only if >= 50 % of its cells are in contact lines (the mean of the scores is
+#     over the templates taken). All lines in contact -> the images as before.
+#     Contact lines of the newest subframe < contact_min_lines * 16 -> no estimate (tracking off, est_last none, run 0).
+#  observability: at the integer global peak (gz, gx) the scores at (gz, gx +- 3) and (gz +- 3, gx) (the same templates):
+#     kx = R0 - (R(gz, gx-3) + R(gz, gx+3)) / 2, kz the same axially; lateral observable if kx >= KX_MIN * kz (and kx >= KX_ABS).
+#     Not observable: px = Vx_conf * dt * max(0, 1 - n / 5) (Vx_conf - lateral model / dt of the last observable accepted estimate,
+#     n - subframes since it), lateral acceleration 0; the compensated output then does not apply the lateral refinement (rx = 0).
+#  entry / exit: run = consecutive accepted estimates whose centre velocity (px[0], pz[0]) / dt changes <= JUMP_MMS from the previous one
+#     (a larger jump starts a new run of 1); engaged = run >= mc_enter_count; step nb: engaged -> nb - 1 (entry over 3 subframes),
+#     else nb + 1 (exit over 3 subframes), 0..3. Output: nb = 3 Steady (the rule without any gate), 0 compensated, 1 / 2 blend
+#     L = (1 - nb / 3) L_mc + nb / 3 L_steady. No motion gate in Tracking (GridGate is not used).
 import numpy as np
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compound_motion as cm
 import compound_rules as cr
 import compound_mc as mcold
+import contact as ctc
 from compound_pyramid import fuse, SdkGate
 
 H, H2 = 0.16, 0.32
-DEFAULTS = dict(motion_comp=1, mc_search_mm=10.0, mc_min_corr_track=0.45, mc_min_corr_full=0.60, mc_refine=1)
+DEFAULTS = dict(motion_comp=1, mc_search_mm=10.0, mc_min_corr_track=0.45, mc_min_corr_full=0.60, mc_refine=1,
+                contact_on_db=12.0, contact_off_db=8.0, contact_min_lines=0.3, mc_enter_count=4)
+JUMP_MMS = 60.0         # entry: velocity change between consecutive accepted estimates, mm/s
+LAT_DECAY = 5           # subframes of the decay of the lateral velocity when not observable
+LAG_K = 3               # curvature lag, motion cells (0.48 mm)
+KX_MIN = 0.08           # lateral observable: kx >= KX_MIN kz (records: 0.19..0.55; synthetic layers eps 0.1: 0.01..0.02)
+KX_ABS = 0.010          # and kx >= KX_ABS (records: >= 0.017 when accepted; layers 0.004..0.007)
+TPL_CONTACT = 0.5       # share of the template cells in contact lines
 TUNE_DEFAULTS = dict(sens=50.0, speckle=0.20, edge=1.0, sel=1.0, detail=1.0)
 TRK_X, TRK_Z = 3.0, 0.6            # tracking window, mm
 CONFIRM_RC = 0.6
@@ -64,6 +88,7 @@ EDGE_GROW = 0.5
 RAMP_HOLE = 3.0
 BLACK_DB = 3.0
 CLAMP_WREL = 0.0        # layers below this share of the total weight are not counted in the minimum
+GF_EPS = 1e-6           # 24.12c: gate factor 1 - m C_newest gate_max fade below this -> 0
 CLAMP_NATIVE = False    # 2.4 limit applied to the output level on the native grid
 CLAMP_NATIVE_WREL = 0.1
 NB = 3                              # fallback steps
@@ -118,6 +143,7 @@ def prep(slot, g, offsets, geom, level):
     Pd = g.down(slot['P'])
     if slot['key'] == 0:
         Pm = Pd; vm = np.ones((g.nz, g.nx), bool)
+        cj = np.broadcast_to((g.xc / g.step0)[None, :], (g.nz, g.nx))
     else:
         th, d, bxk0, stk = geo_of(slot, offsets, geom)
         Z = (g.z0 + g.zc)[:, None]; X = (g.bx00 + g.xc)[None, :]
@@ -132,6 +158,16 @@ def prep(slot, g, offsets, geom, level):
         if geom == 'corrected' and level is not None:
             Pm = Pm * (10.0 ** ((level[0] + level[1] * (g.z0 + g.zc)) / 10.0))[:, None]
         Pm = np.where(vm, Pm, 0.0)
+    # 24.12c contact: cells of the lines not in contact are not covered
+    cl = slot.get('cl')
+    if cl is not None and not bool(np.all(cl)):
+        ln = np.clip(np.floor(cj + 0.5), 0, g.B - 1).astype(np.int64) * ctc.NL // g.B
+        cmask = np.asarray(cl, bool)[ln]
+        vm = vm & cmask
+        Pm = np.where(vm, Pm, 0.0)
+    else:
+        cmask = None
+    slot['cm'] = cmask
     Lm = np.where(vm, 10.0 * np.log10(Pm + 1.0), 0.0)
     b2 = band(Lm, vm, 2.0, 14.0)
     slot.update(Pm=Pm, vm=vm, Lm=Lm, b2=b2, b2h=down_n(b2, 2), img=True)
@@ -160,24 +196,58 @@ def predict(el, t, tp, g):
     return float(np.mean(model_eval(kx, zn, xn))), float(np.mean(model_eval(kz, zn, xn)))
 
 
-def global_track(bnew, bprev, pdx, pdz):
+def tpl_pos(nz, nx, cmask=None):
+    """template corners (z0, x0); 24.12c: with a contact mask only those with >= TPL_CONTACT of their cells in contact lines"""
+    th, tw, zs, xs = templates(nz, nx)
+    out = []
+    for z0 in zs:
+        for x0 in xs:
+            if cmask is not None and float(np.mean(cmask[z0:z0 + th, x0:x0 + tw])) < TPL_CONTACT - 1e-12:
+                continue
+            out.append((z0, x0))
+    return out
+
+
+def global_track(bnew, bprev, pdx, pdz, pos=None):
     th, tw, zs, xs = templates(*bnew.shape)
+    if pos is None: pos = [(z0, x0) for z0 in zs for x0 in xs]
     Rx, Rz = rnd(TRK_X / H), rnd(TRK_Z / H)
     cz, cx = rnd(-pdz / H), rnd(-pdx / H)
-    Tf = [(z0, x0, bnew[z0:z0 + th, x0:x0 + tw]) for z0 in zs for x0 in xs]
+    Tf = [(z0, x0, bnew[z0:z0 + th, x0:x0 + tw]) for z0, x0 in pos]
     R = scores(Tf, bprev, Rz, Rx, cz, cx)
     sz, sx, v, (iz, ix), inner = peak(R, Rz, Rx)
     return -(sx + cx) * H, -(sz + cz) * H, v, (cz + iz, cx + ix), inner
 
 
-def global_full(bnew, bprev, search_mm):
-    gdx, gdz, v, (cz, cx) = mcold.global_shift(bnew, bprev, search_mm)
-    # integer peak of the fine search (compound_mc.global_shift returns the coarse centre): recompute it
-    th, tw, zs, xs = templates(*bnew.shape)
-    Tf = [(z0, x0, bnew[z0:z0 + th, x0:x0 + tw]) for z0 in zs for x0 in xs]
+def global_full(bnew, bprev, search_mm, pos=None):
+    """compound_mc.global_shift with the template list pos (all 15 -> the same result)"""
+    nz, nx = bnew.shape
+    th, tw, zs, xs = templates(nz, nx)
+    if pos is None: pos = [(z0, x0) for z0 in zs for x0 in xs]
+    Rx = int(np.floor(search_mm / H + 0.5)); Rz = int(np.floor(search_mm / 4 / H + 0.5))
+    q = 4
+    bn4, bp4 = down_n(bnew, q), down_n(bprev, q)
+    Tc = [(z0 // q, x0 // q, bn4[z0 // q:z0 // q + th // q, x0 // q:x0 // q + tw // q]) for z0, x0 in pos]
+    Rzc, Rxc = -(-Rz // q), -(-Rx // q)
+    Rc = scores(Tc, bp4, Rzc, Rxc)
+    _, _, _, (cz, cx), _ = peak(Rc, Rzc, Rxc)
+    cz, cx = int(np.clip(cz * q, -Rz, Rz)), int(np.clip(cx * q, -Rx, Rx))
+    Tf = [(z0, x0, bnew[z0:z0 + th, x0:x0 + tw]) for z0, x0 in pos]
     Rf = scores(Tf, bprev, 4, 4, cz, cx)
-    _, _, _, (iz, ix), _ = peak(Rf, 4, 4)
-    return gdx, gdz, v, (cz + iz, cx + ix), True
+    sz, sx, v, (iz, ix), _ = peak(Rf, 4, 4)
+    return -(sx + cx) * H, -(sz + cz) * H, v, (cz + iz, cx + ix), True
+
+
+def curvature(bnew, bprev, gz, gx, pos):
+    """24.12c: R0 at the integer peak, kx = R0 - (R(gz, gx -+ LAG_K)) / 2 sum, kz the same axially (scores of the same templates)"""
+    th, tw, _, _ = templates(*bnew.shape)
+    Tf = [(z0, x0, bnew[z0:z0 + th, x0:x0 + tw]) for z0, x0 in pos]
+    Rl = scores(Tf, bprev, 0, LAG_K, gz, gx)[0]
+    Ra = scores(Tf, bprev, LAG_K, 0, gz, gx)[:, 0]
+    R0 = float(Rl[LAG_K])
+    kx = R0 - 0.5 * (float(Rl[0]) + float(Rl[2 * LAG_K]))
+    kz = R0 - 0.5 * (float(Ra[0]) + float(Ra[2 * LAG_K]))
+    return R0, kx, kz
 
 
 def local_field(bnew, bprev, vmn, vmp, Lmean, Nz, gz, gx, bsr):
@@ -236,25 +306,38 @@ def estimate(s, p, g, st, mc, t):
     """same-angle estimate of the new slot s against the previous slot p of its angle; returns e (e['ok'] - accepted)"""
     dt = t - p['t']
     el = st['est_last'] if st['track'] else None
+    pos = tpl_pos(g.nz, g.nx, s.get('cm'))
+    if not pos:
+        return dict(key=s['key'], corr=0.0, gdx=0.0, gdz=0.0, px=np.zeros(4), pz=np.zeros(4), dt=dt, s=0.0, nblk=0, tc=t - dt / 2,
+                    ax=np.zeros(4), az=np.zeros(4), mode='none', rc=None, ok=False, latobs=False, kx=0.0, kz=0.0, ntpl=0)
     if el is not None:
         pdx, pdz = predict(el, t, p['t'], g)
-        gdx, gdz, corr, (gz, gx), inner = global_track(s['b2'], p['b2'], pdx, pdz)
+        gdx, gdz, corr, (gz, gx), inner = global_track(s['b2'], p['b2'], pdx, pdz, pos)
         mode = 'track'; bsr = BSR_TRACK
         ok = corr >= mc['mc_min_corr_track'] and inner
     else:
-        gdx, gdz, corr, (gz, gx), inner = global_full(s['b2'], p['b2'], mc['mc_search_mm'])
+        gdx, gdz, corr, (gz, gx), inner = global_full(s['b2'], p['b2'], mc['mc_search_mm'], pos)
         mode = 'full'; bsr = BSR_FULL
         ok = corr >= mc['mc_min_corr_full']
+    R0, kx, kz = curvature(s['b2'], p['b2'], gz, gx, pos)
+    latobs = kx >= KX_MIN * kz and kx >= KX_ABS
     lb = 'b1' if DIAG.get('local_b1') else 'b2'
     blk = local_field(s[lb], p[lb], s['vm'], p['vm'], s['Lm'], g.Nz, gz, gx, bsr)
     px_, pz_ = fit_model(blk, (gdx, gdz), g.Zn, g.Xn)
+    if not latobs:
+        # lateral not observable: the lateral model from the last observable accepted estimate, decaying to 0 over LAT_DECAY subframes
+        lc = st.get('lat_conf')
+        n_ = st.get('lat_n', 0) + 1
+        f_ = max(0.0, 1.0 - n_ / LAT_DECAY)
+        px_ = (np.asarray(lc, np.float64) * dt * f_) if lc is not None else np.zeros(4)
     if len(blk):
         zb = blk[:, 0] / g.Zn * 2 - 1; xb_ = blk[:, 1] / g.Xn * 2 - 1
         sp = float(np.median(np.hypot(model_eval(px_, zb, xb_), model_eval(pz_, zb, xb_))))
     else:
         sp = float(np.hypot(gdx, gdz))
     e = dict(key=s['key'], corr=float(corr), gdx=float(gdx), gdz=float(gdz), px=px_, pz=pz_, dt=dt, s=sp,
-             nblk=int((blk[:, 4] > 0).sum()) if len(blk) else 0, tc=t - dt / 2, ax=np.zeros(4), az=np.zeros(4), mode=mode, rc=None)
+             nblk=int((blk[:, 4] > 0).sum()) if len(blk) else 0, tc=t - dt / 2, ax=np.zeros(4), az=np.zeros(4), mode=mode, rc=None,
+             latobs=bool(latobs), kx=float(kx), kz=float(kz), ntpl=len(pos))
     if ok and mode == 'full':
         # confirmation: the newest other-angle subframe moved by the new velocity registers to the new subframe
         oth = [q for k, q in st['slots'].items() if k != s['key'] and q.get('img') and q['t'] < t]
@@ -270,7 +353,7 @@ def estimate(s, p, g, st, mc, t):
     elu = st['est_last']
     if ok and elu is not None and 0.012 <= e['tc'] - elu['tc'] <= 0.2:
         dtc = e['tc'] - elu['tc']
-        e['ax'] = (np.asarray(px_) / dt - np.asarray(elu['px']) / elu['dt']) / dtc
+        e['ax'] = (np.asarray(px_) / dt - np.asarray(elu['px']) / elu['dt']) / dtc if latobs else np.zeros(4)
         e['az'] = (np.asarray(pz_) / dt - np.asarray(elu['pz']) / elu['dt']) / dtc
     e['ok'] = bool(ok)
     return e
@@ -360,6 +443,7 @@ def mc_output(slots, newest, t, e, g, mc, tune, sh, rule, gate_max, off_x, off_g
             rx, rz, rc = ref_match2(A, bN)
             if rc >= REF_RC: rx *= act; rz *= act
             else: rx = rz = 0.0
+            if not e.get('latobs', True): rx = 0.0      # 24.12c: lateral not observable - no lateral refinement
         mz = None
         if k != newest and act > 0:
             A = moved_b2h(s, Kx, Kz, g, rx, rz, ramp=True)
@@ -405,7 +489,10 @@ def mc_output(slots, newest, t, e, g, mc, tune, sh, rule, gate_max, off_x, off_g
     Ws = []
     for i, k in enumerate(keys):
         if i == jn or mzs[i] is None: Ws.append(Cs[i]); continue
-        Ws.append(Cs[i] * (1 - mzs[i] * Cs[jn] * gate_max * fade))
+        # 24.12c: the gate factor below 1e-6 is 0 (with the misregistration 1 against the newest it is 0 only in exact arithmetic;
+        # +-1e-16 made the pyramid's "weight > 0" differ between C++ and Python)
+        gf = 1 - mzs[i] * Cs[jn] * gate_max * fade
+        Ws.append(Cs[i] * np.where(gf < GF_EPS, 0.0, gf))
     tot = sum(Ws)
     add = np.clip(EPS_HOLE - tot, 0, None) / EPS_HOLE
     Pf = slots[0]['P'].astype(np.float64)
@@ -510,50 +597,73 @@ def run(frames, dz, offsets, rule='pyramid_db', gate_target='center', gate_max=1
                       gate_p=gp2, noise=noise, geom=geom, gate=gate, keep=keep, cb=cb, z0=z0, **tk)
     fkw = dict(speckle=tune['speckle'], edge=tune['edge'], sel=tune['sel'])
     slots = {}; setk = None; res = []
-    st = dict(track=False, est_last=None, est_good=None, nb=NB, slots=slots)
-    g = None; gg = None
+    st = dict(track=False, est_last=None, est_good=None, nb=NB, slots=slots, run=0, run_last=None, lat_conf=None, lat_n=0)
+    g = None
     lo = [None]; sg = SdkGate()
+    con = ctc.Contact(dict(contact_on_db=mc['contact_on_db'], contact_off_db=mc['contact_off_db'], contact_min_lines=mc['contact_min_lines']))
+    st['contact'] = con
     for idx, (P, bx, th, t) in enumerate(frames):
         key = int(np.floor(np.degrees(th) * 10 + 0.5)) if th >= 0 else -int(np.floor(-np.degrees(th) * 10 + 0.5))
         if setk is None and key in slots:
             setk = sorted(slots.keys())
         prev = slots.get(key)
         s = dict(P=P, bx=np.asarray(bx, np.float64), th=th, t=t, key=key)
+        cst = con.update(key, P, z0, dz, noise)          # 24.12c contact of this subframe (every subframe)
+        s['cl'] = cst['lines'].copy()
         slots[key] = s
         e = None
         if setk is not None and 0 in slots and len(slots) >= len(setk):
             if g is None:
                 S, B = P.shape
                 g = Grid(S, B, dz, slots[0]['bx'], z0, noise)
-                gg = GridGate(g, gp, noise, sh)
             for q in slots.values():
                 if not q.get('img'): prep(q, g, offsets, geom, level)
-            if prev is not None and prev.get('img') and t > prev['t']:
+            contact_ok = con.ok()
+            if contact_ok and prev is not None and prev.get('img') and t > prev['t']:
                 e = estimate(s, prev, g, st, mc, t)
             ok = e is not None and e['ok']
-            st['nb'] = 0 if ok else min(NB, st['nb'] + 1)
+            # entry: run of consecutive accepted estimates with a consistent velocity
+            if ok:
+                v = np.array([e['px'][0], e['pz'][0]]) / e['dt']
+                rl = st['run_last']
+                if rl is not None and st['run'] > 0 and float(np.hypot(*(v - rl))) <= JUMP_MMS:
+                    st['run'] += 1
+                else:
+                    st['run'] = 1
+                st['run_last'] = v
+                e['jump'] = None if rl is None else float(np.hypot(*(v - rl)))
+            else:
+                st['run'] = 0; st['run_last'] = None
+            # lateral velocity of the last observable accepted estimate; subframes since it
+            if ok and e['latobs']:
+                st['lat_conf'] = np.asarray(e['px'], np.float64) / e['dt']; st['lat_n'] = 0
+            else:
+                st['lat_n'] = st['lat_n'] + 1
+            engaged = ok and st['run'] >= mc['mc_enter_count']
+            st['nb'] = max(0, st['nb'] - 1) if engaged else min(NB, st['nb'] + 1)
+            st['engaged'] = engaged
             st['track'] = ok
             if ok:
-                st['est_last'] = e; st['est_good'] = e
+                st['est_last'] = e
+                if engaged: st['est_good'] = e
             else:
                 st['est_last'] = None
-            if st['nb'] > 0:
-                if prev is not None and prev.get('img') and gate:
-                    gg.update(s, prev, len(setk))
-            else:
-                gg.reset()
         if setk is None or len(slots) < len(setk) or 0 not in slots or g is None:
             res.append(None); continue
         nb = st['nb']; beta = nb / NB
-        out = dict(idx=idx, key=key, t=t, est=e, beta=beta, est_used=st['est_good'] if nb < NB else None)
+        out = dict(idx=idx, key=key, t=t, est=e, beta=beta, est_used=st['est_good'] if nb < NB else None,
+                   contact=dict(n=cst['n'], med=cst['med']), run=st['run'])
+        if DIAG.get('no_output'):
+            out['mc'] = True if nb == 0 else (False if nb == NB else 'blend')
+            if cb: cb(out)
+            res.append(out); continue
         Lr = Lm_ = None
         if nb > 0:
-            m = gg.pixel_map() if gate else np.zeros((g.S, g.B))
-            if gate_max < 1.0: m = np.minimum(m, gate_max)
+            # Steady: the rule without any motion gate
             sl4 = {k: (q['P'], q['bx'], q['th'], q['t']) for k, q in slots.items()}
-            Lr = cr.rules_output(sl4, dz, offsets, rule, gate_target, m, gate, gp.get('edge_mm', 0.0) if gate else 0.0, off_x, off_g, dr,
+            Lr = cr.rules_output(sl4, dz, offsets, rule, gate_target, np.zeros((g.S, g.B)), False, 0.0, off_x, off_g, dr,
                                  level, floor, geom, lo, sg, fkw, tune['detail'], z0)
-            out['m_gate'] = float(m.mean())
+            out['m_gate'] = 0.0
         if nb < NB:
             d_ = {} if diag is not None else None
             o = mc_output(slots, key, t, st['est_good'], g, mc, tune, sh, rule, gate_max, off_x, off_g, dr, floor, offsets, geom, level, lo, sg, d_)

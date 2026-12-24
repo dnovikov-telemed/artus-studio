@@ -84,6 +84,12 @@ struct AciCompParams
 	// consecutive samples of the beam (mean, not decimation) and the whole compound (tracking, rule, pyramid) and the output L are on
 	// S / mcAxialAvg rows, dz * mcAxialAvg, z0 + dz (mcAxialAvg - 1) / 2. 1 - as before. Struct default 1, ini default 3. A change resets.
 	int mcAxialAvg = 1;                        // ini mc_axial_avg
+	// 24.12c (TASK_artus_studio_tracking_contact.md; reference C:\rx\aci_chain\contact.py, compound_trk.py): probe contact and the entry
+	// into the tracking (motion compensation only). None of these resets the buffer.
+	double contactOnDb = 12.0;                 // ini contact_on_db: a line comes into contact when its median SNR (6..20 mm) > this
+	double contactOffDb = 8.0;                 // ini contact_off_db: and leaves it when < this
+	double contactMinLines = 0.3;              // ini contact_min_lines: share of the 16 lines in contact below which the tracking is off
+	int mcEnterCount = 4;                      // ini mc_enter_count: consecutive accepted consistent estimates to switch the compensation on
 	double SensShift() const { return (gateSens - 50.0) / 50.0 * 0.2; }
 	bool operator==(const AciCompParams& o) const;
 	bool operator!=(const AciCompParams& o) const { return !(*this == o); }
@@ -186,6 +192,8 @@ public:
 	int GateBlocks() const { return m_gg.nbz * m_gg.nbx; }
 	void GetGateMap(AciGateMap& m) const;
 	void SetPixelMapOut(std::vector<float>* p) { m_mOut = p; }   // tests: pixel map m [S][B] of every output (0 without the gate)
+	// 24.12c tests: the two parts of a blend output of Tracking (step 1 / 2): Steady and compensated (left empty otherwise)
+	void SetBlendPartsOut(std::vector<float>* steady, std::vector<float>* mc, std::vector<float>* mcBase = nullptr) { m_dbgSteady = steady; m_dbgMc = mc; m_dbgBase = mcBase; }
 	const std::vector<double>& GateLastC() const { return m_gC; }   // tests: block correlations of the last update (1 in noise)
 
 	// 22.12b compound rules. Row offsets of the ACI chain on the native rows of the 0 deg subframe (z = z0 + i dz):
@@ -209,7 +217,7 @@ public:
 	double McMs() const { return m_msMc; }              // last subframe: warp + estimate + shift + weights, ms (part of LastMs)
 	double McMean() const { return m_mcMean; }          // mean m of the last compensated output (misregistration to the newest)
 	// 23.12 (TASK_artus_studio_tracking_fast.md): state of the tracking
-	int McStep() const { return m_trkNb; }              // 0 - compensated, 3 - ordinary rule (motion grid gate), 1 / 2 - blend after a loss
+	int McStep() const { return m_trkNb; }              // 0 - compensated, 3 - Steady (24.12c: no gate), 1 / 2 - blend (entry or exit)
 	int McMode() const { return m_est.mode; }           // estimate of the last subframe: 1 - tracking, 2 - full search, 0 - none
 	bool McAccepted() const { return m_estThis && m_est.ok; }   // the estimate of the last subframe was accepted
 	bool McEstimated() const { return m_estThis; }      // an estimate was made for the last subframe
@@ -219,6 +227,19 @@ public:
 	// Hold to compare: the output is the 0 deg subframe alone while on (no reset of the buffer; motion estimates go on)
 	void SetHoldZero(bool on) { m_holdZero = on; }
 	bool HoldZero() const { return m_holdZero; }
+	// 24.12c (TASK_artus_studio_tracking_contact.md): contact of the newest subframe (16 lines), lateral observability, entry run
+	enum { kContactLines = 16 };
+	int ContactLines() const { return m_conN; }           // lines in contact of the newest subframe (of 16); 16 when not measurable
+	double ContactMedianDb() const { return m_conMed; }   // median over the lines of their median SNR, dB (-999: not measurable)
+	bool ContactMeasured() const { return m_conMeas; }    // false: depth too small / no samples - contact assumed
+	bool ContactNoiseProfile() const { return m_conProf; } // the noise profile was used (else the lowest 10 % of the depth)
+	bool ContactOk() const { return m_conN >= m_p.contactMinLines * kContactLines - 1e-9; }
+	unsigned ContactMask() const { return m_conMask; }    // bit l - line l in contact (newest subframe)
+	bool McLatObservable() const { return !m_estThis || m_est.latObs; }   // estimate of the last subframe: lateral shift observable
+	double McKx() const { return m_est.kx; }              // curvatures of the correlation peak of the last estimate (lateral / axial)
+	double McKz() const { return m_est.kz; }
+	int McRun() const { return m_trkRun; }               // consecutive accepted consistent estimates
+	bool McEngaged() const { return m_trkEngaged; }      // the compensation is on (run >= mc_enter_count with an accepted estimate)
 	// tests: estimate of the last subframe (mm per cycle, model on the 0.16 mm grid: dx = p0 + p1 zn + p2 zn^2 + p3 xn, the same for dz)
 	const double* McModel() const { return m_mcPar; }   // [0..3] dx, [4..7] dz, mm over the interval m_mcDt
 	// 22.12f (TASK_artus_studio_speed.md): time of the stages of the last Intake, ms (-1: not run); the Output parts are RuleParts
@@ -234,7 +255,9 @@ private:
 	              // subframe of the same angle (b1p, vmp at time tp)
 	              bool mcOk = false; std::vector<double> b2, b2h, Lm, Pm; std::vector<uint8_t> vm;     // 23.12: Pm intensity, b2h 2 x 2 mean of b2 (0.32 mm)
 	              bool mcPrev = false; std::vector<double> b2p, Lmp; std::vector<uint8_t> vmp; long long tp = 0;    // 23.12: previous b2, Lm, vm
-	              long long ver = 0; };   // 24.12: version - new on every change of the slot (CopyStateFrom copies changed slots only)
+	              long long ver = 0;      // 24.12: version - new on every change of the slot (CopyStateFrom copies changed slots only)
+	              unsigned cl = 0xFFFFu;      // 24.12c: lines in contact at the intake of this subframe (bit l), 0xFFFF - all
+	              std::vector<uint8_t> cmk; };   // 24.12c: motion cells whose line is in contact (empty: all lines in contact)
 	long long m_verCtr = 0;               // 24.12: version counter of the slots (never reset)
 	long long m_inResets = -1;            // 24.12: Output side - resets of the Intake instance seen by CopyStateFrom
 	struct GateGrid
@@ -337,13 +360,23 @@ private:
 	void GateSmooth(std::vector<double>& m);                      // Gaussian of the block map (GateUpdate, McGate)
 	struct McEst { int key = 0; bool ok = false; double corr = 0, gdx = 0, gdz = 0, px[4] = { 0, 0, 0, 0 }, pz[4] = { 0, 0, 0, 0 }, dt = 0, s = 0; int nblk = 0;
 		double tc = 0, ax[4] = { 0, 0, 0, 0 }, az[4] = { 0, 0, 0, 0 };     // tc - cycle centre, s; ax / az - acceleration (model coefficients, mm/s^2)
-		int mode = 0; double rc = -1; };                               // 23.12: 1 - tracking, 2 - full search; rc - confirmation (full)
+		int mode = 0; double rc = -1;                                  // 23.12: 1 - tracking, 2 - full search; rc - confirmation (full)
+		bool latObs = true; double kx = 0, kz = 0; int ntpl = 0; };    // 24.12c: lateral observable, curvatures, templates used
 	McEst m_estLast;                                              // 23.12: the last estimate if it was accepted (tracking + acceleration); ok = false - none
 	McEst m_est;                                                  // estimate of the last subframe (status)
 	McEst m_estGood;                                              // 23.12: the last accepted estimate (used by the compensated output)
 	enum { kTrkNb = 3 };
 	int m_trkNb = kTrkNb;                                         // 23.12: fallback steps 0..3 (0 - compensated, 3 - ordinary rule, 1-2 - blend)
 	bool m_estThis = false;                                       // an estimate was made for the last subframe
+	// 24.12c contact (contact.py) and entry (compound_trk.py run)
+	std::vector<std::pair<int, unsigned>> m_conState;             // contact lines per angle key (hysteresis)
+	int m_conN = kContactLines; double m_conMed = -999; bool m_conMeas = false, m_conProf = false; unsigned m_conMask = 0xFFFFu;
+	void ContactUpdate(int key, const std::vector<float>& P, unsigned& lines);
+	int m_trkRun = 0; bool m_trkRunV = false; double m_trkRunVx = 0, m_trkRunVz = 0; bool m_trkEngaged = false;
+	bool m_latConfOk = false; double m_latConf[4] = { 0, 0, 0, 0 }; int m_latN = 0;   // lateral velocity of the last observable accepted estimate
+	std::vector<float> m_mcLs;                                     // scratch: Steady output for the blend
+	std::vector<float>* m_dbgSteady = nullptr; std::vector<float>* m_dbgMc = nullptr; std::vector<float>* m_dbgBase = nullptr;   // tests (SetBlendPartsOut)
+	void TrkReset();                                              // run, engaged, lateral memory
 	// motion grid 0.16 mm (overlaps as the 0.08 mm lo grid), its up maps, noise at the cell centres; 23.12: the 0.32 mm grid (2 x 2)
 	int m_mgS = 0, m_mgB = 0, m_mgNz = 0, m_mgNx = 0; double m_mgDz = 0, m_mgStep = 0, m_mgZ0 = 0;
 	std::vector<int> m_mzA, m_mzN, m_mzO, m_mxA, m_mxN, m_mxO; std::vector<double> m_mzW, m_mxW, m_mzS, m_mxS;

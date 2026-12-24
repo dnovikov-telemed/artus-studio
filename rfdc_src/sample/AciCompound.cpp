@@ -10,6 +10,10 @@
 
 // 22.12d motion compensation constants (compound_mc.py): motion grid 0.16 mm, thresholds in motion, fade, surface ramp, hole, edge ramps
 static const double kMcH = 0.16, kMcCHi = 0.75, kMcCLo = 0.30, kFade0 = 18.0, kFade1 = 28.0, kTop0 = 0.8, kTop1 = 2.5, kEpsHole = 0.35, kRampMc = 3.0, kEdgeGrow = 0.5;
+// 24.12c (TASK_artus_studio_tracking_contact.md; compound_trk.py JUMP_MMS, LAT_DECAY, LAG_K, KX_MIN, KX_ABS, TPL_CONTACT; contact.py)
+static const double kJumpMmS = 60.0, kKxMin = 0.08, kKxAbs = 0.010, kTplContact = 0.5;
+static const int kLatDecay = 5, kLagK = 3;
+static const int kConPts = 28; static const double kConR0 = 6.0, kConR1 = 20.0, kConPtMm = 0.5, kConAvgMm = 0.25;
 
 // L = 20 lg(sqrt(p) + floor) for 4 values (SSE2, x64 baseline): log2 from the exponent + odd series in t = (m-1)/(m+1);
 // error vs double <= 0.00002 dB (tools\compound_test). 3.4x faster than std::log10 + std::sqrt.
@@ -182,7 +186,8 @@ bool AciCompParams::operator==(const AciCompParams& o) const
 		&& rule == o.rule && gateTarget == o.gateTarget && gateMax == o.gateMax     // 22.12b
 		&& motionComp == o.motionComp && mcSearchMm == o.mcSearchMm && mcMinCorrTrack == o.mcMinCorrTrack && mcMinCorrFull == o.mcMinCorrFull && mcRefine == o.mcRefine   // 22.12d
 		&& gateSens == o.gateSens && pyrSpeckle == o.pyrSpeckle && pyrEdge == o.pyrEdge && pyrSelect == o.pyrSelect && pyrDetail == o.pyrDetail
-		&& mcAxialAvg == o.mcAxialAvg;     // 24.12
+		&& mcAxialAvg == o.mcAxialAvg     // 24.12
+		&& contactOnDb == o.contactOnDb && contactOffDb == o.contactOffDb && contactMinLines == o.contactMinLines && mcEnterCount == o.mcEnterCount;   // 24.12c
 }
 
 // 24.12 (TASK_artus_studio_tracking_latency.md, 4.2): samples of the native beam averaged into one compound row (power, mean of f samples)
@@ -296,6 +301,7 @@ void AciCompound::Configure(const AciCompParams& p, double freqHz, float levelFl
 			d.motionComp = s.motionComp; d.mcSearchMm = s.mcSearchMm; d.mcMinCorrTrack = s.mcMinCorrTrack; d.mcMinCorrFull = s.mcMinCorrFull; d.mcRefine = s.mcRefine;
 			d.gateSens = s.gateSens; d.gateReleaseCycles = s.gateReleaseCycles;
 			d.pyrSpeckle = s.pyrSpeckle; d.pyrEdge = s.pyrEdge; d.pyrSelect = s.pyrSelect; d.pyrDetail = s.pyrDetail;
+			d.contactOnDb = s.contactOnDb; d.contactOffDb = s.contactOffDb; d.contactMinLines = s.contactMinLines; d.mcEnterCount = s.mcEnterCount;   // 24.12c
 		};
 		AciCompParams q = p; live(q, m_p);
 		if (q == m_p && freqHz == m_freqHz && levelFloor == m_floor && bias == m_bias)
@@ -320,6 +326,7 @@ void AciCompound::Reset(const wchar_t* why)
 	m_est.ok = false; m_estLast.ok = false;     // 22.12d motion compensation
 	m_estGood.ok = false; m_trkNb = kTrkNb; m_estThis = false;     // 23.12
 	m_mcLastOk = false;                        // 24.12
+	m_conState.clear(); TrkReset();            // 24.12c
 	m_intakeOk = false;                       // 22.12e: Output only after the next Intake
 	m_resets++;
 	m_lastReset = why ? why : L"";
@@ -958,6 +965,9 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 	BeamX(s, sl->bx);
 	for (double& x : m_stg) x = -1.0;
 	ToP(s, sl->P, fAx);
+	// 24.12c (TASK_artus_studio_tracking_contact.md): contact of this subframe (every subframe, motion compensation only)
+	if (m_p.motionComp) ContactUpdate(key, sl->P, sl->cl);
+	else sl->cl = 0xFFFFu;
 	m_msP = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	m_stg[ST_P] = m_msP;
 	// 22.12d motion compensation (compound_mc.py run, hook_pre - before the gate update): motion grid images of every slot,
@@ -978,10 +988,23 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 		m_stg[ST_MC_GRID] = MsSince(tg);
 		const auto ts = std::chrono::steady_clock::now();
 		McEst e; m_estThis = false;
-		if (sl->mcPrev && tUs > sl->tp) { McEstimate(*sl, tUs, e); m_estThis = true; m_stg[ST_MC_SEARCH] = MsSince(ts); }
+		// 24.12c: no estimate while fewer than contact_min_lines of the lines of the newest subframe are in contact
+		if (ContactOk() && sl->mcPrev && tUs > sl->tp) { McEstimate(*sl, tUs, e); m_estThis = true; m_stg[ST_MC_SEARCH] = MsSince(ts); }
 		const bool ok = m_estThis && e.ok;
-		m_trkNb = ok ? 0 : (std::min)((int)kTrkNb, m_trkNb + 1);
-		if (ok) { m_estLast = e; m_estGood = e; }
+		// 24.12c (compound_trk.py run): entry run of consecutive accepted estimates with the centre velocity changing <= 60 mm/s
+		if (ok)
+		{
+			const double vx = e.px[0] / e.dt, vz = e.pz[0] / e.dt;
+			if (m_trkRunV && m_trkRun > 0 && hypot(vx - m_trkRunVx, vz - m_trkRunVz) <= kJumpMmS) m_trkRun++;
+			else m_trkRun = 1;
+			m_trkRunV = true; m_trkRunVx = vx; m_trkRunVz = vz;
+		}
+		else { m_trkRun = 0; m_trkRunV = false; }
+		if (ok && e.latObs) { m_latConfOk = true; for (int a = 0; a < 4; a++) m_latConf[a] = e.px[a] / e.dt; m_latN = 0; }
+		else m_latN++;
+		m_trkEngaged = ok && m_trkRun >= (std::max)(1, m_p.mcEnterCount);
+		m_trkNb = m_trkEngaged ? (std::max)(0, m_trkNb - 1) : (std::min)((int)kTrkNb, m_trkNb + 1);
+		if (ok) { m_estLast = e; if (m_trkEngaged) m_estGood = e; }
 		else m_estLast.ok = false;
 		if (m_estThis)
 		{
@@ -991,11 +1014,9 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 			m_cycleMs = e.dt * 1000.0;
 			for (int a = 0; a < 4; a++) { m_mcPar[a] = e.px[a]; m_mcPar[4 + a] = e.pz[a]; }
 		}
-		const auto tq = std::chrono::steady_clock::now();
-		const bool gateNeed = m_p.gate && m_p.gateMax > 0;     // 24.12: Motion 0 % - the detector is not computed
-		if (m_trkNb > 0 && gateNeed) { if (sl->mcPrev) { McGate(*sl); m_stg[ST_GATE_MAP] = MsSince(tq); } }
-		else { m_gM.clear(); m_ggOk = false; }
-		m_msGate = MsSince(tq);
+		// 24.12c (TASK_artus_studio_tracking_contact.md, 2.4): no motion gate in Tracking at all - the output without the compensation is Steady
+		m_gM.clear(); m_ggOk = false;
+		m_msGate = 0;
 		m_msMc = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
 	}
 	else if (!m_p.motionComp) { m_est.ok = false; m_estLast.ok = false; }
@@ -1083,6 +1104,10 @@ void AciCompound::CopyStateFrom(const AciCompound& o)
 	m_ggOk = o.m_ggOk; m_gM = o.m_gM; m_gC = o.m_gC; m_gNoise = o.m_gNoise; m_gFillMed = o.m_gFillMed; m_gateUse = o.m_gateUse; m_msGate = o.m_msGate;
 	// motion compensation: estimates, fallback step, grid
 	m_estLast = o.m_estLast; m_est = o.m_est; m_estGood = o.m_estGood; m_trkNb = o.m_trkNb; m_estThis = o.m_estThis;
+	// 24.12c contact and entry state
+	m_conState = o.m_conState; m_conN = o.m_conN; m_conMed = o.m_conMed; m_conMeas = o.m_conMeas; m_conProf = o.m_conProf; m_conMask = o.m_conMask;
+	m_trkRun = o.m_trkRun; m_trkRunV = o.m_trkRunV; m_trkRunVx = o.m_trkRunVx; m_trkRunVz = o.m_trkRunVz; m_trkEngaged = o.m_trkEngaged;
+	m_latConfOk = o.m_latConfOk; for (int a = 0; a < 4; a++) m_latConf[a] = o.m_latConf[a]; m_latN = o.m_latN;
 	m_mcCorr = o.m_mcCorr; m_mcSpeed = o.m_mcSpeed; m_mcDx = o.m_mcDx; m_mcDz = o.m_mcDz; m_mcDt = o.m_mcDt; m_cycleMs = o.m_cycleMs; m_msMc = o.m_msMc;
 	for (int a = 0; a < 8; a++) m_mcPar[a] = o.m_mcPar[a];
 	if (o.m_mgS != m_mgS || o.m_mgB != m_mgB || o.m_mgNz != m_mgNz || o.m_mgNx != m_mgNx || o.m_mgDz != m_mgDz || o.m_mgStep != m_mgStep || o.m_mgZ0 != m_mgZ0
@@ -1160,24 +1185,35 @@ int AciCompound::Output(std::vector<float>& L, std::vector<uint8_t>* n, std::wst
 		std::sort(v.begin() + 1, v.end(), [](const Slot* a, const Slot* b) { return a->key < b->key; });     // compound_trk: [0] + sorted
 		int jn = 0;
 		for (size_t k = 0; k < v.size(); k++) if (v[k] == sl) jn = (int)k;
-		// 24.12 (TASK_artus_studio_tracking_latency.md, 4.7): the ordinary rule is never computed together with the compensation.
-		// nb = 0 - compensated output only (kept as the last compensated L); after a loss the first output (nb = 1) is one transition
-		// 1/2 last compensated L (ready data, no new compensation) + 1/2 ordinary rule; then the ordinary rule alone
+		// 24.12c (TASK_artus_studio_tracking_contact.md, 2.4): nb = 0 - compensated output only; nb = 3 - Steady (the rule without any
+		// motion gate: m_gateUse is false in Tracking); 1 / 2 - entry or exit over 3 subframes: both computed,
+		// L = (1 - nb / 3) L_mc + nb / 3 L_steady (double, as compound_trk.py)
 		const int nb = m_trkNb;
 		const auto tm = std::chrono::steady_clock::now();
+		m_gateUse = false;
 		if (nb == 0)
 		{
 			if (!CalcMc(v, jn, L, n, why)) return -1;
 			m_mcUsed = true;
-			m_mcLast = L; m_mcLastOk = true;
+		}
+		else if (nb >= kTrkNb || !m_estGood.ok)
+		{
+			if (!CalcRules(v, L, n, why)) return -1;
 		}
 		else
 		{
-			if (!CalcRules(v, L, n, why)) return -1;
-			if (nb == 1 && m_mcLastOk && m_mcLast.size() == L.size())
-				for (size_t q = 0; q < L.size(); q++) L[q] = 0.5f * (L[q] + m_mcLast[q]);
-			m_mcLastOk = false;
+			if (!CalcRules(v, m_mcLs, n, why)) return -1;
+			const int ruleU = m_ruleUsed; const bool cenU = m_centerUsed; const std::wstring noteU = m_ruleNote; const double msR = m_msRule;
+			if (!CalcMc(v, jn, L, n, why)) return -1;
+			m_ruleUsed = ruleU; m_centerUsed = cenU; m_ruleNote = noteU; m_msRule += msR;
+			if (m_dbgSteady) *m_dbgSteady = m_mcLs;     // tests only
+			if (m_dbgMc) *m_dbgMc = L;
+			if (m_dbgBase) *m_dbgBase = m_base;
+			const double beta = nb / (double)kTrkNb;
+			if (m_mcLs.size() == L.size())
+				for (size_t q = 0; q < L.size(); q++) L[q] = (float)((1.0 - beta) * (double)L[q] + beta * (double)m_mcLs[q]);
 		}
+		m_mcLastOk = false;
 		m_msMc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm).count();
 		m_outputs++;
 		const auto t2 = std::chrono::steady_clock::now();
@@ -2379,6 +2415,99 @@ void AciCompound::McModeChanged()
 	for (Slot& x : m_slots) { x.Lg.clear(); x.mcOk = false; x.mcPrev = false; x.ver = ++m_verCtr; }
 	m_gM.clear(); m_ggOk = false; m_gateUse = false;
 	m_est.ok = false; m_estLast.ok = false; m_estGood.ok = false; m_trkNb = kTrkNb; m_estThis = false; m_mcUsed = false; m_mcLastOk = false;
+	TrkReset(); m_conState.clear();
+}
+
+void AciCompound::TrkReset()
+{
+	m_trkRun = 0; m_trkRunV = false; m_trkRunVx = m_trkRunVz = 0; m_trkEngaged = false;
+	m_latConfOk = false; for (double& x : m_latConf) x = 0; m_latN = 0;
+}
+
+// 24.12c (TASK_artus_studio_tracking_contact.md, 2.1; C:\rx\aci_chain\contact.py): contact of the 16 lines of the subframe P (the compound
+// grid: m_geo.S rows, dz, z0 = range of row 0). Line l = beam floor((l + 0.5) B / 16); 28 points at r = 6 + (k + 0.5) 0.5 mm, a point =
+// 10 lg of the mean P over n = max(1, round(0.25 mm / dz)) samples from i_k - n / 2 (i_k = round((r - z0) / dz)) minus N(r); line = median.
+// Without the noise profile or a depth < 20 mm: points 6 mm .. 0.6 depth, N = median over the lines of 10 lg of the mean P of the
+// lowest 10 % of the samples; fewer than 4 points - not measurable (all lines in contact). Hysteresis per angle: > on - in, < off - out.
+void AciCompound::ContactUpdate(int key, const std::vector<float>& P, unsigned& lines)
+{
+	const int S = m_geo.S, B = m_geo.B, NL = kContactLines;
+	const double dz = m_geo.dz, z0 = m_geo.z0;
+	const int n = (std::max)(1, (int)floor(kConAvgMm / dz + 0.5));
+	const double rlast = z0 + (S - 1) * dz;
+	int beams[kContactLines];
+	for (int l = 0; l < NL; l++) beams[l] = (int)floor((l + 0.5) * B / NL);
+	double rk[kConPts * 4]; double Nk[kConPts * 4]; int npt = 0;
+	m_conProf = false;
+	if (NoiseOn() && rlast >= kConR1)
+	{
+		npt = kConPts;
+		for (int k = 0; k < npt; k++) { rk[k] = kConR0 + (k + 0.5) * kConPtMm; Nk[k] = NoiseAt(rk[k]); }
+		m_conProf = true;
+	}
+	else
+	{
+		const double r1 = 0.6 * rlast;
+		npt = (int)floor((r1 - kConR0) / kConPtMm + 1e-9);
+		if (npt > kConPts * 4) npt = kConPts * 4;
+		if (npt >= 4)
+		{
+			const int nb = (std::max)(1, (int)floor(0.1 * S));
+			std::vector<double> lv(NL);
+			for (int l = 0; l < NL; l++)
+			{
+				double s = 0; for (int i = S - nb; i < S; i++) s += (double)P[(size_t)i * B + beams[l]];
+				lv[l] = 10.0 * log10((std::max)(s / nb, 1e-30));
+			}
+			std::sort(lv.begin(), lv.end());
+			const double med = 0.5 * (lv[NL / 2 - 1] + lv[NL / 2]);
+			for (int k = 0; k < npt; k++) { rk[k] = kConR0 + (k + 0.5) * kConPtMm; Nk[k] = med; }
+		}
+	}
+	unsigned st = 0xFFFFu;
+	if (npt < 4)
+	{
+		m_conMeas = false; m_conMed = -999;
+	}
+	else
+	{
+		m_conMeas = true;
+		unsigned prev = 0;
+		bool found = false;
+		for (auto& c : m_conState) if (c.first == key) { prev = c.second; found = true; }
+		(void)found;
+		double lm[kContactLines];
+		std::vector<double> v(npt);
+		for (int l = 0; l < NL; l++)
+		{
+			const int j = beams[l];
+			for (int k = 0; k < npt; k++)
+			{
+				const int i = (int)floor((rk[k] - z0) / dz + 0.5);
+				const int a = (std::max)(0, i - n / 2), b = (std::min)(S, a + n);
+				if (b <= a) { v[k] = -1e9; continue; }
+				double s = 0; for (int q = a; q < b; q++) s += (double)P[(size_t)q * B + j];
+				v[k] = 10.0 * log10((std::max)(s / (b - a), 1e-30)) - Nk[k];
+			}
+			std::vector<double> w(v); std::sort(w.begin(), w.end());
+			lm[l] = (npt & 1) ? w[npt / 2] : 0.5 * (w[npt / 2 - 1] + w[npt / 2]);
+		}
+		st = prev;
+		for (int l = 0; l < NL; l++)
+		{
+			if (lm[l] > m_p.contactOnDb) st |= 1u << l;
+			if (lm[l] < m_p.contactOffDb) st &= ~(1u << l);
+		}
+		std::vector<double> w(lm, lm + NL); std::sort(w.begin(), w.end());
+		m_conMed = 0.5 * (w[NL / 2 - 1] + w[NL / 2]);
+	}
+	bool put = false;
+	for (auto& c : m_conState) if (c.first == key) { c.second = st; put = true; }
+	if (!put) m_conState.push_back({ key, st });
+	lines = st;
+	m_conMask = st;
+	int cnt = 0; for (int l = 0; l < NL; l++) cnt += (st >> l) & 1u;
+	m_conN = cnt;
 }
 
 void AciCompound::McGridPrep(int S, int B, double dz, double step, double z0)
@@ -2422,6 +2551,7 @@ void AciCompound::McGridPrep(int S, int B, double dz, double step, double z0)
 	if (NoiseOn()) for (int k = 0; k < m_mgNz; k++) m_mgNoise[k] = NoiseAt(z0 + (k + 0.5) * h - dz / 2);
 	for (Slot& s : m_slots) { s.mcOk = false; s.mcPrev = false; s.ver = ++m_verCtr; }
 	m_est.ok = false; m_estLast.ok = false; m_estGood.ok = false; m_trkNb = kTrkNb;
+	TrkReset();     // 24.12c
 }
 
 // motion images of a slot on the 0 deg motion grid (compound_trk.py prep): Pd = area mean of P over the cells on the own grid of the
@@ -2496,6 +2626,41 @@ void AciCompound::McPrepSlot(Slot& s)
 				}
 			}
 		});
+	}
+	// 24.12c (compound_trk.py prep): cells of the lines not in contact are not covered (line = floor(round(cj) * 16 / B), cj - beam of the
+	// cell centre in the subframe's own beams)
+	s.cmk.clear();
+	if ((s.cl & 0xFFFFu) != 0xFFFFu)
+	{
+		s.cmk.assign((size_t)nz * nx, 1);
+		const bool corr = m_p.geom == ACI_COMP_CORRECTED;
+		double d = 0, th = 0, bxk0 = 0, stk = 1;
+		if (s.key != 0)
+		{
+			const bool freqOk = m_freqHz > 0 && fabs(m_freqHz - m_p.offsetsFreqHz) < 1000.0;
+			bool found = false; const double dOff = OffsetFor(s.key / 10.0, found);
+			d = (corr && freqOk && found) ? dOff : 0.0;
+			th = s.th; bxk0 = s.bx[0]; stk = (s.bx[B - 1] - s.bx[0]) / (B - 1);
+		}
+		const double tt = tan(th), st = sin(th), bx00 = ref->bx[0], step0 = m_mgStep;
+		for (int k = 0; k < nz; k++)
+		{
+			const double Z = z0 + (k + 0.5) * h - dz / 2;
+			for (int q = 0; q < nx; q++)
+			{
+				double cj;
+				if (s.key == 0) cj = ((q + 0.5) * h - step0 / 2) / step0;
+				else
+				{
+					const double X = bx00 + (q + 0.5) * h - step0 / 2;
+					const double xo = corr ? X - Z * tt + d : X - Z * st;
+					cj = (xo - bxk0) / stk;
+				}
+				int jb = (int)floor(cj + 0.5); jb = (std::max)(0, (std::min)(B - 1, jb));
+				const int ln = jb * kContactLines / B;
+				if (!((s.cl >> ln) & 1u)) { const size_t o = (size_t)k * nx + q; vm[o] = 0; Pm.d[o] = 0.0; s.cmk[o] = 0; }
+			}
+		}
 	}
 	DI Lm; Lm.Set(nz, nx);
 	for (size_t q = 0; q < Lm.d.size(); q++) Lm.d[q] = vm[q] ? 10.0 * log10(Pm.d[q] + 1.0) : 0.0;
@@ -2573,9 +2738,28 @@ void AciCompound::McEstimate(const Slot& s, long long t, McEst& e)
 	const int th = (int)(8 / h), tw = (int)(12 / h);
 	const int zs[3] = { (int)(2 / h), (int)(8 / h), (int)(14 / h) };
 	int xs[5]; for (int k = 0; k < 5; k++) xs[k] = (int)(k * (nx - tw) / 4.0);
+	// 24.12c (compound_trk.py tpl_pos): with lines out of contact only the templates with >= 50 % of their cells in contact lines
+	std::vector<std::pair<int, int>> pos;
+	for (int z0 : zs) for (int x0 : xs)
+	{
+		if (!s.cmk.empty())
+		{
+			const int z1 = (std::min)(nz, z0 + th), x1 = (std::min)(nx, x0 + tw);
+			long long c = 0, a = 0;
+			for (int i = z0; i < z1; i++) for (int j = x0; j < x1; j++) { c += s.cmk[(size_t)i * nx + j]; a++; }
+			if (a == 0 || (double)c / a < kTplContact - 1e-12) continue;
+		}
+		pos.push_back({ z0, x0 });
+	}
 	std::vector<Tpl> Tf;
-	for (int z0 : zs) for (int x0 : xs) Tf.push_back(MakeTpl(bn, z0, x0, th, tw));
+	for (const auto& p : pos) Tf.push_back(MakeTpl(bn, p.first, p.second, th, tw));
 	const double dt = (t - s.tp) / 1e6;
+	e.ntpl = (int)pos.size();
+	if (pos.empty())
+	{	// no template in contact lines: not accepted
+		e = McEst(); e.key = s.key; e.dt = dt; e.tc = t / 1e6 - dt / 2; e.ok = false; e.latObs = false; e.mode = 0; e.rc = -1; e.corr = 0;
+		return;
+	}
 	int gz = 0, gx = 0, bsr = kBsrFull;
 	bool ok = false;
 	if (m_estLast.ok)
@@ -2608,7 +2792,7 @@ void AciCompound::McEstimate(const Slot& s, long long t, McEst& e)
 		const int q = 4;
 		DI bn4, bp4; DownN(bn, q, bn4); DownN(bp, q, bp4);
 		std::vector<Tpl> Tc;
-		for (int z0 : zs) for (int x0 : xs) Tc.push_back(MakeTpl(bn4, z0 / q, x0 / q, th / q, tw / q));
+		for (const auto& p : pos) Tc.push_back(MakeTpl(bn4, p.first / q, p.second / q, th / q, tw / q));
 		const int Rzc = (Rz + q - 1) / q, Rxc = (Rx + q - 1) / q;
 		std::vector<double> Rc((size_t)(2 * Rzc + 1) * (2 * Rxc + 1));
 		Par((int)Rc.size(), [&](int p0, int p1) { ScoreCells(Tc, bp4, Rzc, Rxc, 0, 0, Rc, p0, p1); });
@@ -2623,6 +2807,25 @@ void AciCompound::McEstimate(const Slot& s, long long t, McEst& e)
 		gz = cz + pf.iz; gx = cx + pf.ix;
 		e.mode = 2; bsr = kBsrFull;
 		ok = e.corr >= m_p.mcMinCorrFull;
+	}
+	{	// 24.12c (compound_trk.py curvature): scores at (gz, gx), (gz, gx -+ 3), (gz -+ 3, gx) with the same templates;
+		// kx = R0 - (R(gz, gx-3) + R(gz, gx+3)) / 2, kz the same axially; lateral observable if kx >= 0.08 kz and kx >= 0.010
+		const int K = kLagK, W = 2 * K + 1;
+		std::vector<double> Rl(W, 0.0), Ra(W, 0.0);
+		const int cellsL[3] = { 0, K, 2 * K }, cellsA[2] = { 0, 2 * K };
+		Par(5, [&](int u0, int u1)
+		{
+			for (int u = u0; u < u1; u++)
+			{
+				if (u < 3) ScoreCells(Tf, bp, 0, K, gz, gx, Rl, cellsL[u], cellsL[u] + 1);
+				else ScoreCells(Tf, bp, K, 0, gz, gx, Ra, cellsA[u - 3], cellsA[u - 3] + 1);
+			}
+		});
+		const double nT = (double)(std::max)((size_t)1, Tf.size());
+		const double R0 = Rl[K] / nT;
+		e.kx = R0 - 0.5 * (Rl[0] / nT + Rl[2 * K] / nT);
+		e.kz = R0 - 0.5 * (Ra[0] / nT + Ra[2 * K] / nT);
+		e.latObs = e.kx >= kKxMin * e.kz && e.kx >= kKxAbs;
 	}
 	// local blocks 19 x 19 around the integer global peak (compound_trk.py local_field)
 	const int r = kBlk / 2;
@@ -2687,6 +2890,11 @@ void AciCompound::McEstimate(const Slot& s, long long t, McEst& e)
 			for (int a = 0; a < 4; a++) (ci == 0 ? px : pz)[a] = pc4[a];
 		}
 	}
+	if (!e.latObs)
+	{	// 24.12c: lateral not observable - the lateral model of the last observable accepted estimate (velocity) decaying to 0 over 5 subframes
+		const double f = (std::max)(0.0, 1.0 - (m_latN + 1) / (double)kLatDecay);
+		for (int a = 0; a < 4; a++) px[a] = m_latConfOk ? m_latConf[a] * dt * f : 0.0;
+	}
 	e.dt = dt;
 	if (nb > 0)
 	{
@@ -2721,7 +2929,7 @@ void AciCompound::McEstimate(const Slot& s, long long t, McEst& e)
 		const double dtc = e.tc - m_estLast.tc;
 		for (int a = 0; a < 4; a++)
 		{
-			e.ax[a] = (px[a] / dt - m_estLast.px[a] / m_estLast.dt) / dtc;
+			e.ax[a] = e.latObs ? (px[a] / dt - m_estLast.px[a] / m_estLast.dt) / dtc : 0.0;     // 24.12c: lateral 0 when not observable
 			e.az[a] = (pz[a] / dt - m_estLast.pz[a] / m_estLast.dt) / dtc;
 		}
 	}
@@ -2879,7 +3087,7 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 			{
 				const Pk pk = Peak(Rk[u], Z, X);
 				const double rx = -pk.sx * h2, rz = -pk.sz * h2, rc = pk.v;
-				if (rc >= kRefRc) { rxk[rk[u]] = rx * act; rzk[rk[u]] = rz * act; }
+				if (rc >= kRefRc) { rxk[rk[u]] = e.latObs ? rx * act : 0.0; rzk[rk[u]] = rz * act; }     // 24.12c: no lateral refinement when not observable
 			}
 		}
 	}
@@ -3105,7 +3313,8 @@ bool AciCompound::CalcMc(const std::vector<const Slot*>& sl, int jn, std::vector
 					{
 						const int q0 = m_mu2J0[j], q1 = (std::min)(q0 + 1, nx2 - 1); const double t = m_mu2Tj[j];
 						const double mz = ((M0[q0] * (1 - t) + M0[q1] * t) * (1 - mti) + (M1[q0] * (1 - t) + M1[q1] * t) * mti) * act;
-						w[j] = (float)(c[j] * (1.0 - mz * cn[j] * gmax * fade));
+						const double gf = 1.0 - mz * cn[j] * gmax * fade;     // 24.12c: below 1e-6 -> 0 (compound_trk.py GF_EPS)
+						w[j] = (float)(c[j] * (gf < 1e-6 ? 0.0 : gf));
 					}
 				}
 				for (int j = 0; j < B; j++) sw[j] += w[j];
