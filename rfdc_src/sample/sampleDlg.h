@@ -584,6 +584,8 @@ private:
 	ScCal::Pick m_aci_pick; std::wstring m_aci_pick_str, m_aci_calib_mode;	// profile choice from the active set (or fallback)
 	// 21.12 (TASK_artus_studio_aci_noise_floor.md): P_use = max(P_cal, N + noise_margin_db) after Blend; ini [aci] noise_margin_db (0 = off, 0..30)
 	double m_aci_noise_margin = 10;
+	// 25.12 (TASK_artus_studio_noise.md, item 2): ini [aci] noise_band_fix (0 default: the formula darkens tissue 15..28 dB above noise, see report)
+	bool m_aci_band_fix = false;
 	bool m_aci_noise_on = false;			// floor applied to the current P_cal (noise profile found, margin > 0)
 	double m_aci_noise_from = -1;			// first z where P_use > P_cal, mm (-1 - nowhere)
 	int m_aci_noise_raised = 0;			// raised samples of P_cal

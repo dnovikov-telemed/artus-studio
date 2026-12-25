@@ -13884,11 +13884,15 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 		const double nm = D(L"noise_margin_db", 10.0);
 		m_aci_noise_margin = (std::isfinite(nm) ? (std::min)((std::max)(nm, 0.0), 30.0) : 10.0);
 		if (m_aci_noise_margin != nm) ScLog(L"[ACI] [%s] ini [aci] noise_margin_db=%g outside 0..30 - %g used", why, nm, m_aci_noise_margin);
+		// 25.12 (TASK_artus_studio_noise.md, item 2): noise band fix, 0 | 1 (default 0)
+		const std::wstring bf = EdIniStr(f, L"noise_band_fix", L"0");
+		m_aci_band_fix = bf == L"1";
+		if (bf != L"0" && bf != L"1") ScLog(L"[ACI] [%s] ini [aci] noise_band_fix=%s unknown (0 | 1) - 0 used", why, bf.c_str());
 	}
 	m_aci_calib_key.clear();       // профиль выбрать заново
-	ScLog(L"[ACI] [%s] ini [aci]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s reference_raster=%d calib_dir=%s target=%s threads=%d calib=%s noise_margin_db=%g; constants: %s%s%s", why,
+	ScLog(L"[ACI] [%s] ini [aci]: enabled=%d gain=%g dr=%g tgc=%s tgc_mode=%s reference_raster=%d calib_dir=%s target=%s threads=%d calib=%s noise_margin_db=%g noise_band_fix=%d; constants: %s%s%s", why,
 		(int)m_aci_on, m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", (int)m_aci.raster,
-		m_aci_dir.c_str(), m_aci_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), m_aci_noise_margin, ScAciConstsStr().c_str(),
+		m_aci_dir.c_str(), m_aci_target_file.c_str(), thr, EdIniStr(f, L"calib", L"(auto)").c_str(), m_aci_noise_margin, (int)m_aci_band_fix, ScAciConstsStr().c_str(),
 		res.empty() ? L"" : L"; changes: ", res.c_str());
 	return res;
 }
@@ -13925,6 +13929,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::PutDefault(L"compound", L"threads", L"0");     // 22.12f: compound threads, 0 = as [aci] threads (F9)
 	ScIni::PutDefault(L"aci", L"apodization_in_use", L"");     // 17.12: the key appears empty in the ini; Dmitry fills it in by hand
 	ScIni::PutDefault(L"aci", L"noise_margin_db", L"10");     // 21.12: floor of P_cal from noise (0 = off, 0..30 dB); edited by hand, F9
+	ScIni::PutDefault(L"aci", L"noise_band_fix", L"0");       // 25.12 (noise, item 2): 1 = P_use = max(P', N + margin, N + T + 24); by hand, F9
 	ScIni::Put(L"aci", L"iq_source", m_iq_pc ? L"pc" : L"device");     // 22.12e: ACI tab list / RF Controls point 3 or 4
 	ScIni::PutDefault(L"aci", L"hilbert_shift_samples", L"3");          // 22.12e: by hand, F9
 	ScIni::PutDefault(L"aci", L"simd", L"auto");                         // 24.12 (speed2): auto | sse2, by hand, F9
@@ -14071,7 +14076,8 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 		{
 			if (noise.Load(np, &ne))
 			{
-				m_aci_noise_raised = ScCal::NoiseFloor(cal, noise, m_aci_noise_margin, m_aci_noise_from);
+				m_aci_noise_raised = m_aci_band_fix ? ScCal::NoiseBandFix(cal, noise, tgt, m_aci_noise_margin, m_aci_noise_from)
+					: ScCal::NoiseFloor(cal, noise, m_aci_noise_margin, m_aci_noise_from);
 				m_aci_noise_on = true; m_aci_noise_file = np;
 			}
 			else nn = ne;
@@ -14141,7 +14147,8 @@ std::string CsampleDlg::ScAciJson()
 	// 21.12: floor of P_cal from noise (P_use = max(P_cal, N + margin))
 	{
 		char fb[64]; if (m_aci_noise_on && m_aci_noise_from >= 0) sprintf_s(fb, "%.2f", m_aci_noise_from); else strcpy_s(fb, "null");
-		sprintf_s(b, ", \"noise_floor\": {\"on\": %s, \"margin_db\": %g, \"from_mm\": %s, \"raised_samples\": %d, ", m_aci_noise_on ? "true" : "false", m_aci_noise_margin, fb, m_aci_noise_raised);
+		sprintf_s(b, ", \"noise_floor\": {\"on\": %s, \"margin_db\": %g, \"band_fix\": %s, \"from_mm\": %s, \"raised_samples\": %d, ", m_aci_noise_on ? "true" : "false", m_aci_noise_margin,
+			m_aci_band_fix ? "true" : "false", fb, m_aci_noise_raised);
 		j += b;
 		j += "\"noise_file\": " + ScJsonStr(m_aci_noise_file) + ", \"note\": " + ScJsonStr(m_aci_noise_note) + ", \"status\": " + ScJsonStr(ScAciNoiseStr()) + "}";
 	}
@@ -14217,7 +14224,8 @@ std::wstring CsampleDlg::ScAciNoiseStr()
 	}
 	wchar_t from[64];
 	if (m_aci_noise_from >= 0) swprintf_s(from, L"from %.2f mm", m_aci_noise_from); else swprintf_s(from, L"not reached (P_cal > N + margin at all depths)");
-	swprintf_s(b, L"noise floor on, margin %g dB, %s (N: %s%s%s)", m_aci_noise_margin, from, EdFileName(m_aci_noise_file).c_str(),
+	swprintf_s(b, L"noise floor on, margin %g dB%s, %s (N: %s%s%s)", m_aci_noise_margin,
+		m_aci_band_fix ? L", noise band fix (smoothing + N + T + 24 dB)" : L"", from, EdFileName(m_aci_noise_file).c_str(),
 		m_aci_noise_note.empty() ? L"" : L"; ", m_aci_noise_note.c_str());
 	return b;
 }

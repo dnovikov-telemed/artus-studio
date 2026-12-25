@@ -120,6 +120,11 @@ namespace ScCal
 	// P_use(z) = max(P_cal(z), N(z) + marginDb) at the z of cal (N as np.interp); in place, after Blend.
 	// marginDb <= 0 or invalid noise - no change. Returns the number of raised samples; startMm - first z where P_use > P_cal (-1 - none).
 	int NoiseFloor(AciProfile& cal, const AciProfile& noise, double marginDb, double& startMm);
+	// 25.12 (TASK_artus_studio_noise.md, item 2; ini [aci] noise_band_fix=1): instead of NoiseFloor
+	//   Ps = P_cal smoothed in depth (Gauss FWHM 4 mm, edges repeated, as scipy gaussian_filter1d mode nearest, truncate 4);
+	//   w = smoothstep((15 - (Ps - N)) / 5); P' = (1 - w) P_cal + w Ps; P_use = max(P', N + marginDb, N + T + 24)  (= aci_chain/noise_band.py)
+	// Returns the number of changed samples; startMm - first changed z (-1 - none).
+	int NoiseBandFix(AciProfile& cal, const AciProfile& noise, const AciProfile& target, double marginDb, double& startMm);
 
 	// active.json: { "<probe>": "<set dir>", ... } (C:\rx\calib\active.json)
 	bool ActiveSet(const std::wstring& activeJson, const std::wstring& probe, std::wstring& setDir);

@@ -612,6 +612,45 @@ namespace ScCal
 		return n;
 	}
 
+	int NoiseBandFix(AciProfile& cal, const AciProfile& noise, const AciProfile& target, double marginDb, double& startMm)
+	{
+		startMm = -1;
+		if (!noise.Valid() || !cal.Valid() || !target.Valid() || cal.z.size() < 2) return 0;
+		const size_t n = cal.z.size();
+		const double dz = cal.z[1] - cal.z[0];
+		if (!(dz > 0)) return 0;
+		const double sd = 4.0 / 2.354820045 / dz;
+		const int r = (int)(4.0 * sd + 0.5);
+		std::vector<double> k(2 * r + 1);
+		double ks = 0;
+		for (int i = -r; i <= r; i++) { k[i + r] = std::exp(-0.5 * i * i / (sd * sd)); ks += k[i + r]; }
+		for (auto& v : k) v /= ks;
+		std::vector<double> out(n);
+		int cnt = 0;
+		for (size_t j = 0; j < n; j++)
+		{
+			double ps = 0;
+			for (int i = -r; i <= r; i++)
+			{
+				long long q = (long long)j + i;
+				if (q < 0) q = 0; else if (q >= (long long)n) q = (long long)n - 1;
+				ps += k[i + r] * cal.v[(size_t)q];
+			}
+			const double N = noise.At(cal.z[j]), T = target.At(cal.z[j]);
+			double u = (15.0 - (ps - N)) / 5.0;
+			u = u < 0 ? 0 : (u > 1 ? 1 : u);
+			const double w = u * u * (3.0 - 2.0 * u);
+			const double pp = (1.0 - w) * cal.v[j] + w * ps;
+			double pu = pp;
+			if (N + marginDb > pu) pu = N + marginDb;
+			if (N + T + 24.0 > pu) pu = N + T + 24.0;
+			out[j] = pu;
+			if (pu != cal.v[j]) { if (!cnt) startMm = cal.z[j]; cnt++; }
+		}
+		cal.v = out;
+		return cnt;
+	}
+
 	// active.json - a flat object of strings: {"probe": "dir", ...}
 	static bool ParseFlat(const std::string& t, std::vector<std::pair<std::string, std::string>>& kv)
 	{

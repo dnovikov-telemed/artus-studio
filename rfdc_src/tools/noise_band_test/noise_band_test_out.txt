@@ -1,0 +1,1 @@
+noise_band_test: 81 profiles, max |C++ - Python| old (noise_band_fix=0) 3.55e-15 dB, new (noise_band_fix=1) 5e-07 dB, changed samples 11610; ALL OK
