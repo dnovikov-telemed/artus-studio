@@ -3,70 +3,40 @@ COMP1 20.01.41: 18 subframes 2595 x 384 (6 cycles 0 / -10 / +10 deg), fed in a l
 latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival
 
 preset      thr ax period  secs |    fed  out/s skip% lost  rst | intake avg/95 | output avg/95 |   latency avg/95/max |    age avg/95 | parts queue/comp/wait/draw
-Steady        8  1   22.2    30 |   1351   45.1   0.0    0    0 |   0.60   0.83 |  11.06  12.31 |   32.2   44.9   57.5 |   56.7   72.8 |   0.6  14.9   5.0  11.8 (n 1230, rows 2595)
-            max_fps 60, [aci] threads 4
+Tracking      8  3   11.1   120 |  10811   44.1   2.0    0    0 |  10.06  12.06 |   8.41   9.08 |   35.2   55.6  102.6 |   62.0   83.7 |   1.7  20.0   5.1   8.4 (n 4472, rows 865)
+            max_fps 60, [aci] threads 4, beams 96
+            every 10 s latency avg ms / queue max / outputs per s: 36/2/44 35/2/44 37/2/43 34/2/45 36/2/44 34/2/44 33/2/45 34/2/45 35/2/44 36/2/44 35/2/44
+            tracking thinning mode 1: Subframe rate 87/s: tracking uses every second set; estimate accepted (last) no, speed 75 mm/s, correlation 0.24
             FA off (map 0, test -): mode 0, frames 0, interval 0.0 ms, new-frame weight 1.000..1.000, moving -1.0 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 32.8 % of 12 logical CPUs (3.93 cores)
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 27.0 % of 12 logical CPUs (3.24 cores)
             renderer in use: GDI
-Steady        8  1   22.2    30 |   1351   45.0   0.0    0    0 |   0.59   0.82 |  11.26  12.61 |   32.5   44.8   60.9 |   55.4   68.0 |   0.7  16.9   2.5  12.4 (n 1310, rows 2595)
-            max_fps 60, [aci] threads 4
-            FA trad3 (map 0, test -): mode 3, frames 1378, interval 20.9 ms, new-frame weight 0.341..0.341, moving -1.0 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 37.2 % of 12 logical CPUs (4.46 cores)
+Tracking      8  3   11.1   120 |  10811   45.0   0.0    0    0 |   9.55  11.30 |   7.23   8.07 |   31.8   50.0   67.4 |   58.8   79.7 |   1.4  17.8   4.9   7.6 (n 4447, rows 865)
+            max_fps 60, [aci] threads 4, beams 64
+            every 10 s latency avg ms / queue max / outputs per s: 32/2/45 33/2/45 32/2/45 32/2/45 32/2/45 31/2/45 31/2/45 32/2/45 31/2/45 32/2/45 31/2/45
+            tracking thinning mode 1: Subframe rate 84/s: tracking uses every second set; estimate accepted (last) no, speed 85 mm/s, correlation 0.20
+            FA off (map 0, test -): mode 0, frames 0, interval 0.0 ms, new-frame weight 1.000..1.000, moving -1.0 %
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 24.9 % of 12 logical CPUs (2.99 cores)
             renderer in use: GDI
-Steady        8  1   22.2    30 |   1351   43.0   4.4    0    0 |   0.74   1.21 |  13.94  15.33 |   69.6   83.3  113.7 |   92.9  107.4 |   1.8  38.3   6.3  23.2 (n 1283, rows 2595)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 1, test -): mode 4, frames 1319, interval 14.5 ms, new-frame weight 0.105..1.000, moving 59.0 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 50.5 % of 12 logical CPUs (6.06 cores)
+Tracking      8  3   11.1    60 |   5405   44.2   1.9    0    0 |  10.33  12.66 |   8.51  10.99 |   37.1   59.9  107.6 |   63.3   86.5 |   1.9  21.2   5.2   8.8 (n 2288, rows 865)
+            max_fps 60, [aci] threads 4, beams 96
+            every 10 s latency avg ms / queue max / outputs per s: 34/2/45 38/2/44 39/3/44 36/2/44 40/3/44
+            tracking thinning mode 1: Subframe rate 96/s: tracking uses every second set; estimate accepted (last) yes, speed 176 mm/s, correlation 0.56
+            FA adaptive (map 0, test -): mode 4, frames 2672, interval 9.9 ms, new-frame weight 0.098..1.000, moving 56.8 %
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 28.9 % of 12 logical CPUs (3.46 cores)
             renderer in use: GDI
-Tracking      8  3   22.2    30 |   1351   25.5  43.4    0    0 |  16.89  20.47 |  34.25  67.76 |   85.7  121.3  145.8 |  126.0  169.4 |   2.9  63.7   1.9  17.2 (n 745, rows 865)
-            max_fps 60, [aci] threads 4
-            FA off (map 0, test -): mode 0, frames 0, interval 14.5 ms, new-frame weight 0.105..1.000, moving -1.0 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 57.3 % of 12 logical CPUs (6.88 cores)
+Tracking      8  3   22.2    30 |   1351   23.7  47.4    0    0 |  17.36  21.54 |  38.35  69.40 |   91.4  126.8  209.3 |  134.2  178.9 |   3.8  68.9   1.1  17.7 (n 701, rows 865)
+            max_fps 60, [aci] threads 4, beams 384
+            every 10 s latency avg ms / queue max / outputs per s: 91/1/23 89/1/24 95/5/24
+            tracking thinning mode 1: every set used; estimate accepted (last) yes, speed 131 mm/s, correlation 0.69
+            FA off (map 0, test -): mode 0, frames 0, interval 9.9 ms, new-frame weight 0.098..1.000, moving -1.0 %
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 60.2 % of 12 logical CPUs (7.23 cores)
             renderer in use: GDI
-Tracking      8  3   22.2    30 |   1351   24.0  46.7    0    0 |  16.70  20.43 |  36.56  67.33 |   87.8  121.0  146.1 |  130.0  171.2 |   2.6  66.6   1.5  17.1 (n 710, rows 865)
-            max_fps 60, [aci] threads 4
-            FA trad3 (map 0, test -): mode 3, frames 740, interval 30.5 ms, new-frame weight 0.457..0.457, moving -1.0 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 57.0 % of 12 logical CPUs (6.85 cores)
+Steady        8  1   11.1    30 |   2703   90.1   0.0    0    0 |   0.18   0.25 |   6.77   8.22 |   22.4   30.5   35.4 |   45.1   56.8 |   0.2   8.7   5.8   7.7 (n 1320, rows 1297)
+            max_fps 60, [aci] threads 4, beams 96
+            every 10 s latency avg ms / queue max / outputs per s: 22/1/90 22/1/90
+            tracking thinning mode 1: every set used; estimate accepted (last) no, speed 80 mm/s, correlation 0.84
+            FA off (map 0, test -): mode 0, frames 0, interval 9.9 ms, new-frame weight 0.098..1.000, moving -1.0 %
+            simd AVX2, cpus all, axial_avg 2, renderer gdi | CPU of the process 24.4 % of 12 logical CPUs (2.93 cores)
             renderer in use: GDI
-Tracking      8  3   22.2    30 |   1351   22.6  49.8    0    0 |  17.01  20.78 |  37.55  68.15 |  100.8  132.7  170.6 |  145.8  185.0 |   2.9  71.0   1.8  25.1 (n 666, rows 865)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 1, test -): mode 4, frames 694, interval 49.0 ms, new-frame weight 0.211..1.000, moving 66.3 %
-            simd AVX2, cpus all, axial_avg 1, renderer gdi | CPU of the process 58.8 % of 12 logical CPUs (7.05 cores)
-            renderer in use: GDI
-Tracking      8  3   22.2    30 |   1351   19.3  57.1    0    0 |  17.67  21.26 |  45.03  82.85 |  100.3  139.8  168.3 |  152.0  218.5 |   4.2  79.0   0.1  17.0 (n 580, rows 865)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test -): mode 4, frames 594, interval 43.2 ms, new-frame weight 0.234..1.000, moving 63.4 %
-            simd SSE2, cpus all, axial_avg 1, renderer gdi | CPU of the process 62.6 % of 12 logical CPUs (7.51 cores)
-            renderer in use: GDI
-Steady        4  1   22.2    30 |   1351   44.1   2.0    0    0 |   0.85   1.82 |  13.69  17.72 |   59.1   79.9  101.0 |   83.7  105.7 |   1.5  32.4   4.1  21.1 (n 1219, rows 2595)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test -): mode 4, frames 1351, interval 24.0 ms, new-frame weight 0.105..1.000, moving 59.1 %
-            simd AVX2, cpus 4, axial_avg 1, renderer gdi | CPU of the process 27.7 % of 12 logical CPUs (3.32 cores)
-            renderer in use: GDI
-Tracking      4  3   22.2    30 |   1351   23.3  40.0  174    0 |  24.24  34.04 |  34.05  78.87 |  399.7  471.5  505.0 |  443.0  532.5 | 308.7  72.7   1.5  16.9 (n 685, rows 865)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test -): mode 4, frames 725, interval 66.5 ms, new-frame weight 0.203..1.000, moving 77.0 %
-            simd AVX2, cpus 4, axial_avg 1, renderer gdi | CPU of the process 29.4 % of 12 logical CPUs (3.53 cores)
-            renderer in use: GDI
-Tracking      4  3   22.2    30 |   1351   22.3  50.5    0    0 |  18.68  21.89 |  39.19  74.70 |   94.9  133.9  168.5 |  140.1  196.3 |   4.7  73.2   0.8  16.3 (n 665, rows 865)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test -): mode 4, frames 684, interval 35.1 ms, new-frame weight 0.207..1.000, moving 52.6 %
-            simd AVX2, cpus 8, axial_avg 1, renderer gdi | CPU of the process 44.3 % of 12 logical CPUs (5.32 cores)
-            renderer in use: GDI
-Steady        8  1   22.2    20 |    901   39.2  12.9    0    0 |   0.78   1.37 |  15.04  19.15 |   97.4  116.4  131.0 |  136.7  156.1 |   1.9  42.4  14.0  39.2 (n 510, rows 2595)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test warp): mode 4, frames 811, interval 29.4 ms, new-frame weight 0.125..1.000, moving 54.7 %
-            simd AVX2, cpus all, axial_avg 1, renderer d3d11check | CPU of the process 62.3 % of 12 logical CPUs (7.48 cores)
-            renderer message: Image output: Direct3D 11 (Microsoft Basic Render Driver, feature level 11_0, driver 10.0.26100.10248, WARP (ini [test] d3d_warp=1)), stretch on the GPU, no wait for the vertical blank
-            renderer in use: Direct3D 11
-            d3d11 vs gdi (RenderK + palette): frames 529, pixels 578593750, differing by more than 1 level 0, within 1 level 100.0000 %, max difference 0
-            -> d3d11 vs gdi within 1 level on 99.9 % of pixels: OK
-Steady        8  1   22.2    20 |    901   44.2   1.8    0    0 |   0.78   1.60 |  13.78  15.13 |   52.5   65.0  119.1 |   75.1   87.6 |   1.4  35.5   0.1  15.5 (n 885, rows 2595)
-            max_fps 60, [aci] threads 4
-            FA adaptive (map 0, test lose200): mode 4, frames 1723, interval 35.7 ms, new-frame weight 0.109..1.000, moving 59.1 %
-            simd AVX2, cpus all, axial_avg 1, renderer d3d11 | CPU of the process 47.0 % of 12 logical CPUs (5.65 cores)
-            renderer message (ERROR): ERROR: Direct3D 11 output failed (graphics device lost: DXGI_ERROR_DEVICE_REMOVED, reason 0x00000000 (simulated, ini [test] d3d_lose_after)) - GDI output used
-            renderer in use: GDI
-            -> simulated device loss: GDI in use and outputs continue (885): OK
 
-RESULT: FAILED (cases with lost subframes or resets: 1)
+RESULT: no losses, no resets (cases with lost subframes or resets: 0)

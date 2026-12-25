@@ -1008,8 +1008,14 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 		m_stg[ST_MC_GRID] = MsSince(tg);
 		const auto ts = std::chrono::steady_clock::now();
 		McEst e; m_estThis = false;
+		// 25.12 (TASK_artus_studio_noise.md, item 5): at a high subframe rate the shift is estimated on every m_mcEvery-th set of angles only
+		// (cycle counted at the 0 deg subframe); the other sets keep the tracking state as it is (no estimate is not a loss). 1 - every set, as before
+		if (key == 0) m_cycCnt++;
+		const bool thinSkip = m_mcEvery > 1 && (m_cycCnt % m_mcEvery) != 0;
+		if (thinSkip) m_mcThinned++;
 		// 24.12c: no estimate while fewer than contact_min_lines of the lines of the newest subframe are in contact
-		if (ContactOk() && sl->mcPrev && tUs > sl->tp) { McEstimate(*sl, tUs, e); m_estThis = true; m_stg[ST_MC_SEARCH] = MsSince(ts); }
+		if (!thinSkip && ContactOk() && sl->mcPrev && tUs > sl->tp) { McEstimate(*sl, tUs, e); m_estThis = true; m_stg[ST_MC_SEARCH] = MsSince(ts); }
+		if (!thinSkip) {
 		const bool ok = m_estThis && e.ok;
 		// 24.12c (compound_trk.py run): entry run of consecutive accepted estimates with the centre velocity changing <= 60 mm/s
 		if (ok)
@@ -1034,6 +1040,7 @@ int AciCompound::Intake(const AciCompSub& s, long long tUs, std::wstring* why)
 			m_cycleMs = e.dt * 1000.0;
 			for (int a = 0; a < 4; a++) { m_mcPar[a] = e.px[a]; m_mcPar[4 + a] = e.pz[a]; }
 		}
+		}     // !thinSkip
 		// 24.12c (TASK_artus_studio_tracking_contact.md, 2.4): no motion gate in Tracking at all - the output without the compensation is Steady
 		m_gM.clear(); m_ggOk = false;
 		m_msGate = 0;

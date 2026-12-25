@@ -125,6 +125,9 @@ struct AciCompStatus
 	double mcKx = 0, mcKz = 0;          // curvatures of the correlation peak (lateral / axial)
 	int mcRun = 0;                      // consecutive accepted consistent estimates
 	bool mcEngaged = false;             // the compensation is on (or coming on)
+	// 25.12 (TASK_artus_studio_noise.md, item 5): tracking thinned at a high subframe rate - "Subframe rate 90/s: tracking uses every second set"
+	std::wstring mcSetNote;             // empty: every set of angles used
+	int mcSetEvery = 1;                 // 1 - every set, 2 - every second ...
 };
 struct AciStatus
 {
@@ -232,6 +235,10 @@ public:
 	AciCompStatus GetCompStatus(int slot);                // slot 0 - status line, 1 - log every 5 s, 2 - Compound tab (timing since the last call of that slot)
 	// 22.12d (TASK_artus_studio_compound_panel.md): Hold to compare - while on, the compound output is the 0 deg subframe alone
 	void SetCompoundHold(bool on) { m_compHold = on; m_cv.notify_all(); }
+	// 25.12 (TASK_artus_studio_noise.md, item 5): Tracking at a high subframe rate (> 75/s) when Intake does not keep up:
+	// 1 - every n-th set of angles given to the compound whole, the others thrown away; 2 - every subframe taken, shift estimated on every n-th set; 0 - off
+	void SetTrackingThin(int mode) { m_trkThinMode = mode; }
+	int TrackingThin() const { return m_trkThinMode.load(); }
 	bool CompoundHold() const { return m_compHold.load(); }
 	long long IqIn() const { return m_iqIn.load(); }
 	// 21.12 (TASK_artus_studio_compound_live_fix.md): "index:angle" of the subframes seen (nSubFrameIndex -> deg), for the log
@@ -406,6 +413,10 @@ private:
 	double m_spanMax[3] = { 0, 0, 0 }; int m_qMax[3] = { 0, 0, 0 };
 	std::vector<double> m_coV[3], m_inV[3];     // 24.12: Output / Intake times per slot for the 95 % (at most 20000)
 	std::atomic<long long> m_compLost{ 0 }, m_compSkipped{ 0 }, m_compIntakes{ 0 };
+	std::atomic<int> m_trkThinMode{ 1 };    // 25.12 item 5 (see SetTrackingThin): 1 by measurement (results\artus_studio_noise.md, section 5)
+	std::atomic<long long> m_trkThinDropped{ 0 };
+	long long m_subLastUs = 0;              // RF thread only: arrival of the previous I+Q frame
+	std::atomic<double> m_subDtUs{ 0.0 };   // mean interval of the arriving frames, us (0 - not known)
 	static const int kCompQueue = 16;       // subframes waiting for the compound (a slow output: 130 ms = 6 subframes of 22 ms)
 	// 21.12 motion gate: noise profile (under m_aciLock); mean m of the last 5 s, gate time (under m_avgLock);
 	// block map of the frame in m_avgL for the show_motion tint (under m_avgLock, taken with the frame)

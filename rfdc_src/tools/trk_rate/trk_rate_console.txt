@@ -1,0 +1,27 @@
+trk_rate (TASK_artus_studio_noise.md, item 5): AciCompound Tracking (mc_axial_avg 3, axial_avg 2, 8 threads), COMP1 20.01.41 looped 600 subframes, 11.1 ms apart, AVX2
+modes: all - every subframe, shift estimated on every one; sets - every second set of angles taken whole; est - every subframe taken, shift estimated on every second set
+beams mode  |  taken in avg  in 95      P   grid  search |     est   acc % | |v| mm/s out avg ms |   outs  comp. %
+384   all   |    540  11.38  12.93   0.45   5.75    5.18 |     540    83.3 |    136.4     20.18 |    540     27.8
+384   sets  |    270  10.27  11.80   0.44   5.40    4.43 |     270    44.4 |    127.9      8.02 |    270      0.0
+384   est   |    540   8.38  11.96   0.45   5.50    2.43 |     270    55.6 |    178.1      7.99 |    540      0.0
+96    all   |    540  10.67  12.19   0.20   5.31    5.16 |     540    83.3 |    135.7     16.79 |    540     27.8
+96    sets  |    270   9.85  11.21   0.18   5.36    4.31 |     270    44.4 |    128.9      6.89 |    270      0.0
+96    est   |    540   7.97  11.60   0.18   5.34    2.45 |     270    55.6 |    176.4      6.74 |    540      0.0
+64    all   |    540  10.45  11.75   0.15   5.20    5.10 |     540    83.3 |    135.2     16.27 |    540     27.8
+64    sets  |    270   9.70  11.03   0.14   5.24    4.32 |     270    44.4 |    129.0      6.75 |    270      0.0
+64    est   |    540   7.72  11.09   0.13   5.19    2.39 |     270    55.6 |    176.8      6.58 |    540      0.0
+
+synthetic axial motion (triangle), 11.1 ms per subframe, 1800 subframes (20 s), first 90 not counted
+beams V mm/s mode  | in avg  in 95 |     est   acc %  comp. % |   |v| mean |v|-V mean
+96    10     all   |  10.77  11.81 |    1710   100.0    100.0 |       9.50       0.66
+96    10     sets  |  10.64  11.85 |     855    94.5     67.0 |       9.72       0.41
+96    10     est   |   8.03  11.50 |     855    99.3     95.8 |       9.48       0.69
+96    30     all   |  10.44  11.51 |    1710    90.5     47.7 |      28.14       1.93
+96    30     sets  |  10.34  11.55 |     855    80.0      0.0 |      27.76       2.31
+96    30     est   |   7.51  10.94 |     855    83.0      0.2 |      28.13       1.94
+64    10     all   |  10.68  11.60 |    1710   100.0    100.0 |       9.51       0.66
+64    10     sets  |  10.52  11.57 |     855    94.5     67.0 |       9.72       0.41
+64    10     est   |   7.87  11.28 |     855    99.3     95.8 |       9.48       0.69
+64    30     all   |  10.38  11.49 |    1710    90.5     47.7 |      28.13       1.93
+64    30     sets  |  10.23  11.30 |     855    80.5      0.0 |      27.80       2.26
+64    30     est   |   7.45  10.88 |     855    83.0      0.2 |      28.10       1.95

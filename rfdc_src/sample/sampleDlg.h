@@ -586,6 +586,7 @@ private:
 	double m_aci_noise_margin = 10;
 	// 25.12 (TASK_artus_studio_noise.md, item 2): ini [aci] noise_band_fix (0 default: the formula darkens tissue 15..28 dB above noise, see report)
 	bool m_aci_band_fix = false;
+	std::wstring m_trk_thin_note;			// 25.12 item 5: last "Subframe rate 90/s: tracking uses every second set" (empty - off)
 	bool m_aci_noise_on = false;			// floor applied to the current P_cal (noise profile found, margin > 0)
 	double m_aci_noise_from = -1;			// first z where P_use > P_cal, mm (-1 - nowhere)
 	int m_aci_noise_raised = 0;			// raised samples of P_cal

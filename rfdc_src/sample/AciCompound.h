@@ -250,8 +250,13 @@ public:
 	enum { ST_P = 0, ST_GATE_L = 1, ST_GATE_MAP = 2, ST_MC_GRID = 3, ST_MC_SEARCH = 4, ST_MC_SHIFTPREV = 5, ST_COUNT = 6 };
 	double StageMs(int k) const { return k >= 0 && k < ST_COUNT ? m_stg[k] : -1.0; }
 	static const char* StageName(int k);
+	// 25.12 (TASK_artus_studio_noise.md, item 5): shift estimate on every n-th set of angles only (1 - every set, as before); no reset
+	void SetMcEstEvery(int n) { m_mcEvery = n < 1 ? 1 : n; }
+	int McEstEvery() const { return m_mcEvery; }
+	long long McThinned() const { return m_mcThinned; }   // subframes taken without an estimate because of the thinning
 
 private:
+	int m_mcEvery = 1; long long m_cycCnt = 0, m_mcThinned = 0;
 	double m_stg[ST_COUNT] = { -1, -1, -1, -1, -1, -1 };
 	struct Geo { int S = 0, B = 0; double dz = 0, x0 = 0, xs = 0, z0 = 0; bool operator==(const Geo& o) const { return S == o.S && B == o.B && dz == o.dz && x0 == o.x0 && xs == o.xs && z0 == o.z0; } };
 	struct Slot { int key = 0; double th = 0; std::vector<float> P; std::vector<double> bx; long long t = 0; std::vector<float> Lg;   // Lg: 10 lg(P + 1) (gate)

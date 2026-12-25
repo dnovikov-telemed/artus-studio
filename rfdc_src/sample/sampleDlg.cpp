@@ -14756,7 +14756,16 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 			t += fb;
 		}
 	}
-	t += L"\n" + ScCompStatusLine(m_own.GetCompStatus(0));      // 18.12
+	{
+		const AciCompStatus cs0 = m_own.GetCompStatus(0);
+		t += L"\n" + ScCompStatusLine(cs0);      // 18.12
+		if (cs0.mcSetNote != m_trk_thin_note)
+		{	// 25.12 (TASK_artus_studio_noise.md, item 5): Tracking thinning on / off - log line and the message line
+			m_trk_thin_note = cs0.mcSetNote;
+			ScLog(L"[COMPOUND] %s", m_trk_thin_note.empty() ? L"Tracking thinning off: every set of angles used" : m_trk_thin_note.c_str());
+			if (!m_trk_thin_note.empty()) ScMsgLine(m_trk_thin_note, SC_MSG_INFO);
+		}
+	}
 	t += L"\nRF source: " + src;
 	t += L"\nP_cal: " + (m_aci_calib_file.empty() ? std::wstring(L"-") : EdFileName(m_aci_calib_file)) + L" (" + m_aci_calib_note + L")";
 	t += L"\nT: " + EdFileName(m_aci_target_file);
@@ -15707,7 +15716,8 @@ std::wstring CsampleDlg::ScCompStatusLine(const AciCompStatus& s)
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, %s (d = 0, level off), %.1f ms", (int)s.angles.size(), a.c_str(), s.note.c_str(), s.msAvg);
 	else
 		swprintf_s(b, L"Compound: %d angles (%s), Corrected, offsets %g MHz, level %s, %.1f ms", (int)s.angles.size(), a.c_str(), m_comp.offsetsFreqHz / 1e6, s.levelOn ? L"on" : L"off", s.msAvg);
-	return std::wstring(b) + L"; " + ScCompGateStr(s) + L"; " + ScCompRuleStr(s);
+	// 25.12 (TASK_artus_studio_noise.md, item 5): "Subframe rate 90/s: tracking uses every second set" first, so it is seen
+	return (s.mcSetNote.empty() ? std::wstring() : s.mcSetNote + L"; ") + std::wstring(b) + L"; " + ScCompGateStr(s) + L"; " + ScCompRuleStr(s);
 }
 
 // 22.12b (TASK_artus_studio_compound_rules.md): Ctrl+F3 - next rule; banner on the image, message in the title, beep, ini saved

@@ -964,6 +964,8 @@ void ScOwnDisplay::FaThreadProc()
 	std::vector<double> rOffX, rOffG; int rS = -1; double rDz = 0, rZ0 = 0; int rVer = -1; AciParams rP; bool rPOk = false;
 	AciProfile rCal, rTgt;
 	int qLen = 0;                           // 22.12e: queue length when the subframe was taken
+	// 25.12 (TASK_artus_studio_noise.md, item 5): subframe rate (mean interval), Intake time per subframe, thinning of Tracking
+	long long trkSet = 0; double trkDtUs = 0, trkInMs = 0; bool trkThin = false; int trkEvery = 1, trkMode = 0;
 	// 24.12 (TASK_artus_studio_tracking_latency.md, 4.6): Intake here (every subframe), Output in its own thread (coTh) from the
 	// freshest state: the state after an Intake goes to the stage (ready queue of 1: a newer state replaces the one not taken yet -
 	// output skipped); the output thread finishes the current output, then takes the stage. Publishing of L (FA, m_avgL) - under pubM.
@@ -1128,6 +1130,33 @@ void ScOwnDisplay::FaThreadProc()
 			AciCompParams cp; double fHz;
 			{ std::lock_guard<std::mutex> g(m_aciLock); cp = m_compP; fHz = m_compFreq; if (gnz != m_compNoiseZ || gnv != m_compNoiseV) { gnz = m_compNoiseZ; gnv = m_compNoiseV; } }
 			cp.axialAvg = p.axialAvg;     // 24.12 (TASK_artus_studio_speed2.md, 2.2): ini [aci] axial_avg - one value for the chain and the compound
+			{	// 25.12 (TASK_artus_studio_noise.md, item 5): Tracking at a high subframe rate. Medium / Low give about 90 subframes/s, Intake of
+				// Tracking (motion grid + shift search) takes 10-16 ms per subframe whatever the beams - the queue (16) filled up, latency 210 ms.
+				// On: motion compensation, rate > 75/s and Intake x rate > 0.85; off: rate < 65/s (High 45/s and Standard about 60/s never on -
+				// bit for bit as before). n = 2 while Intake x rate <= 1.6, else 3 (at most 4).
+				trkDtUs = m_subDtUs.load();     // rate at arrival (OnIqFrame): the queue drops would lower a rate measured here
+				if (it.g.subIndex == 0) trkSet++;
+				const double rate = trkDtUs > 0 ? 1e6 / trkDtUs : 0.0, load = trkInMs * rate / 1000.0;
+				const int mode = m_trkThinMode.load();
+				if (!cp.motionComp || it.g.subFrames < 2 || mode == 0 || rate < 65.0) trkThin = false;
+				else if (!trkThin && rate > 75.0 && load > 0.85) { trkThin = true; trkEvery = (std::min)(4, (std::max)(2, (int)std::ceil(load / 0.8))); trkMode = mode; }
+				if (trkThin && trkMode == 1 && (trkSet % trkEvery) != 0)
+				{	// mode 1: this set of angles is not given to the compound (whole sets: the set stays complete, dt of the estimate from the times)
+					m_trkThinDropped++;
+					{
+						std::lock_guard<std::mutex> a(m_avgLock);
+						wchar_t nb[120]; swprintf_s(nb, L"Subframe rate %.0f/s: tracking uses every %s set", rate, trkEvery == 2 ? L"second" : trkEvery == 3 ? L"third" : L"fourth");
+						m_compPub.mcSetNote = nb; m_compPub.mcSetEvery = trkEvery;
+					}
+					recycle(); continue;
+				}
+				comp.SetMcEstEvery(trkThin && trkMode == 2 ? trkEvery : 1);
+				{
+					std::lock_guard<std::mutex> a(m_avgLock);
+					if (trkThin) { wchar_t nb[120]; swprintf_s(nb, L"Subframe rate %.0f/s: tracking uses every %s set", rate, trkEvery == 2 ? L"second" : trkEvery == 3 ? L"third" : L"fourth"); m_compPub.mcSetNote = nb; m_compPub.mcSetEvery = trkEvery; }
+					else { m_compPub.mcSetNote.clear(); m_compPub.mcSetEvery = 1; }
+				}
+			}
 			comp.SetThreads(cthr);
 			comp.Configure(cp, fHz, (float)p.c.levelFloor, (p.lcc.on && p.lcc.iqBias) ? 0.5f : 0.0f);
 			comp.SetNoise(gnz, gnv);            // 21.12 motion gate (no change - nothing done)
@@ -1169,6 +1198,7 @@ void ScOwnDisplay::FaThreadProc()
 			// angle); 24.12 (4.6): the output (rule, compensation) in the output thread from the freshest state (stage of 1)
 			const int ri = comp.Intake(cs, it.tUs, &cwhy);
 			m_compIntakes++;
+			if (ri >= 0) { const double im = comp.IntakeMs(); trkInMs = trkInMs > 0 ? 0.9 * trkInMs + 0.1 * im : im; }     // 25.12 item 5
 			const int pre = ri < 0 ? -1 : comp.OutputReady(&cwhy);
 			if (pre == 1)
 			{
@@ -1528,6 +1558,12 @@ void ScOwnDisplay::OnIqFrame(const BYTE* buf, size_t len, const AciIqGeom& g)
 		// 22.12e (TASK_artus_studio_pc_hilbert.md, section 3): compound active - queue of kCompQueue subframes (the FA thread takes every one
 		// and skips only outputs); full -> a whole cycle of angles (SubFramesNumber oldest subframes) is thrown away ("subframes lost")
 		const bool compQ = m_compActive.load();
+		{	// 25.12 (TASK_artus_studio_noise.md, item 5): subframe rate at arrival (before any queue drop); a gap > 200 ms starts it again
+			const long long d = m_subLastUs > 0 ? tNow - m_subLastUs : -1;
+			m_subLastUs = tNow;
+			if (d > 0 && d < 200000) { const double o = m_subDtUs.load(); m_subDtUs = o > 0 ? 0.9 * o + 0.1 * (double)d : (double)d; }
+			else m_subDtUs = 0.0;
+		}
 		std::vector<BYTE> b;
 		{ std::lock_guard<std::mutex> q(m_fqLock); if (!m_fqFree.empty()) { b.swap(m_fqFree.back()); m_fqFree.pop_back(); } }
 		b.assign(buf, buf + need);

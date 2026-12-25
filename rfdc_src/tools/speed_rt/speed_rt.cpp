@@ -23,6 +23,7 @@
 #include <thread>
 #include <io.h>
 #include <fcntl.h>
+#include <map>
 
 static FILE* g_rep = nullptr;
 static int g_fail = 0;
@@ -50,7 +51,8 @@ int wmain(int argc, wchar_t** argv)
 	// <axial_avg 1..3> <renderer gdi|d3d11>
 	// 24.12c (TASK_artus_studio_fa_single.md): + <fa off|trad1..3|adaptive> <map 0|1 (F3 motion map)> <test - | warp | loseN (Present N -> device removed)>
 	struct Case { std::wstring preset; int thr = 8, ax = 1; double period = 22.2; int secs = 120; std::wstring simd = L"auto"; int cpus = 0, axAll = 1; std::wstring rend = L"gdi"; int fps = 60, athr = 4;
-		std::wstring fa = L"off"; int map = 0; std::wstring test = L"-"; };     // + <max_fps> <[aci] threads>
+		std::wstring fa = L"off"; int map = 0; std::wstring test = L"-"; int beams = 0; };     // + <max_fps> <[aci] threads>
+	// 25.12 (TASK_artus_studio_noise.md, item 5): + <beams 0 = 384 of the record | N - every 384/N-th beam (Medium 96 / Low 64)>
 	std::vector<Case> cases;
 	{
 		FILE* cf = nullptr; _wfopen_s(&cf, casesFn.c_str(), L"r");
@@ -60,8 +62,8 @@ int wmain(int argc, wchar_t** argv)
 		{
 			if (ln[0] == L'#' || ln[0] == L'\n' || ln[0] == L'\r') continue;
 			wchar_t pn[64] = L"", sm[16] = L"auto", rn[16] = L"gdi", fn[16] = L"off", tn[16] = L"-"; Case c;
-			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s %d %d %15s %d %15s", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16, &c.fps, &c.athr,
-				fn, 16, &c.map, tn, 16);
+			const int nf = swscanf_s(ln, L"%63s %d %d %lf %d %15s %d %d %15s %d %d %15s %d %15s %d", pn, 64, &c.thr, &c.ax, &c.period, &c.secs, sm, 16, &c.cpus, &c.axAll, rn, 16, &c.fps, &c.athr,
+				fn, 16, &c.map, tn, 16, &c.beams);
 			if (nf >= 5) { c.preset = pn; c.simd = sm; c.rend = rn; c.fa = fn; c.test = tn; cases.push_back(c); }
 		}
 		fclose(cf);
@@ -102,6 +104,30 @@ int wmain(int argc, wchar_t** argv)
 		L"latency = shown (after SetDIBitsToDevice) - arrival of the newest subframe in OnIqFrame; age = next shown - that arrival\n",
 		std::thread::hardware_concurrency(), frames.size(), L, R);
 	if (frames.size() < 18) return 2;
+	// 25.12 (item 5): lower line density - every st-th beam of the record (384 / 96 = 4, 384 / 64 = 6), x step and beam x accordingly
+	std::map<int, std::vector<Fr>> dec;
+	auto Decim = [&](int nb) -> const std::vector<Fr>&
+	{
+		auto itd = dec.find(nb);
+		if (itd != dec.end()) return itd->second;
+		std::vector<Fr>& o = dec[nb];
+		const int st = (std::max)(1, R / nb);
+		for (const Fr& f : frames)
+		{
+			Fr d; d.g = f.g;
+			const int B = R / st;
+			d.buf.assign((size_t)pitchBytes * B, 0);
+			auto bx = std::make_shared<std::vector<double>>(B);
+			for (int c = 0; c < B; c++)
+			{
+				memcpy(d.buf.data() + (size_t)c * pitchBytes, f.buf.data() + (size_t)(c * st) * pitchBytes, pitchBytes);
+				(*bx)[c] = (*f.g.beamX)[(size_t)c * st];
+			}
+			d.g.beams = B; d.g.beamX = bx; d.g.x0Mm = (*bx)[0]; d.g.xStepMm = ((*bx)[B - 1] - (*bx)[0]) / (B - 1); d.g.dxMm = fabs(d.g.xStepMm);
+			o.push_back(std::move(d));
+		}
+		return o;
+	};
 
 	// native map as in the program: 1250 x 875 window, Usgfw2 lines 128 x 1040 (geometry for BuildAciMap only)
 	ScMap nat; nat.width = 1250; nat.height = 875; nat.beams = 128; nat.points = 1040; nat.pitch = 1040;
@@ -156,6 +182,9 @@ int wmain(int argc, wchar_t** argv)
 		}
 		const bool tWarp = _wcsicmp(cs.test.c_str(), L"warp") == 0;
 		const int tLose = _wcsnicmp(cs.test.c_str(), L"lose", 4) == 0 ? _wtoi(cs.test.c_str() + 4) : 0;
+		// 25.12 (item 5): test thin0 | thin1 | thin2 - Tracking thinning off / whole sets thrown away / estimate on every n-th set; else the default
+		static const int thinDef = disp.TrackingThin();
+		disp.SetTrackingThin(_wcsnicmp(cs.test.c_str(), L"thin", 4) == 0 ? _wtoi(cs.test.c_str() + 4) : thinDef);
 #ifdef SC_HAS_RENDERER
 		const bool rd3d = _wcsnicmp(cs.rend.c_str(), L"d3d11", 5) == 0, rchk = _wcsicmp(cs.rend.c_str(), L"d3d11check") == 0;
 		disp.SetRenderer(0);     // 24.12c: a new Direct3D device for every case (test hooks are taken at Init)
@@ -175,10 +204,19 @@ int wmain(int argc, wchar_t** argv)
 		auto cpuNow = []() { FILETIME a, b, k, u; GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u);
 			return ((double)(((ULONGLONG)k.dwHighDateTime << 32) | k.dwLowDateTime) + (double)(((ULONGLONG)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 1e-7; };
 		double cpu0 = 0; auto tc0 = t0;
+		// 25.12 (item 5): latency and the queue maximum every 10 s (slot 1) - growth with time
+		const long long win = (std::max)(1LL, (long long)(10000.0 / cs.period + 0.5));
+		std::wstring byWin;
+		const std::vector<Fr>& fs = cs.beams > 0 ? Decim(cs.beams) : frames;
 		for (long long k = 0; k < n; k++)
 		{
-			if (k == warm) { c0 = disp.GetCompStatus(2); cpu0 = cpuNow(); tc0 = std::chrono::steady_clock::now(); }
-			const Fr& f = frames[(size_t)(k % (long long)frames.size())];
+			if (k == warm) { c0 = disp.GetCompStatus(2); disp.GetCompStatus(1); cpu0 = cpuNow(); tc0 = std::chrono::steady_clock::now(); }
+			if (k > warm && (k - warm) % win == 0)
+			{
+				const AciCompStatus w = disp.GetCompStatus(1);
+				wchar_t wb[64]; swprintf_s(wb, L" %.0f/%d/%.0f", w.latMsAvg, w.queueMax, w.outPerS); byWin += wb;
+			}
+			const Fr& f = fs[(size_t)(k % (long long)fs.size())];
 			disp.OnIqFrame(f.buf.data(), f.buf.size(), f.g);
 			std::this_thread::sleep_until(t0 + std::chrono::microseconds((long long)((k + 1) * cs.period * 1000.0)));
 		}
@@ -195,7 +233,10 @@ int wmain(int argc, wchar_t** argv)
 			c1.intakeMsAvg, c1.intakeMsP95, c1.outMsAvg, c1.outMsP95, c1.latMsAvg, c1.latMsP95, c1.latMsMax, c1.ageMsAvg, c1.ageMsP95,
 			c1.latQueueMs, c1.latCompMs, c1.latWaitMs, c1.latDrawMs, c1.latN, c1.outRows,
 			resets ? L"  last reset: " : L"", resets ? c1.lastReset.c_str() : L"");
-		P(L"            max_fps %d, [aci] threads %d\n", cs.fps, cs.athr);
+		P(L"            max_fps %d, [aci] threads %d, beams %d\n", cs.fps, cs.athr, cs.beams > 0 ? cs.beams : R);
+		P(L"            every 10 s latency avg ms / queue max / outputs per s:%s\n", byWin.c_str());
+		P(L"            tracking thinning mode %d: %s; estimate accepted (last) %s, speed %.0f mm/s, correlation %.2f\n", disp.TrackingThin(),
+			c1.mcSetNote.empty() ? L"every set used" : c1.mcSetNote.c_str(), c1.mcAccepted ? L"yes" : L"no", c1.mcSpeedMmS, c1.mcCorr);
 		{	// 24.12c: FA of the ACI chain - what the Frame Averaging tab shows
 			const AciStatus fs = disp.GetAciFaLive();
 			P(L"            FA %s (map %d, test %s): mode %d, frames %lld, interval %.1f ms, new-frame weight %.3f..%.3f, moving %.1f %%\n",
