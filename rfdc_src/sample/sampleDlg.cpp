@@ -13822,6 +13822,12 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 		if (s.empty() || !e || *e != 0 || v < 1 || v > 3) { ScLog(L"[ACI] [%s] ERROR in ini [aci]: axial_avg=%s must be 1..3 - 1 used", why, s.c_str()); m_aci.axialAvg = 1; }
 		else m_aci.axialAvg = (int)v;
 	}
+	{	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction 0..100 %, default 0 (0 = the picture as before, bit for bit)
+		const double nr = D(L"noise_reduction", 0.0);
+		const double nrc = std::isfinite(nr) ? (double)std::lround((std::min)((std::max)(nr, 0.0), 100.0)) : 0.0;
+		if (nrc != nr) ScLog(L"[ACI] [%s] ini [aci] noise_reduction=%g outside 0..100 (whole %%) - %g used", why, nr, nrc);
+		m_aci.nrPct = nrc;
+	}
 	m_aci_dir = EdIniStr(f, L"calib_dir", L"");
 	if (m_aci_dir.empty()) m_aci_dir = EdIniStr(f, L"dir", L"C:\\rx\\calib\\active");      // прежнее имя ключа; 15.12: по умолчанию C:\rx\calib\active
 	while (!m_aci_dir.empty() && (m_aci_dir.back() == L'\\' || m_aci_dir.back() == L'/')) m_aci_dir.pop_back();
@@ -13911,6 +13917,7 @@ void CsampleDlg::ScAciSaveIni()
 	ScIni::Put(L"aci", L"tgc_mode", m_aci.tgcMode ? L"pou" : L"bump");
 	ScIni::Put(L"aci", L"reference_raster", m_aci.raster ? L"1" : L"0");
 	ScIni::Put(L"aci", L"axial_avg", std::to_wstring(m_aci.axialAvg).c_str());     // 24.12 speed2: ACI tab list, F9
+	ScIni::Put(L"aci", L"noise_reduction", std::to_wstring((int)std::lround(m_aci.nrPct)).c_str());     // 25.12: ACI tab slider, F9
 	ScIni::Put(L"aci", L"calib_dir", m_aci_dir.c_str());
 	ScIni::Put(L"aci", L"dir", NULL);                     // прежнее имя ключа — убрать
 	ScIni::Put(L"aci", L"target", m_aci_target_file.c_str());
@@ -14086,9 +14093,23 @@ bool CsampleDlg::ScAciSelectCalib(const wchar_t* why, bool force)
 			m_gate_noise_file = gp;     // the file tried (a failed load is not retried every second)
 		}
 	}
+	// 25.12 (TASK_artus_studio_noise.md, item 1): N(z) of Noise reduction - noise_*.csv of the active set for the exact frequency and density
+	// (no nearest: another frequency / density has another noise); none - Noise reduction not applied, a line on the ACI tab
+	{
+		m_aci_nr_noise = AciProfile(); m_aci_nr_file.clear(); m_aci_nr_why.clear();
+		m_aci_nr_freq = ScAciFreqStr(a.freqMHz); m_aci_nr_dens = densNow > 0 ? ScPlanDensityName(densNow) : std::wstring(L"(density not known)");
+		std::wstring np, nn, ne;
+		if (!m_cal_active_ok) m_aci_nr_why = L"no active calibration set";
+		else if (!ScCal::FindNoise(m_cal_active.dir, (long)std::lround(a.freqMHz * 1e6), ScPlanDensityName(densNow), np, nn)) m_aci_nr_why = nn;
+		else if (!nn.empty()) m_aci_nr_why = L"only " + EdFileName(np) + L" (" + nn + L")";
+		else if (!m_aci_nr_noise.Load(np, &ne)) { m_aci_nr_why = ne; m_aci_nr_noise = AciProfile(); }
+		else m_aci_nr_file = np;
+	}
 	const bool changed = chosen != m_aci_calib_file || ok != m_aci_profiles_ok;
 	m_aci_calib_file = chosen; m_aci_calib_note = note; m_aci_profiles_ok = ok;
-	m_own.SetAciProfiles(ok ? cal : AciProfile(), ok ? tgt : AciProfile());
+	m_own.SetAciProfiles(ok ? cal : AciProfile(), ok ? tgt : AciProfile(), m_aci_nr_noise);
+	m_aci_page.SetNrNote(ScNrStr(), m_aci_nr_file.empty());
+	ScLog(L"[ACI] [%s] %s", why, ScNrStr().c_str());
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_lcc_meta_json = ScLccJson(); }
 	ScLog(L"[ACI] [%s] P_cal profile: probe \"%s\" (file: %s), %s MHz, Power %ld dB, focus %ld mm, depth %ld mm -> %s (%s); T: %s%s; %s (raised samples %d)", why, a.probe.c_str(), pn.c_str(),
 		ScAciFreqStr(a.freqMHz).c_str(), a.power, a.focus, a.depth, chosen.empty() ? L"-" : chosen.c_str(), note.c_str(), m_aci_target_file.c_str(), ok ? L"" : L" - ACI chain cannot work",
@@ -14124,6 +14145,12 @@ std::string CsampleDlg::ScAciJson()
 		j += b;
 		j += "\"noise_file\": " + ScJsonStr(m_aci_noise_file) + ", \"note\": " + ScJsonStr(m_aci_noise_note) + ", \"status\": " + ScJsonStr(ScAciNoiseStr()) + "}";
 	}
+	{	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction
+		sprintf_s(b, ", \"noise_reduction\": {\"percent\": %g, \"a\": %.3f, \"applied\": %s, \"fwhm_depth_mm\": 0.6, \"fwhm_lateral_mm\": 0.8, ", m_aci.nrPct, 2.0 * m_aci.nrPct / 100.0,
+			(m_aci.nrPct > 0 && !m_aci_nr_file.empty()) ? "true" : "false");
+		j += b;
+		j += "\"noise_file\": " + ScJsonStr(m_aci_nr_file) + ", \"status\": " + ScJsonStr(ScNrStr()) + "}";
+	}
 	// 22.12e (TASK_artus_studio_pc_hilbert.md): I/Q source, PC Hilbert (time of the last frame, shift, filter)
 	sprintf_s(b, ", \"rf_source_point\": %d, \"iq_source\": \"%s\", \"iq_source_in_use\": \"%s\", \"hilbert\": {\"on_pc\": %s, \"shift_samples\": %d, \"shift_mm\": %.4f, "
 		"\"last_ms\": %.3f, \"frames\": %lld, \"q_clipped\": %lld, \"not_converted\": %lld, \"filter\": \"FIR type III, 63 taps (32 non-zero), 0.05-0.45 fs, Parks-McClellan (AciHilbert.cpp = aci_chain/pc_hilbert.py)\"}}",
@@ -14131,6 +14158,51 @@ std::string CsampleDlg::ScAciJson()
 		rf_data_source_point_id == 3 ? "true" : "false", m_hilb_shift, m_hilb_shift * 0.01925, m_hilb.LastMs(), m_hilb.Frames(), m_hilb.Saturated(), m_hilb_bad.load());
 	j += b;
 	return j;
+}
+
+// 25.12 (TASK_artus_studio_noise.md, item 1): state of Noise reduction for the ACI tab, log and header.json
+std::wstring CsampleDlg::ScNrStr()
+{
+	wchar_t b[600];
+	if (m_aci_nr_file.empty())
+		swprintf_s(b, L"Noise reduction: no noise profile for %s MHz, %s - not applied%s%s", m_aci_nr_freq.c_str(), m_aci_nr_dens.c_str(),
+			m_aci_nr_why.empty() ? L"" : L" (", m_aci_nr_why.empty() ? L"" : (m_aci_nr_why + L")").c_str());
+	else if (!(m_aci.nrPct > 0)) swprintf_s(b, L"Noise reduction off (0 %%); noise profile %s", EdFileName(m_aci_nr_file).c_str());
+	else swprintf_s(b, L"Noise reduction %g %% (a = %.2f; N: %s)", m_aci.nrPct, 2.0 * m_aci.nrPct / 100.0, EdFileName(m_aci_nr_file).c_str());
+	return b;
+}
+
+// 25.12: Noise reduction slider (ACI tab): every step applied at once (frozen picture recomputed by the output thread);
+// one log line and the ini write 250 ms after the last step or at release (as the Frame Averaging sliders, 24.12c item 6)
+static const UINT_PTR kScNrSlTimer = 0x5C41;
+void CALLBACK CsampleDlg::ScNrSlTimerProc(HWND h, UINT, UINT_PTR id, DWORD)
+{
+	::KillTimer(h, id);
+	CsampleDlg* dlg = (CsampleDlg*)CWnd::FromHandlePermanent(h);
+	if (dlg) dlg->ScNrSliderLog(L"slider stopped 250 ms");
+}
+
+void CsampleDlg::ScNrSliderMoved(bool released)
+{
+	m_nr_sl_pending = true;
+	m_own.SetAciParams(m_aci);
+	m_aci_page.SetNrNote(ScNrStr(), m_aci_nr_file.empty());
+	std::wstring m = ScNrStr();
+	if (!m_aci_on) m += L" - takes effect in the ACI chain (F2), which is off now";
+	ScMsgLine(m, m_aci_nr_file.empty() && m_aci.nrPct > 0 ? SC_MSG_WARN : SC_MSG_INFO);
+	if (released) { ScNrSliderLog(L"slider released"); return; }
+	::SetTimer(CDialog::m_hWnd, kScNrSlTimer, 250, &CsampleDlg::ScNrSlTimerProc);
+}
+
+void CsampleDlg::ScNrSliderLog(const wchar_t* why)
+{
+	::KillTimer(CDialog::m_hWnd, kScNrSlTimer);
+	if (!m_nr_sl_pending) return;
+	m_nr_sl_pending = false;
+	ScAciSaveIni();
+	ScIni::FlushSoon();
+	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); }
+	ScLog(L"[ACI] [Noise reduction slider, %s] ini [aci] noise_reduction=%d; %s", why, (int)std::lround(m_aci.nrPct), ScNrStr().c_str());
 }
 
 // 21.12 (TASK_artus_studio_aci_noise_floor.md): state of the noise floor for the ACI status, log and header.json
@@ -14186,9 +14258,9 @@ void CsampleDlg::ScAciApply(const wchar_t* why, const wchar_t* msg, bool error, 
 	ScFaPageSync();                             // 24.12c: Frame Averaging tab follows ACI on / off at once
 	ScAciSaveIni();
 	{ std::lock_guard<std::mutex> g(m_aci_meta_lock); m_aci_meta_json = ScAciJson(); m_lcc_meta_json = ScLccJson(); m_aci_fa_meta_json = ScAciFaJson(); }	// 15.12c: aci_fa after_gray depends on DR
-	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s, axial average %d; %s; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
-		m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", m_aci.raster ? L"reference" : L"full", m_aci.axialAvg, ScLccStr(m_aci.lcc).c_str(), EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(),
-		msg ? L"; message: " : L"", msg ? msg : L"");
+	ScLog(L"[ACI] [%s] ACI chain %s: G %g, DR %g, TGC %s (%s), raster %s, axial average %d; %s; Noise reduction %g %%; P_cal %s (%s)%s%s", why, m_aci_on ? L"ON" : L"off",
+		m_aci.gain, m_aci.dr, ScAciTgcStr(m_aci, L",").c_str(), m_aci.tgcMode ? L"pou" : L"bump", m_aci.raster ? L"reference" : L"full", m_aci.axialAvg, ScLccStr(m_aci.lcc).c_str(), m_aci.nrPct,
+		EdFileName(m_aci_calib_file).c_str(), m_aci_calib_note.c_str(), msg ? L"; message: " : L"", msg ? msg : L"");
 	if (msg)
 	{
 		SetWindowText(ScStudioTitle(msg));
@@ -14507,6 +14579,13 @@ LRESULT CsampleDlg::OnScAci(WPARAM w, LPARAM l)
 			ScAciApply(L"Axial average list", b, false, true);
 		}
 		break;
+	case 22:    // 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction slider (lParam = 0..100 %, + 0x10000 released)
+	{
+		const int v = (int)(l & 0xFFFF);
+		if (v >= 0 && v <= 100) m_aci.nrPct = v;
+		ScNrSliderMoved((l & 0x10000) != 0);
+		break;
+	}
 	case 7:     // 15.12b: Cool tint
 	{
 		m_tint = l != 0;
@@ -14630,6 +14709,7 @@ std::wstring CsampleDlg::ScAciStatusText(bool forLog)
 	if (m_own_fallback) t += L"\n" + m_own_fallback_why;     // 21.12: "ACI: no output (reason ...)" / "Own display: compound not supported ..."
 	t += L"; " + ScLccStr(m_aci.lcc);
 	if (m_aci.lcc.on && s.lccWz > 0) { wchar_t bx[48]; swprintf_s(bx, L", box %dx%d", s.lccWz, s.lccWx); t += bx; }
+	if (m_aci_on && s.nrApplied) { wchar_t nb[64]; swprintf_s(nb, L"; Noise reduction %.2f ms", s.nrMs); t += nb; }     // 25.12
 	// 15.12b: frame averaging / frozen frame
 	if (m_aci_on && s.fromAvg)
 	{

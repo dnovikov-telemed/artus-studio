@@ -76,6 +76,11 @@ namespace AciAvx2
 	void Scale(float* y, const float* x, float w, int n);            // y = w x
 	void GrayRow(const float* yr, const int* xIdx, const float* xW, int taps, int nx, float base, float sc, uint8_t* orow);
 	void L20Off(float* x, int n, float fl, float off);               // x = 20 lg(sqrt(x) + fl) + off (series: |dL| <= 0.0001 dB vs std::log10)
+	// ---- 25.12 Noise reduction (TASK_artus_studio_noise.md, item 1), the same floats as the SSE2 code of AciChain.cpp ----
+	void NrExp10(const float* x, float* p, int n);                   // p = 10^(x / 10) (2^y: rounding + Cephes polynomial)
+	void NrSym(float* o, const float* a, const float* b, float w, int n);   // o = o + w (a + b)
+	void NrRowX(const float* tp, float* o, const float* g, int r, int n);   // o[c] = g0 tp[c + r] + sum_t g[t] (tp[c + r - t] + tp[c + r + t])
+	void NrApply(float* x, const float* ps, int n, float na);       // x = x + 10 lg max(1 - na / ps, 0.001) (Db10 series)
 	// ---- AciHilbert ----
 	// Q = sum_t g[t] (x[n - m] - x[n + m]), m = 2 t + 1, float as AciHilbert::Beam; I, Q interleaved (Q = I + 1, os = 2)
 	void HilbertBeam(const int16_t* x, int S, int shift, int16_t* IQ, float* work, long long& sat, const float* g, int nz, int H);

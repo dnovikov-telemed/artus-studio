@@ -436,7 +436,7 @@ void ScOwnDisplay::ThreadProc()
 				// 24.12 speed2: with the compound the chain (LCC, raster) runs on the compound threads too if they are more (the result does
 				// not depend on the split: every row / column is computed whole by one thread); speed_rt Steady draw 12.9 -> 8.5 ms (4 -> 8)
 				if (m_compActive.load() && m_compThreads > thr) thr = m_compThreads;
-				if (chainVer != m_aciProfVer) { chain.SetProfiles(m_aciCal, m_aciTgt); chainVer = m_aciProfVer; }
+				if (chainVer != m_aciProfVer) { chain.SetProfiles(m_aciCal, m_aciTgt); chain.SetNoise(m_aciNoise); chainVer = m_aciProfVer; }
 			}
 			chain.SetThreads(thr);
 			AciInput in;
@@ -559,6 +559,7 @@ void ScOwnDisplay::ThreadProc()
 					const double lm = chain.LastLccMs();
 					for (int s = 0; s < 2; s++) { m_lccSum[s] += lm; if (lm > m_lccMax[s]) m_lccMax[s] = lm; }
 					m_aciSt.lccWz = chain.LccWz(); m_aciSt.lccWx = chain.LccWx();
+					m_aciSt.nrMs = chain.LastNrMs(); m_aciSt.nrApplied = p.nrPct > 0 && chain.HasNoise();     // 25.12 Noise reduction
 					const double fm = chain.LastFaMs();
 					for (int s = 0; s < 2; s++) { m_efaSum[s] += fm; if (fm > m_efaMax[s]) m_efaMax[s] = fm; }
 					if (takeAvg && avgPub.mode == ACI_FA_OFF && fap.mode != ACI_FA_OFF && fap.order == ACI_FA_AFTER_GRAY)
@@ -1409,10 +1410,10 @@ void ScOwnDisplay::SetTint(bool on, double r, double g, double b)
 	m_cv.notify_all();
 }
 
-void ScOwnDisplay::SetAciProfiles(const AciProfile& calib, const AciProfile& target)
+void ScOwnDisplay::SetAciProfiles(const AciProfile& calib, const AciProfile& target, const AciProfile& noise)
 {
 	std::lock_guard<std::mutex> g(m_aciLock);
-	m_aciCal = calib; m_aciTgt = target;
+	m_aciCal = calib; m_aciTgt = target; m_aciNoise = noise;
 	m_aciProfVer++;
 }
 

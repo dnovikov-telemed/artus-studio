@@ -773,4 +773,94 @@ void HilbertBeam(const int16_t* x, int S, int shift, int16_t* IQ, float* work, l
 	}
 	sat += st;
 }
+
+// ---- 25.12 Noise reduction (TASK_artus_studio_noise.md, item 1): = NrExp10_4 / NrDb10_4 / scalar code of AciChain.cpp, 8 lanes ----
+static float NrExp10S(float x)
+{
+	float y = x * 0.33219280948873623f;
+	y = y < -126.0f ? -126.0f : (y > 126.0f ? 126.0f : y);
+	const int n = _mm_cvtss_si32(_mm_set_ss(y));
+	const float f = y - (float)n;
+	float p = 1.535336188319500e-4f;
+	p = p * f + 1.339887440266574e-3f; p = p * f + 9.618437357674640e-3f; p = p * f + 5.550332471162809e-2f;
+	p = p * f + 2.402264791363012e-1f; p = p * f + 6.931472028550421e-1f; p = p * f;
+	const float e = 1.0f + p;
+	return e * _mm_cvtss_f32(_mm_castsi128_ps(_mm_cvtsi32_si128((n + 127) << 23)));
+}
+static float NrDb10S(float x)
+{
+	const __m128 v = _mm_set_ss(x);
+	const __m128i b = _mm_castps_si128(v);
+	const float e = (float)((_mm_cvtsi128_si32(b) >> 23) - 127);
+	const float m = _mm_cvtss_f32(_mm_castsi128_ps(_mm_cvtsi32_si128((_mm_cvtsi128_si32(b) & 0x007FFFFF) | 0x3F800000)));
+	const float t = (m - 1.0f) / (m + 1.0f), t2 = t * t;
+	float pl = 0.4121985831111324f + t2 * 0.3205989f;
+	pl = 0.5770780163555854f + t2 * pl; pl = 0.9617966939259756f + t2 * pl; pl = 2.8853900817779268f + t2 * pl;
+	return (e + t * pl) * 3.010299956639812f;
+}
+void NrExp10(const float* x, float* p, int n)
+{
+	const __m256 k = _mm256_set1_ps(0.33219280948873623f), lo = _mm256_set1_ps(-126.0f), hi = _mm256_set1_ps(126.0f), one = _mm256_set1_ps(1.0f);
+	int i = 0;
+	for (; i + 8 <= n; i += 8)
+	{
+		__m256 y = _mm256_mul_ps(_mm256_loadu_ps(x + i), k);
+		y = _mm256_min_ps(_mm256_max_ps(y, lo), hi);
+		const __m256i ni = _mm256_cvtps_epi32(y);
+		const __m256 f = _mm256_sub_ps(y, _mm256_cvtepi32_ps(ni));
+		__m256 q = _mm256_set1_ps(1.535336188319500e-4f);
+		q = _mm256_add_ps(_mm256_mul_ps(q, f), _mm256_set1_ps(1.339887440266574e-3f));
+		q = _mm256_add_ps(_mm256_mul_ps(q, f), _mm256_set1_ps(9.618437357674640e-3f));
+		q = _mm256_add_ps(_mm256_mul_ps(q, f), _mm256_set1_ps(5.550332471162809e-2f));
+		q = _mm256_add_ps(_mm256_mul_ps(q, f), _mm256_set1_ps(2.402264791363012e-1f));
+		q = _mm256_add_ps(_mm256_mul_ps(q, f), _mm256_set1_ps(6.931472028550421e-1f));
+		q = _mm256_mul_ps(q, f);
+		const __m256 e = _mm256_add_ps(one, q);
+		const __m256 s = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(ni, _mm256_set1_epi32(127)), 23));
+		_mm256_storeu_ps(p + i, _mm256_mul_ps(e, s));
+	}
+	for (; i < n; i++) p[i] = NrExp10S(x[i]);
+}
+void NrSym(float* o, const float* a, const float* b, float w, int n)
+{
+	const __m256 W = _mm256_set1_ps(w);
+	int i = 0;
+	for (; i + 8 <= n; i += 8)
+		_mm256_storeu_ps(o + i, _mm256_add_ps(_mm256_loadu_ps(o + i), _mm256_mul_ps(W, _mm256_add_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i)))));
+	for (; i < n; i++) o[i] = o[i] + w * (a[i] + b[i]);
+}
+void NrRowX(const float* tp, float* o, const float* g, int r, int n)
+{
+	int c = 0;
+	for (; c + 8 <= n; c += 8)
+	{
+		const float* q = tp + c + r;
+		__m256 s = _mm256_mul_ps(_mm256_set1_ps(g[0]), _mm256_loadu_ps(q));
+		for (int t = 1; t <= r; t++) s = _mm256_add_ps(s, _mm256_mul_ps(_mm256_set1_ps(g[t]), _mm256_add_ps(_mm256_loadu_ps(q - t), _mm256_loadu_ps(q + t))));
+		_mm256_storeu_ps(o + c, s);
+	}
+	for (; c < n; c++)
+	{
+		const float* q = tp + c + r;
+		float s = g[0] * q[0];
+		for (int t = 1; t <= r; t++) s = s + g[t] * (q[-t] + q[t]);
+		o[c] = s;
+	}
+}
+void NrApply(float* x, const float* ps, int n, float na)
+{
+	const __m256 NA = _mm256_set1_ps(na), one = _mm256_set1_ps(1.0f), fl = _mm256_set1_ps(0.001f);
+	int i = 0;
+	for (; i + 8 <= n; i += 8)
+	{
+		const __m256 g = _mm256_max_ps(_mm256_sub_ps(one, _mm256_div_ps(NA, _mm256_loadu_ps(ps + i))), fl);
+		_mm256_storeu_ps(x + i, _mm256_add_ps(_mm256_loadu_ps(x + i), Db10_8(g)));
+	}
+	for (; i < n; i++)
+	{
+		float g = 1.0f - na / ps[i];
+		g = g > 0.001f ? g : 0.001f;
+		x[i] = x[i] + NrDb10S(g);
+	}
+}
 }

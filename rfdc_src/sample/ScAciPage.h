@@ -10,6 +10,7 @@
 // 22.12d: the codes 10..13 (and 14..19) now come from the Compound tab (ScCompPage.h); the ACI tab has no compound controls.
 // 22.12e (TASK_artus_studio_pc_hilbert.md): 20 - I/Q source list (lParam 0 - Hilbert on PC (point 3), 1 - device I+Q (point 4)).
 // 24.12 (TASK_artus_studio_speed2.md): 21 - "Axial average" list (lParam 1 = off, 2, 3; ini [aci] axial_avg).
+// 25.12 (TASK_artus_studio_noise.md): 22 - "Noise reduction" slider (lParam = 0..100 %, + 0x10000 when the slider is released).
 #pragma once
 
 #include "stdafx.h"
@@ -38,6 +39,8 @@ public:
 	bool GetTint() const { return m_tint; }
 	void SetIqSource(bool device);                  // 22.12e, without notification: false - Hilbert on PC (point 3), true - device I+Q (point 4)
 	void SetAxialAvg(int f);                        // 24.12 speed2, without notification: 1 (off) .. 3
+	// 25.12 (TASK_artus_studio_noise.md): line under the Noise reduction slider (N(z) file or "no noise profile ... - not applied")
+	void SetNrNote(const std::wstring& s, bool warn);
 	static const double kTgcStep;                   // шаг ползунка TGC, дБ
 protected:
 	afx_msg void OnHScroll(UINT code, UINT pos, CScrollBar* bar);
@@ -83,6 +86,9 @@ private:
 	CButton m_chkTint;
 	CStatic m_lIqSrc; CComboBox m_cbIqSrc; bool m_iqDevice = false;   // 22.12e I/Q source
 	CStatic m_lAxAvg; CComboBox m_cbAxAvg; int m_axAvg = 1;           // 24.12 speed2: axial average
+	// 25.12 (TASK_artus_studio_noise.md): Noise reduction slider 0..100 % (Notify 22, lParam = % | 0x10000 when released), its note line
+	CStatic m_lNr, m_lNrV, m_lNrNote; CSliderCtrl m_sNr;
+	bool m_nrWarn = false;
 	// 22.12d: the compound controls (18.12 / 22.12b) moved to the Compound tab (ScCompPage.h)
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;

@@ -1,0 +1,64 @@
+noise_test (TASK_artus_studio_noise.md, item 1): rfdc_src\sample; CPU threads 12, SIMD AVX2
+record air10: 20 frames 2075 x 384, point 4, z0 0.0 mm, dz 0.01925, dx 0.1003 mm
+record air13: 20 frames 2075 x 384, point 4, z0 0.0 mm, dz 0.01925, dx 0.1003 mm
+record neck : 20 frames 2491 x 380, point 3, z0 2.0 mm, dz 0.01925, dx 0.1003 mm
+
+N(z), dB: set file 10 MHz High | NOISE2 10 MHz measured | NOISE2 13 MHz measured
+   z   5.0 mm:    5.66 |    5.47 |    3.45
+   z  10.0 mm:    5.86 |    5.84 |    4.08
+   z  16.0 mm:    6.60 |    6.71 |    5.39
+   z  20.0 mm:    7.62 |    7.50 |    7.03
+   z  26.0 mm:    9.99 |    9.76 |    9.85
+   z  30.0 mm:   11.91 |   11.62 |   11.26
+   z  36.0 mm:   13.85 |   13.47 |   11.47
+   z  39.0 mm:   13.85 |   13.43 |   11.52
+
+== air10: 20 frames 2075 x 384, z0 0.0 mm, 30.0 ms apart (assumed); P_use = max(P_cal, N + 10); N: noise_L15-7H40-A5_10MHz_High.csv (active set)
+   mean gray at 16-36 mm, G 50, DR 72, frames 11.. of the record (FA settled); columns Noise reduction 0 / 50 / 100 %
+   LCC   FA                  0 %     50 %    100 %
+   off   O                  2.53     0.04     0.00
+   off   T                  1.56     0.00     0.00
+   off   A                  2.44     0.04     0.00
+   on    O                  2.14     0.01     0.00
+   on    T                  1.42     0.00     0.00
+   on    A                  2.08     0.01     0.00
+
+== air13: 20 frames 2075 x 384, z0 0.0 mm, 30.0 ms apart (assumed); P_use = max(P_cal, N + 10); N: measured from this record (no 13 MHz profile in the set; P_cal 12 MHz P0 F18 High)
+   mean gray at 16-36 mm, G 50, DR 72, frames 11.. of the record (FA settled); columns Noise reduction 0 / 50 / 100 %
+   LCC   FA                  0 %     50 %    100 %
+   off   O                  7.24     0.71     0.00
+   off   T                  6.64     0.00     0.00
+   off   A                  7.16     0.63     0.00
+   on    O                  6.98     0.48     0.00
+   on    T                  6.55     0.00     0.00
+   on    A                  6.93     0.41     0.00
+
+== neck (HILB1 comp, 10 MHz High; N: noise_L15-7H40-A5_10MHz_High.csv), G 50, DR 72, LCC on (Detail DR 86, knee 14 return_bright, 2.5 mm)
+   change between adjacent outputs = mean |gray_k - gray_(k-1)| on the reference raster (outputs 3..), levels; NR ms = NoiseReduce in Render
+   preset   FA         NR %  outputs     change   ratio/0%    NR ms gray 2-30
+   Steady   O             0       17      5.767      1.000     0.00    85.49
+   Steady   O            50       17      5.612      0.973     5.87    85.27
+   Steady   O           100       17      5.488      0.952     5.79    85.04
+   Steady   A             0       17      3.677      1.000     0.00    85.07
+   Steady   A            50       17      3.681      1.001     5.40    84.82
+   Steady   A           100       17      3.693      1.004     5.72    84.57
+   Tracking O             0       17      7.635      1.000     0.00    85.38
+   Tracking O            50       17      7.399      0.969     1.10    85.16
+   Tracking O           100       17      7.205      0.944     0.96    84.93
+   Tracking A             0       17      4.644      1.000     0.00    85.49
+   Tracking A            50       17      4.663      1.004     1.12    85.25
+   Tracking A           100       17      4.685      1.009     1.13    85.00
+
+== 0 %: Render with N(z) set and Noise reduction 0 % = Render without N(z) (hash of every gray picture)
+   96 pictures, 0 differ -> OK
+
+== time of NoiseReduce on 865 x 384 (dz 0.05775, dx 0.1003 mm; kernels 0.6 / 0.8 mm FWHM), 300 runs, Noise reduction 100 %
+   SIMD  threads    mean ms    95 % ms     max ms
+   AVX2        1      1.544      1.796      2.916
+   AVX2        4      0.912      1.105      1.562
+   AVX2        8      0.852      0.964      1.607
+   SSE2        1      2.410      2.631      3.619
+   SSE2        4      1.451      1.675      1.943
+   SSE2        8      1.113      1.189      1.338
+   SSE2 vs AVX2: 0 of 332160 values differ (max |dL| 0 dB) -> bit for bit
+   threads 1 vs 8: bit for bit

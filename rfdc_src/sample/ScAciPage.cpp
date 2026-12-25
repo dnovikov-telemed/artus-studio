@@ -1,6 +1,7 @@
 // ScAciPage.cpp — см. ScAciPage.h
 #include "stdafx.h"
 #include "ScAciPage.h"
+#include "ScDarkUi.h"      // 25.12: amber of the warning lines (palette ui_warn)
 #include <cmath>
 #include <algorithm>
 
@@ -156,6 +157,11 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 		m_lDet.ModifyStyle(SS_CENTERIMAGE, 0);       // 2 lines: name + small k
 		row(m_lKnee, L"knee, dB", m_sKnee, 3133, m_lKneeV);
 		row(m_lWin, L"window, mm", m_sWin, 3134, m_lWinV);
+		// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction 0..100 % + the line of its noise profile
+		row(m_lNr, L"Noise reduction, %", m_sNr, 3152, m_lNrV);
+		mk(m_lNrNote, L"Noise reduction: no noise profile", M, W, lh, font, SS_LEFT | SS_CENTERIMAGE);
+		y += lh + S(2);
+		m_sNr.SetRange(0, 100, TRUE); m_sNr.SetTicFreq(10); m_sNr.SetPageSize(10); m_sNr.SetLineSize(1);
 	}
 	// 15.12b: knee mode + Cool tint; frame averaging
 	{
@@ -265,7 +271,16 @@ void CScAciPage::SetValues(const AciParams& p, bool on)
 	m_chkBias.SetCheck(p.lcc.iqBias ? BST_CHECKED : BST_UNCHECKED);
 	m_sDet.SetPos(DetPos(p.lcc.detailDr)); m_sKnee.SetPos(KneePos(p.lcc.kneeDb)); m_sWin.SetPos(WinPos(p.lcc.windowMm));
 	m_cbKnee.SetCurSel((std::min)((std::max)(p.lcc.kneeMode, 0), 2));
+	m_sNr.SetPos((int)std::lround((std::min)((std::max)(p.nrPct, 0.0), 100.0)));     // 25.12
 	UpdateLabels();
+}
+
+// 25.12 (TASK_artus_studio_noise.md): the note under the Noise reduction slider; warn - amber
+void CScAciPage::SetNrNote(const std::wstring& s, bool warn)
+{
+	if (!m_hWnd) return;
+	CString old; m_lNrNote.GetWindowText(old);
+	if (old != s.c_str() || warn != m_nrWarn) { m_nrWarn = warn; m_lNrNote.SetWindowText(s.c_str()); m_lNrNote.Invalidate(); }
 }
 
 void CScAciPage::UpdateLabels()
@@ -288,6 +303,7 @@ void CScAciPage::UpdateLabels()
 		else s.Format(L"Detail DR, dB (%g-%g)\nk = DR / Detail DR = %.2f", c.detailMin, c.detailMax, k);
 		m_lDet.SetWindowText(s);
 	}
+	s.Format(L"%d %%", (int)std::lround(m_p.nrPct)); m_lNrV.SetWindowText(s);     // 25.12 Noise reduction
 	if (m_p.lcc.kneeDb >= LCC_KNEE_OFF) s = L"off"; else s.Format(L"%g", m_p.lcc.kneeDb);
 	m_lKneeV.SetWindowText(s);
 	s.Format(L"%.1f", m_p.lcc.windowMm); m_lWinV.SetWindowText(s);
@@ -305,6 +321,7 @@ void CScAciPage::ReadControls()
 	m_p.lcc.detailDr = DetVal(m_sDet.GetPos()); m_p.lcc.kneeDb = KneeVal(m_sKnee.GetPos()); m_p.lcc.windowMm = WinVal(m_sWin.GetPos());
 	m_p.lcc.k = m_p.lcc.c.KFor(m_p.dr, m_p.lcc.detailDr);       // derived (15.12b)
 	if (m_cbKnee.GetCurSel() >= 0) m_p.lcc.kneeMode = m_cbKnee.GetCurSel();
+	m_p.nrPct = (double)m_sNr.GetPos();     // 25.12 Noise reduction, %
 }
 
 void CScAciPage::Notify(WPARAM w, LPARAM l)
@@ -330,8 +347,15 @@ void CScAciPage::SetCalibButton(const wchar_t* text, bool enabled)
 void CScAciPage::OnHScroll(UINT code, UINT, CScrollBar* bar)
 {
 	const LccParams was = m_p.lcc;
+	const double nrWas = m_p.nrPct;
 	ReadControls(); UpdateLabels();
 	const CWnd* w = (const CWnd*)bar;
+	if (w && w->m_hWnd == m_sNr.m_hWnd)
+	{	// 25.12 (TASK_artus_studio_noise.md): Noise reduction - own code; the main window logs once after the slider stops / is released
+		const bool rel = code == TB_ENDTRACK || code == TB_THUMBPOSITION;
+		if (m_p.nrPct != nrWas || rel) Notify(22, (LPARAM)std::lround(m_p.nrPct) | (rel ? 0x10000 : 0));
+		return;
+	}
 	const bool lccSlider = w && (w->m_hWnd == m_sDet.m_hWnd || w->m_hWnd == m_sKnee.m_hWnd || w->m_hWnd == m_sWin.m_hWnd);
 	if (lccSlider) { if (m_p.lcc != was) Notify(5, 0); }
 	else Notify(1, 0);
@@ -368,9 +392,12 @@ void CScAciPage::OnAxialAvg() { const int s = m_cbAxAvg.GetCurSel(); if (s >= 0)
 void CScAciPage::SetAxialAvg(int f) { m_axAvg = (std::min)((std::max)(f, 1), 3); if (m_hWnd) m_cbAxAvg.SetCurSel(m_axAvg - 1); }
 // 18.12 / 22.12b compound controls: moved to the Compound tab on 22.12d (ScCompPage.cpp)
 
-HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd*, UINT)
+HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT)
 {
 	pDC->SetBkColor(GetSysColor(COLOR_WINDOW));
+	// 25.12 (TASK_artus_studio_noise.md): amber warning lines (dark interface: palette ui_warn, kept as it is by ScDarkUi)
+	if (pWnd && pWnd->m_hWnd == m_lNrNote.m_hWnd && m_nrWarn)
+		pDC->SetTextColor(ScDarkUi::Applied() ? ScDarkUi::Pal().warn : RGB(176, 106, 0));
 	return (HBRUSH)m_bg.GetSafeHandle();
 }
 

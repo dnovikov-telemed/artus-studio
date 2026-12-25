@@ -84,6 +84,10 @@ struct AciParams
 	// 24.12 (TASK_artus_studio_speed2.md, 2.2): ini [aci] axial_avg 1..3 - the power I^2 + Q^2 averaged over f consecutive samples of
 	// the beam before the log (mean, not decimation); the chain then runs on S / f rows, dz f, z0 + dz (f - 1) / 2. 1 - as before.
 	int axialAvg = 1;
+	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction 0..100 % (ini [aci] noise_reduction), on level L after FA, before LCC:
+	// s = 10 lg[gauss(10^(L/10))] - N(z) (gauss FWHM 0.6 mm in depth, 0.8 mm across), L' = L + 10 lg max(1 - a 10^(-s/10), 0.001),
+	// a = 2 * nrPct / 100; N(z) - AciChain::SetNoise (noise_*.csv of the active set); 0 or no N(z) - as before, bit for bit
+	double nrPct = 0;
 	bool operator==(const AciParams& o) const;
 	bool operator!=(const AciParams& o) const { return !(*this == o); }
 };
@@ -184,6 +188,13 @@ public:
 	AciChain();
 	void SetProfiles(const AciProfile& calib, const AciProfile& target);
 	bool HasProfiles() const { return m_calib.Valid() && m_target.Valid(); }
+	// 25.12 (TASK_artus_studio_noise.md, item 1): N(z) of Noise reduction (z_mm -> dB, the level units of L); empty - no Noise reduction
+	void SetNoise(const AciProfile& noise) { m_noise = noise; m_nrRowsL = -1; }
+	bool HasNoise() const { return m_noise.Valid(); }
+	double LastNrMs() const { return m_lastNrMs; }    // time of Noise reduction in the last Render (0 - not applied)
+	// Noise reduction on L [L][R] (rows = depth z0 + l dz, columns = beams dx) in place; pct 0..100; the threads of the chain.
+	// Public for the tests (tools\noise); Render calls it after FA, before LCC.
+	void NoiseReduce(float* x, int L, int R, double dzMm, double dxMm, double z0Mm, double pct);
 	void SetThreads(int n) { m_threads = n < 1 ? 1 : (n > 8 ? 8 : n); }
 
 	// Кадр -> 8 бит. outRowMajor: [nz][nx] (как test_out_*.u8). Если outT != nullptr — ещё и [nx][nz] (луч-major, для вывода ScInterp).
@@ -251,4 +262,10 @@ private:
 	std::vector<float> m_gT;             // frame averaging: float gray [nx][nz]
 	std::vector<uint8_t> m_o8T;          // frame averaging without outT
 	std::vector<float>* m_keepL = nullptr;
+	// 25.12 Noise reduction: N(z), Gauss kernels (cached by step), N of the rows (linear power), power of L
+	AciProfile m_noise;
+	std::vector<float> m_nrKz, m_nrKx, m_nrN, m_nrP;
+	double m_nrKdz = -1, m_nrKdx = -1, m_nrRz0 = 0, m_nrRdz = 0;
+	int m_nrRowsL = -1;
+	double m_lastNrMs = 0;
 };

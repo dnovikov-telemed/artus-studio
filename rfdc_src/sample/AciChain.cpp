@@ -48,7 +48,7 @@ std::wstring AciConsts::Diff(const AciConsts& o) const
 
 bool AciParams::operator==(const AciParams& o) const
 {
-	if (gain != o.gain || dr != o.dr || tgcMode != o.tgcMode || raster != o.raster || c != o.c || lcc != o.lcc || axialAvg != o.axialAvg) return false;
+	if (gain != o.gain || dr != o.dr || tgcMode != o.tgcMode || raster != o.raster || c != o.c || lcc != o.lcc || axialAvg != o.axialAvg || nrPct != o.nrPct) return false;
 	for (int i = 0; i < ACI_TGC_MAX; i++) if (tgc[i] != o.tgc[i]) return false;
 	return true;
 }
@@ -706,6 +706,171 @@ void AciChain::LccRows(int l0, int l1, int L, int R, int w, const LccParams& p)
 	}
 }
 
+// ---------- 25.12 Noise reduction (TASK_artus_studio_noise.md, item 1) ----------
+// SSE2 / scalar kernels; AciAvx2::Nr* do the same float operations in 8 lanes (bit for bit). Reference: aci_chain\noise_reduction.py.
+static float NrExp10S(float x)       // 10^(x / 10) = 2^y, y = x lg2(10) / 10: n = round(y), 2^(y - n) by the Cephes exp2f polynomial
+{
+	float y = x * 0.33219280948873623f;
+	y = y < -126.0f ? -126.0f : (y > 126.0f ? 126.0f : y);
+	const int n = _mm_cvtss_si32(_mm_set_ss(y));
+	const float f = y - (float)n;
+	float p = 1.535336188319500e-4f;
+	p = p * f + 1.339887440266574e-3f; p = p * f + 9.618437357674640e-3f; p = p * f + 5.550332471162809e-2f;
+	p = p * f + 2.402264791363012e-1f; p = p * f + 6.931472028550421e-1f; p = p * f;
+	const float e = 1.0f + p;
+	return e * _mm_cvtss_f32(_mm_castsi128_ps(_mm_cvtsi32_si128((n + 127) << 23)));
+}
+static float NrDb10S(float x)        // 10 lg(x), x > 0: the series of Db10_4 (AciCompound.cpp)
+{
+	const __m128i b = _mm_castps_si128(_mm_set_ss(x));
+	const float e = (float)((_mm_cvtsi128_si32(b) >> 23) - 127);
+	const float m = _mm_cvtss_f32(_mm_castsi128_ps(_mm_cvtsi32_si128((_mm_cvtsi128_si32(b) & 0x007FFFFF) | 0x3F800000)));
+	const float t = (m - 1.0f) / (m + 1.0f), t2 = t * t;
+	float pl = 0.4121985831111324f + t2 * 0.3205989f;
+	pl = 0.5770780163555854f + t2 * pl; pl = 0.9617966939259756f + t2 * pl; pl = 2.8853900817779268f + t2 * pl;
+	return (e + t * pl) * 3.010299956639812f;
+}
+static inline __m128 NrDb10_4(__m128 x)
+{
+	const __m128i b = _mm_castps_si128(x);
+	const __m128 e = _mm_cvtepi32_ps(_mm_sub_epi32(_mm_srli_epi32(b, 23), _mm_set1_epi32(127)));
+	const __m128 m = _mm_castsi128_ps(_mm_or_si128(_mm_and_si128(b, _mm_set1_epi32(0x007FFFFF)), _mm_set1_epi32(0x3F800000)));
+	const __m128 one = _mm_set1_ps(1.0f);
+	const __m128 t = _mm_div_ps(_mm_sub_ps(m, one), _mm_add_ps(m, one)), t2 = _mm_mul_ps(t, t);
+	__m128 pl = _mm_add_ps(_mm_set1_ps(0.4121985831111324f), _mm_mul_ps(t2, _mm_set1_ps(0.3205989f)));
+	pl = _mm_add_ps(_mm_set1_ps(0.5770780163555854f), _mm_mul_ps(t2, pl));
+	pl = _mm_add_ps(_mm_set1_ps(0.9617966939259756f), _mm_mul_ps(t2, pl));
+	pl = _mm_add_ps(_mm_set1_ps(2.8853900817779268f), _mm_mul_ps(t2, pl));
+	return _mm_mul_ps(_mm_add_ps(e, _mm_mul_ps(t, pl)), _mm_set1_ps(3.010299956639812f));
+}
+static void NrExp10(const float* x, float* p, int n)
+{
+	if (AciSimdAvx2On()) { AciAvx2::NrExp10(x, p, n); return; }
+	const __m128 k = _mm_set1_ps(0.33219280948873623f), lo = _mm_set1_ps(-126.0f), hi = _mm_set1_ps(126.0f), one = _mm_set1_ps(1.0f);
+	int i = 0;
+	for (; i + 4 <= n; i += 4)
+	{
+		__m128 y = _mm_mul_ps(_mm_loadu_ps(x + i), k);
+		y = _mm_min_ps(_mm_max_ps(y, lo), hi);
+		const __m128i ni = _mm_cvtps_epi32(y);
+		const __m128 f = _mm_sub_ps(y, _mm_cvtepi32_ps(ni));
+		__m128 q = _mm_set1_ps(1.535336188319500e-4f);
+		q = _mm_add_ps(_mm_mul_ps(q, f), _mm_set1_ps(1.339887440266574e-3f));
+		q = _mm_add_ps(_mm_mul_ps(q, f), _mm_set1_ps(9.618437357674640e-3f));
+		q = _mm_add_ps(_mm_mul_ps(q, f), _mm_set1_ps(5.550332471162809e-2f));
+		q = _mm_add_ps(_mm_mul_ps(q, f), _mm_set1_ps(2.402264791363012e-1f));
+		q = _mm_add_ps(_mm_mul_ps(q, f), _mm_set1_ps(6.931472028550421e-1f));
+		q = _mm_mul_ps(q, f);
+		const __m128 e = _mm_add_ps(one, q);
+		const __m128 s = _mm_castsi128_ps(_mm_slli_epi32(_mm_add_epi32(ni, _mm_set1_epi32(127)), 23));
+		_mm_storeu_ps(p + i, _mm_mul_ps(e, s));
+	}
+	for (; i < n; i++) p[i] = NrExp10S(x[i]);
+}
+static void NrSym(float* o, const float* a, const float* b, float w, int n)
+{
+	if (AciSimdAvx2On()) { AciAvx2::NrSym(o, a, b, w, n); return; }
+	const __m128 W = _mm_set1_ps(w);
+	int i = 0;
+	for (; i + 4 <= n; i += 4) _mm_storeu_ps(o + i, _mm_add_ps(_mm_loadu_ps(o + i), _mm_mul_ps(W, _mm_add_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)))));
+	for (; i < n; i++) o[i] = o[i] + w * (a[i] + b[i]);
+}
+static void NrRowX(const float* tp, float* o, const float* g, int r, int n)
+{
+	if (AciSimdAvx2On()) { AciAvx2::NrRowX(tp, o, g, r, n); return; }
+	int c = 0;
+	for (; c + 4 <= n; c += 4)
+	{
+		const float* q = tp + c + r;
+		__m128 s = _mm_mul_ps(_mm_set1_ps(g[0]), _mm_loadu_ps(q));
+		for (int t = 1; t <= r; t++) s = _mm_add_ps(s, _mm_mul_ps(_mm_set1_ps(g[t]), _mm_add_ps(_mm_loadu_ps(q - t), _mm_loadu_ps(q + t))));
+		_mm_storeu_ps(o + c, s);
+	}
+	for (; c < n; c++)
+	{
+		const float* q = tp + c + r;
+		float s = g[0] * q[0];
+		for (int t = 1; t <= r; t++) s = s + g[t] * (q[-t] + q[t]);
+		o[c] = s;
+	}
+}
+static void NrApply(float* x, const float* ps, int n, float na)
+{
+	if (AciSimdAvx2On()) { AciAvx2::NrApply(x, ps, n, na); return; }
+	const __m128 NA = _mm_set1_ps(na), one = _mm_set1_ps(1.0f), fl = _mm_set1_ps(0.001f);
+	int i = 0;
+	for (; i + 4 <= n; i += 4)
+	{
+		const __m128 g = _mm_max_ps(_mm_sub_ps(one, _mm_div_ps(NA, _mm_loadu_ps(ps + i))), fl);
+		_mm_storeu_ps(x + i, _mm_add_ps(_mm_loadu_ps(x + i), NrDb10_4(g)));
+	}
+	for (; i < n; i++)
+	{
+		float g = 1.0f - na / ps[i];
+		g = g > 0.001f ? g : 0.001f;
+		x[i] = x[i] + NrDb10S(g);
+	}
+}
+// Gauss of FWHM fwhmMm on a grid of step stepMm (as scipy gaussian_filter1d, truncate 4): half kernel g[0..r] (g[0] - centre)
+static void NrHalfKernel(double fwhmMm, double stepMm, std::vector<float>& h)
+{
+	const double sigma = (stepMm > 0) ? fwhmMm / 2.354820045 / stepMm : 0;
+	int r; std::vector<double> w;
+	GaussKernel(sigma, r, w);
+	h.resize((size_t)r + 1);
+	for (int t = 0; t <= r; t++) h[t] = (float)w[(size_t)(r + t)];
+}
+
+void AciChain::NoiseReduce(float* x, int L, int R, double dzMm, double dxMm, double z0Mm, double pct)
+{
+	const long long t0n = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	m_lastNrMs = 0;
+	if (!(pct > 0) || !m_noise.Valid() || L < 1 || R < 1) return;
+	const float a = (float)(2.0 * (std::min)(pct, 100.0) / 100.0);
+	if (dzMm != m_nrKdz) { NrHalfKernel(0.6, dzMm, m_nrKz); m_nrKdz = dzMm; }
+	if (dxMm != m_nrKdx) { NrHalfKernel(0.8, dxMm, m_nrKx); m_nrKdx = dxMm; }
+	if (m_nrRowsL != L || m_nrRz0 != z0Mm || m_nrRdz != dzMm)
+	{
+		m_nrN.resize(L);
+		for (int l = 0; l < L; l++) m_nrN[l] = (float)std::pow(10.0, m_noise.At(z0Mm + l * dzMm) / 10.0);
+		m_nrRowsL = L; m_nrRz0 = z0Mm; m_nrRdz = dzMm;
+	}
+	m_nrP.resize((size_t)L * R);
+	float* P = m_nrP.data();
+	const int rz = (int)m_nrKz.size() - 1, rx = (int)m_nrKx.size() - 1;
+	const float* gz = m_nrKz.data(); const float* gx = m_nrKx.data();
+	const int nt = m_threads;
+	auto pwork = [&](int part)       // P = 10^(L / 10)
+	{
+		const int l0 = (int)((long long)L * part / nt), l1 = (int)((long long)L * (part + 1) / nt);
+		if (l1 > l0) NrExp10(x + (size_t)l0 * R, P + (size_t)l0 * R, (l1 - l0) * R);
+	};
+	auto swork = [&](int part)       // per row: Gauss along depth (columns), Gauss across beams (edges repeated), attenuation
+	{
+		const int l0 = (int)((long long)L * part / nt), l1 = (int)((long long)L * (part + 1) / nt);
+		std::vector<float> tp((size_t)R + 2 * rx), ps(R);
+		float* tz = tp.data() + rx;
+		for (int l = l0; l < l1; l++)
+		{
+			const float* pc = P + (size_t)l * R;
+			const float g0 = gz[0];
+			for (int c = 0; c < R; c++) tz[c] = g0 * pc[c];
+			for (int t = 1; t <= rz; t++)
+			{
+				const int la = l - t < 0 ? 0 : l - t, lb = l + t >= L ? L - 1 : l + t;
+				NrSym(tz, P + (size_t)la * R, P + (size_t)lb * R, gz[t], R);
+			}
+			for (int q = 1; q <= rx; q++) { tz[-q] = tz[0]; tz[R - 1 + q] = tz[R - 1]; }
+			NrRowX(tp.data(), ps.data(), gx, rx, R);
+			NrApply(x + (size_t)l * R, ps.data(), R, a * m_nrN[l]);
+		}
+	};
+	if (nt <= 1) { pwork(0); swork(0); }
+	else { m_pool->Parts(nt, pwork); m_pool->Parts(nt, swork); }
+	const long long t1n = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	m_lastNrMs = (t1n - t0n) / 1000.0;
+}
+
 static long long EcNowUs()
 {
 	using namespace std::chrono;
@@ -809,7 +974,10 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 		m_lccWz = wz; m_lccWx = wx;
 	}
 	else { m_lccWz = m_lccWx = 0; }
-	const bool rawL = lcc || faL || fromL;     // phase 1 gives L without (-P + T)
+	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction after FA, before LCC; off (0 % or no N(z)) - the code before, bit for bit
+	const bool nr = p.nrPct > 0 && m_noise.Valid();
+	m_lastNrMs = 0;
+	const bool rawL = lcc || faL || fromL || nr;     // phase 1 gives L without (-P + T)
 	auto work = [&](int part)
 	{
 		const int l0 = (int)((long long)L * part / nt), l1 = (int)((long long)L * (part + 1) / nt);
@@ -853,7 +1021,8 @@ bool AciChain::Render(const AciInput& in, const AciParams& p, std::vector<uint8_
 			fa->ProcessL(m_x.data(), L, R, in.dzMm, in.dxMm, tUs);
 			faMsL = (EcNowUs() - tf) / 1000.0;
 		}
-		if (!lcc && (faL || fromL)) runAll(offwork);
+		if (nr) NoiseReduce(m_x.data(), L, R, in.dzMm, in.dxMm, in.z0Mm, p.nrPct);
+		if (!lcc && (faL || fromL || nr)) runAll(offwork);
 	};
 	if (nt <= 1) { work(0); faStep(); tl0 = EcNowUs(); if (lcc) { lzwork(0); tlz = EcNowUs(); lxwork(0); } tl1 = EcNowUs(); zwork(0); }
 	else

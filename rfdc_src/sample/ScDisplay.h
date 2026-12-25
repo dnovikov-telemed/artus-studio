@@ -134,6 +134,8 @@ struct AciStatus
 	double msAvg = 0, msMax = 0;        // расчёт кадра (с прошлого вызова для slot)
 	double lccMsAvg = 0, lccMsMax = 0;  // LCC part of the frame (15.12)
 	int lccWz = 0, lccWx = 0;           // LCC box widths in the last frame (0 — LCC off)
+	double nrMs = 0;                    // 25.12 (TASK_artus_studio_noise.md): Noise reduction in the last frame, ms (0 - not applied)
+	bool nrApplied = false;             // 25.12: Noise reduction applied in the last frame
 	// 15.12b frame averaging in the ACI chain
 	int faMode = 0;                     // ACI_FA_* of the last frame
 	double faMsAvg = 0, faMsMax = 0;    // frame averaging part
@@ -207,7 +209,8 @@ public:
 	void SetAci(bool on);                                   // вкл: вывод показывает растр reference вместо 8-битных строк Usgfw2 (FA не работает)
 	bool AciOn() const { return m_aciOn.load(); }
 	void SetAciParams(const AciParams& p);
-	void SetAciProfiles(const AciProfile& calib, const AciProfile& target);
+	// 25.12 (TASK_artus_studio_noise.md, item 1): + N(z) of Noise reduction (empty - Noise reduction not applied)
+	void SetAciProfiles(const AciProfile& calib, const AciProfile& target, const AciProfile& noise = AciProfile());
 	void SetAciThreads(int n);
 	void SetCompThreads(int n);     // 22.12f [compound] threads (0 - as [aci] threads)
 	bool WantsIq() const { return (m_on.load() && m_aciOn.load()) || m_calibLeft.load() > 0 || m_grabLeft.load() > 0; }
@@ -347,7 +350,7 @@ private:
 	std::atomic<unsigned long long> m_iqLastTick{ 0 };   // GetTickCount64 последнего кадра I/Q
 	std::mutex m_aciLock;                  // m_aciP, m_aciCal/Tgt, m_aciProfVer, m_aciThreads, m_aciSt*
 	AciParams m_aciP;
-	AciProfile m_aciCal, m_aciTgt;
+	AciProfile m_aciCal, m_aciTgt, m_aciNoise;   // 25.12: m_aciNoise - N(z) of Noise reduction
 	int m_aciProfVer = 0, m_aciThreads = 4, m_compThreads = 0;
 	AciStatus m_aciSt;
 	double m_aciSum[2] = { 0, 0 }, m_aciMax[2] = { 0, 0 }; long long m_aciCnt[2] = { 0, 0 };

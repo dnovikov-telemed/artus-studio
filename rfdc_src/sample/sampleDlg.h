@@ -589,6 +589,15 @@ private:
 	int m_aci_noise_raised = 0;			// raised samples of P_cal
 	std::wstring m_aci_noise_file, m_aci_noise_note;
 	std::wstring ScAciNoiseStr();			// "noise floor on, margin 10 dB, from 37.50 mm (...)" / "no noise profile: no floor" / "noise floor off"
+	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction - N(z) only for the exact frequency and density of the active set
+	AciProfile m_aci_nr_noise;				// N(z) given to the chain (empty - not applied)
+	std::wstring m_aci_nr_file, m_aci_nr_why;	// file / reason why there is none
+	std::wstring m_aci_nr_freq, m_aci_nr_dens;	// frequency and density of the choice (for the status line)
+	bool m_nr_sl_pending = false;			// slider moved, log line not written yet
+	std::wstring ScNrStr();					// "Noise reduction 50 % (N: noise_..._10MHz_High.csv)" / "Noise reduction: no noise profile for ... - not applied"
+	void ScNrSliderMoved(bool released);	// a slider step: applied at once; log + ini once, 250 ms after the last step or at release
+	void ScNrSliderLog(const wchar_t* why);
+	static void CALLBACK ScNrSlTimerProc(HWND h, UINT, UINT_PTR id, DWORD);
 	void ScCalInit();
 	void ScCalLoadIni();
 	void ScCalSaveIni();
