@@ -13815,11 +13815,24 @@ std::wstring CsampleDlg::ScAciLoadIni(const wchar_t* why)
 	}
 	m_aci.tgcMode = _wcsicmp(EdIniStr(f, L"tgc_mode", L"pou").c_str(), L"bump") == 0 ? 0 : 1;   // по умолчанию pou (как reference, 10.12)
 	m_aci.raster = GetPrivateProfileIntW(L"aci", L"reference_raster", 1, f) != 0;
-	{	// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial power average 1..3, default 1
-		const std::wstring s = EdIniStr(f, L"axial_avg", L"1");
+	{	// 24.12 (TASK_artus_studio_speed2.md, 2.2): axial power average 1..3; default 2 since 25.12 (TASK_artus_studio_noise.md, item 4)
+		std::wstring s = EdIniStr(f, L"axial_avg", L"2");
+		// 25.12 item 4: one migration 1 -> 2 (marker axial_avg_migrated=20261225; after it the value of the user stays, also 1)
+		if (EdIniStr(f, L"axial_avg_migrated", L"").empty())
+		{
+			if (s == L"1")
+			{
+				s = L"2";
+				ScIni::Put(L"aci", L"axial_avg", L"2");
+				ScLog(L"[ACI] [%s] ini [aci] axial_avg=1 -> 2 (new default, migrated once; marker axial_avg_migrated=20261225)", why);
+				ScMsgLine(L"Axial average set to 2 (new default, once); ACI tab list to change", SC_MSG_INFO);
+			}
+			ScIni::Put(L"aci", L"axial_avg_migrated", L"20261225");
+			ScIni::FlushSoon();
+		}
 		wchar_t* e = nullptr;
 		const long v = wcstol(s.c_str(), &e, 10);
-		if (s.empty() || !e || *e != 0 || v < 1 || v > 3) { ScLog(L"[ACI] [%s] ERROR in ini [aci]: axial_avg=%s must be 1..3 - 1 used", why, s.c_str()); m_aci.axialAvg = 1; }
+		if (s.empty() || !e || *e != 0 || v < 1 || v > 3) { ScLog(L"[ACI] [%s] ERROR in ini [aci]: axial_avg=%s must be 1..3 - 2 used", why, s.c_str()); m_aci.axialAvg = 2; }
 		else m_aci.axialAvg = (int)v;
 	}
 	{	// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction 0..100 %, default 0 (0 = the picture as before, bit for bit)
