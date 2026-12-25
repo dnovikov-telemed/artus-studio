@@ -89,6 +89,7 @@ private:
 	// 25.12 (TASK_artus_studio_noise.md): Noise reduction slider 0..100 % (Notify 22, lParam = % | 0x10000 when released), its note line
 	CStatic m_lNr, m_lNrV, m_lNrNote; CSliderCtrl m_sNr;
 	bool m_nrWarn = false;
+	CStatic m_lLccWarn; bool m_lccWarn = false;     // 25.12 item 3: "LCC has no effect: Detail DR must be above DR (72)", amber
 	// 22.12d: the compound controls (18.12 / 22.12b) moved to the Compound tab (ScCompPage.h)
 	CStatic m_lKneeMode, m_lFa;
 	int m_faMode = 0, m_faOrder = 0;

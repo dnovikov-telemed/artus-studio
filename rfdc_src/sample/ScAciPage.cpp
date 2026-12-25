@@ -155,6 +155,9 @@ BOOL CScAciPage::CreatePage(CWnd* parentTab, CWnd* notify, const CRect& rc, CFon
 		};
 		row(m_lDet, L"Detail DR, dB", m_sDet, 3132, m_lDetV);
 		m_lDet.ModifyStyle(SS_CENTERIMAGE, 0);       // 2 lines: name + small k
+		// 25.12 (TASK_artus_studio_noise.md, item 3): amber line when LCC is on but k >= 0.99 (Detail DR <= DR); values are not changed
+		mk(m_lLccWarn, L"", M, W, lh, font, SS_LEFT | SS_CENTERIMAGE);
+		y += lh;
 		row(m_lKnee, L"knee, dB", m_sKnee, 3133, m_lKneeV);
 		row(m_lWin, L"window, mm", m_sWin, 3134, m_lWinV);
 		// 25.12 (TASK_artus_studio_noise.md, item 1): Noise reduction 0..100 % + the line of its noise profile
@@ -302,6 +305,10 @@ void CScAciPage::UpdateLabels()
 		if (k >= 1.0) s.Format(L"Detail DR, dB (%g-%g)\nk = 1.00: LCC has no effect", c.detailMin, c.detailMax);
 		else s.Format(L"Detail DR, dB (%g-%g)\nk = DR / Detail DR = %.2f", c.detailMin, c.detailMax, k);
 		m_lDet.SetWindowText(s);
+		const bool warn = m_p.lcc.on && k >= 0.99;
+		if (warn) s.Format(L"LCC has no effect: Detail DR must be above DR (%g)", m_p.dr); else s.Empty();
+		CString old; m_lLccWarn.GetWindowText(old);
+		if (old != s || warn != m_lccWarn) { m_lccWarn = warn; m_lLccWarn.SetWindowText(s); m_lLccWarn.Invalidate(); }
 	}
 	s.Format(L"%d %%", (int)std::lround(m_p.nrPct)); m_lNrV.SetWindowText(s);     // 25.12 Noise reduction
 	if (m_p.lcc.kneeDb >= LCC_KNEE_OFF) s = L"off"; else s.Format(L"%g", m_p.lcc.kneeDb);
@@ -396,7 +403,7 @@ HBRUSH CScAciPage::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT)
 {
 	pDC->SetBkColor(GetSysColor(COLOR_WINDOW));
 	// 25.12 (TASK_artus_studio_noise.md): amber warning lines (dark interface: palette ui_warn, kept as it is by ScDarkUi)
-	if (pWnd && pWnd->m_hWnd == m_lNrNote.m_hWnd && m_nrWarn)
+	if (pWnd && ((pWnd->m_hWnd == m_lNrNote.m_hWnd && m_nrWarn) || (pWnd->m_hWnd == m_lLccWarn.m_hWnd && m_lccWarn)))
 		pDC->SetTextColor(ScDarkUi::Applied() ? ScDarkUi::Pal().warn : RGB(176, 106, 0));
 	return (HBRUSH)m_bg.GetSafeHandle();
 }
